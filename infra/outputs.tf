@@ -1,6 +1,6 @@
 output "api_service_url" {
   value       = google_cloud_run_v2_service.services["api"].uri
-  description = "Implementation URL for the REST API Cloud Run service. Browser requests use API Gateway."
+  description = "Implementation URL for the REST API Cloud Run service. Public API traffic uses the custom-domain HTTPS load balancer."
 }
 
 output "media_service_url" {
@@ -10,17 +10,12 @@ output "media_service_url" {
 
 output "api_domain" {
   value       = var.api_domain
-  description = "Stable API Gateway and telephony callback hostname."
+  description = "Stable REST API and telephony callback hostname routed to Cloud Run through the HTTPS load balancer."
 }
 
-output "api_gateway_default_hostname" {
-  value       = google_api_gateway_gateway.api.default_hostname
-  description = "API Gateway's default hostname; custom traffic uses the HTTPS load balancer IP below."
-}
-
-output "api_gateway_load_balancer_ip" {
+output "api_load_balancer_ip" {
   value       = google_compute_global_address.api_gateway.address
-  description = "Create A records for api_domain and media_domain with this value."
+  description = "Create A records for api_domain and media_domain with this value. The global L7 HTTPS frontend routes to Mumbai Cloud Run services."
 }
 
 output "media_domain" {

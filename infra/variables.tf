@@ -30,7 +30,7 @@ variable "frontend_origin" {
 }
 
 variable "api_domain" {
-  description = "Custom host routed through API Gateway to the REST API and used for telephony callbacks."
+  description = "Custom host routed through the HTTPS load balancer to the REST API and used for telephony callbacks."
   type        = string
 }
 

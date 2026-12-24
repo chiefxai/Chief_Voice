@@ -99,7 +99,9 @@ The dev workflow uses the separate GitHub environment `dev` and must point to a 
 
 ## 1. Prepare Google Cloud
 
-Production is targeted at the existing `chiefvoice-service` project in `asia-south1`. A separate dev project is still required before setting up the `dev` GitHub environment; do not reuse the production project for dev. Project IDs must be unique in Google Cloud and billing must be enabled. The Google identity performing first-time setup needs permission to enable APIs and create Artifact Registry, VPC networking, service accounts/IAM bindings, Cloud Run, Cloud Tasks, API Gateway, a Compute Engine VM, Secret Manager, load-balancer resources, and Cloud Storage. A project Owner can perform the initial setup; an organization administrator may need to allow the required services and IAM grants.
+Production is targeted at the existing `chiefvoice-service` project in `asia-south1`. A separate dev project is still required before setting up the `dev` GitHub environment; do not reuse the production project for dev. Project IDs must be unique in Google Cloud and billing must be enabled. The Google identity performing first-time setup needs permission to enable APIs and create Artifact Registry, VPC networking, service accounts/IAM bindings, Cloud Run, Cloud Tasks, a Compute Engine VM, Secret Manager, load-balancer resources, and Cloud Storage. A project Owner can perform the initial setup; an organization administrator may need to allow the required services and IAM grants.
+
+Google Cloud API Gateway currently does not support deployment in Mumbai (`asia-south1`). To keep the API service in Mumbai and preserve the custom API hostname, this stack routes HTTPS directly through a global external Application Load Balancer (L7) to the regional Cloud Run API service. The same frontend routes the media hostname to the regional media service. The load balancer frontend is global; both application services and regional NEGs stay in Mumbai. See [API Gateway supported regions](https://cloud.google.com/api-gateway/docs/deployment-model#regions) and [global external load balancing for Cloud Run](https://cloud.google.com/load-balancing/docs/https/setup-global-ext-https-serverless).
 
 Install Terraform 1.7 or newer and the Google Cloud CLI. In a terminal, sign in as the Google identity that has the permissions above:
 
@@ -134,7 +136,7 @@ export TF_STATE_BUCKET_DEV=YOUR_DEV_TERRAFORM_STATE_BUCKET
 ./infra/deploy.sh dev
 ```
 
-The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend image, and applies the API and media Cloud Run services, Cloud Tasks queue, private Postgres/Redis VM, Secret Manager entries, private recording bucket, API Gateway, and global HTTPS load balancer. The load balancer routes the API hostname to API Gateway and the WebSocket hostname to the media service through a regional serverless NEG. Regional application resources run in Mumbai (`asia-south1`). Review the Terraform plan shown by each apply before approving it.
+The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend image, and applies the API and media Cloud Run services, Cloud Tasks queue, private Postgres/Redis VM, Secret Manager entries, private recording bucket, and global HTTPS load balancer. The load balancer routes the API and media hostnames to their matching Mumbai Cloud Run services through regional serverless NEGs. Regional application resources run in Mumbai (`asia-south1`). Review the Terraform plan shown by each apply before approving it.
 
 After deployment, read the environment outputs:
 
@@ -144,10 +146,10 @@ terraform -chdir=infra output
 
 Create the DNS records in the DNS provider for `elvoryx.in`:
 
-- `api.dev.voice.elvoryx.in` and `media.dev.voice.elvoryx.in`: A records to `api_gateway_load_balancer_ip`.
+- `api.dev.voice.elvoryx.in` and `media.dev.voice.elvoryx.in`: A records to `api_load_balancer_ip`.
 - `dev.voice.elvoryx.in`: add the domain to the dev Vercel project and use the DNS target Vercel displays.
 
-Wait for DNS and TLS to become ready before testing the frontend. The load balancer uses separate managed certificates and routes WebSocket upgrades directly to Cloud Run; API Gateway handles only REST traffic.
+Wait for DNS and TLS to become ready before testing the frontend. The load balancer uses separate managed certificates and routes both REST and WebSocket traffic directly to the matching Cloud Run service.
 
 ## 4. Configure Vercel dev
 
@@ -177,7 +179,7 @@ VITE_API_BASE_URL=https://api.voice.elvoryx.in
 VITE_WEBSOCKET_BASE_URL=https://media.voice.elvoryx.in
 ```
 
-Deploy the backend to the separate prod GCP project and state bucket:
+Deploy the backend to the production GCP project and state bucket:
 
 ```sh
 gcloud config set project YOUR_PROD_PROJECT_ID
@@ -186,7 +188,7 @@ export TF_STATE_BUCKET_PROD=YOUR_PROD_TERRAFORM_STATE_BUCKET
 terraform -chdir=infra output
 ```
 
-Add the prod API A record and media mapping records from the outputs, then deploy the Vercel project. Keep the prod project private while validating the route and call flow.
+Add A records for `api.voice.elvoryx.in` and `media.voice.elvoryx.in` using `api_load_balancer_ip`, then deploy the Vercel project. Keep the prod project private while validating the route and call flow.
 
 ## Credential placement and current limitations
 

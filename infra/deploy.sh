@@ -135,8 +135,7 @@ if [[ -n "$TAINTED_SERVICES" ]]; then
 fi
 
 # Apply the services first so their provider-generated URLs are persisted in
-# state before the API Gateway OpenAPI document is rendered. The gateway config
-# hash otherwise changes during the same apply when a new service URL appears.
+# state before the serverless NEG and HTTPS load balancer are configured.
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -target=google_cloud_run_v2_service.services
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"

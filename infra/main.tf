@@ -14,14 +14,11 @@ locals {
   recording_bucket            = var.create_recording_gcs_bucket ? google_storage_bucket.recordings[0].name : var.recording_gcs_bucket
   required_apis               = toset([
     "artifactregistry.googleapis.com",
-    "apigateway.googleapis.com",
     "cloudbuild.googleapis.com",
     "cloudtasks.googleapis.com",
     "compute.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
-    "servicecontrol.googleapis.com",
-    "servicemanagement.googleapis.com",
     "storage.googleapis.com",
     "vpcaccess.googleapis.com",
   ])
@@ -811,55 +808,14 @@ resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
   member   = "serviceAccount:${google_service_account.task_invoker.email}"
 }
 
-locals {
-  gateway_openapi = templatefile("${path.module}/gateway-openapi.yaml.tftpl", {
-    api_domain  = var.api_domain
-    backend_url = google_cloud_run_v2_service.services["api"].uri
-  })
-}
-
-resource "google_api_gateway_api" "api" {
-  provider     = google-beta
-  project      = var.project_id
-  api_id       = "${local.name_prefix}-api"
-  display_name = "ChiefVoice HTTP API"
-  depends_on   = [google_project_service.required]
-}
-
-resource "google_api_gateway_api_config" "api" {
-  provider       = google-beta
-  project        = var.project_id
-  api            = google_api_gateway_api.api.api_id
-  api_config_id = "${local.name_prefix}-${substr(sha256(local.gateway_openapi), 0, 12)}"
-  display_name  = "ChiefVoice HTTP API config"
-
-  openapi_documents {
-    document {
-      path     = "gateway-openapi.yaml"
-      contents = base64encode(local.gateway_openapi)
-    }
-  }
-  depends_on = [google_cloud_run_v2_service.services["api"]]
-}
-
-resource "google_api_gateway_gateway" "api" {
-  provider     = google-beta
-  project      = var.project_id
-  region       = var.region
-  gateway_id   = "${local.name_prefix}-api"
-  display_name = "ChiefVoice API Gateway"
-  api_config   = google_api_gateway_api_config.api.id
-}
-
 resource "google_compute_region_network_endpoint_group" "api_gateway" {
   provider              = google-beta
   project               = var.project_id
   name                  = "${local.name_prefix}-api-gateway-neg"
   region                = var.region
   network_endpoint_type = "SERVERLESS"
-  serverless_deployment {
-    platform = "apigateway.googleapis.com"
-    resource = google_api_gateway_gateway.api.gateway_id
+  cloud_run {
+    service = google_cloud_run_v2_service.services["api"].name
   }
 }
 
@@ -880,9 +836,8 @@ resource "google_compute_region_network_endpoint_group" "media" {
   name                  = "${local.name_prefix}-media-neg"
   region                = var.region
   network_endpoint_type = "SERVERLESS"
-  serverless_deployment {
-    platform = "run.googleapis.com"
-    resource = google_cloud_run_v2_service.services["media"].name
+  cloud_run {
+    service = google_cloud_run_v2_service.services["media"].name
   }
 }
 
