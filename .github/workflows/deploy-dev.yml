@@ -26,7 +26,6 @@ jobs:
       GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
       TF_STATE_BUCKET_DEV: ${{ vars.TF_STATE_BUCKET }}
       RECORDING_GCS_BUCKET: ${{ vars.RECORDING_GCS_BUCKET }}
-      RUNTIME_URL: ${{ vars.RUNTIME_URL }}
       SUPER_ADMIN_EMAILS: ${{ vars.SUPER_ADMIN_EMAILS }}
       GCP_REGION: asia-south1
       TF_IN_AUTOMATION: "true"
@@ -50,7 +49,6 @@ jobs:
             GCP_DEPLOY_SERVICE_ACCOUNT
             TF_STATE_BUCKET_DEV
             RECORDING_GCS_BUCKET
-            RUNTIME_URL
             SUPER_ADMIN_EMAILS
           )
           missing=()
@@ -98,7 +96,6 @@ jobs:
               "environment": "dev",
               "project_id": os.environ["GCP_PROJECT_ID"],
               "recording_gcs_bucket": os.environ["RECORDING_GCS_BUCKET"],
-              "runtime_url": os.environ["RUNTIME_URL"],
               "super_admin_emails": emails,
               "frontend_origin": "https://dev.voice.elvoryx.in",
               "api_domain": "api.dev.voice.elvoryx.in",

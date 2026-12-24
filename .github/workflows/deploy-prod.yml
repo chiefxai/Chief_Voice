@@ -30,7 +30,6 @@ jobs:
       GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
       TF_STATE_BUCKET_PROD: ${{ vars.TF_STATE_BUCKET }}
       RECORDING_GCS_BUCKET: ${{ vars.RECORDING_GCS_BUCKET }}
-      RUNTIME_URL: ${{ vars.RUNTIME_URL }}
       SUPER_ADMIN_EMAILS: ${{ vars.SUPER_ADMIN_EMAILS }}
       GCP_REGION: asia-south1
       TF_IN_AUTOMATION: "true"
@@ -54,7 +53,6 @@ jobs:
             GCP_DEPLOY_SERVICE_ACCOUNT
             TF_STATE_BUCKET_PROD
             RECORDING_GCS_BUCKET
-            RUNTIME_URL
             SUPER_ADMIN_EMAILS
           )
           missing=()
@@ -82,11 +80,6 @@ jobs:
           python3 - <<'PY'
           import os
           import re
-          from urllib.parse import urlparse
-
-          runtime_url = os.environ["RUNTIME_URL"]
-          if urlparse(runtime_url).scheme != "wss" or not urlparse(runtime_url).netloc:
-              raise SystemExit("RUNTIME_URL must be a reachable wss:// endpoint")
 
           emails = [email.strip() for email in os.environ["SUPER_ADMIN_EMAILS"].split(",") if email.strip()]
           if not emails or any(not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) for email in emails):
@@ -127,7 +120,6 @@ jobs:
               "environment": "prod",
               "project_id": os.environ["GCP_PROJECT_ID"],
               "recording_gcs_bucket": os.environ["RECORDING_GCS_BUCKET"],
-              "runtime_url": os.environ["RUNTIME_URL"],
               "super_admin_emails": emails,
               "frontend_origin": "https://voice.elvoryx.in",
               "api_domain": "api.voice.elvoryx.in",

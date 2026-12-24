@@ -682,9 +682,19 @@ resource "google_cloud_run_v2_service" "services" {
         name  = "VOICE_AUTH_COOKIE_SECURE"
         value = "true"
       }
-      env {
-        name  = "VOICE_RUNTIME_URL"
-        value = var.runtime_url
+      dynamic "env" {
+        for_each = var.runtime_url == "" ? [] : [var.runtime_url]
+        content {
+          name  = "VOICE_RUNTIME_URL"
+          value = env.value
+        }
+      }
+      dynamic "env" {
+        for_each = var.runtime_audience == "" ? [] : [var.runtime_audience]
+        content {
+          name  = "VOICE_RUNTIME_AUDIENCE"
+          value = env.value
+        }
       }
       env {
         name  = "VOICE_RUNTIME_PROVIDER"

@@ -1,8 +1,7 @@
 environment          = "prod"
 project_id           = "chiefvoice-service"
 recording_gcs_bucket = "chiefvoice-service-prod-recordings-577933119654"
-runtime_url          = "wss://replace-with-prod-speech-runtime.example/v1/realtime"
-super_admin_emails   = [] # Add the actual production sign-in email before deploying.
+super_admin_emails   = [] # Set this in the private environment configuration.
 
 frontend_origin    = "https://voice.elvoryx.in"
 api_domain         = "api.voice.elvoryx.in"

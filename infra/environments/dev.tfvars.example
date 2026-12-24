@@ -1,8 +1,7 @@
 environment          = "dev"
 project_id           = "replace-with-dev-gcp-project-id"
 recording_gcs_bucket = "replace-with-globally-unique-dev-recordings-bucket"
-runtime_url          = "wss://replace-with-dev-speech-runtime.example/v1/realtime"
-super_admin_emails   = ["admin@elvoryx.in"]
+super_admin_emails   = [] # Set this in the private environment configuration.
 
 frontend_origin    = "https://dev.voice.elvoryx.in"
 api_domain         = "api.dev.voice.elvoryx.in"

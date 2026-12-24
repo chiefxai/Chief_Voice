@@ -21,6 +21,8 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2.id_token import fetch_id_token
 from pydantic import BaseModel, Field
 from jsonschema.exceptions import SchemaError
 from websockets.asyncio.client import connect
@@ -109,6 +111,7 @@ class Settings:
     auth_cookie_secure: bool
     auth_cookie_domain: str | None
     super_admin_emails: tuple[str, ...]
+    runtime_audience: str | None
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -138,6 +141,13 @@ class Settings:
         runtime = urlsplit(runtime_url)
         if runtime.scheme not in {"ws", "wss"} or not runtime.hostname or runtime.username or runtime.password:
             raise ValueError("VOICE_RUNTIME_URL must be a WebSocket endpoint")
+        runtime_audience = os.getenv("VOICE_RUNTIME_AUDIENCE", "").strip() or None
+        if runtime_audience:
+            audience = urlsplit(runtime_audience)
+            if audience.scheme != "https" or not audience.hostname or audience.username or audience.password or (
+                audience.path or audience.query or audience.fragment
+            ):
+                raise ValueError("VOICE_RUNTIME_AUDIENCE must be a bare HTTPS origin")
         max_calls = int(os.getenv("VOICE_MAX_CALLS", "1"))
         runtime_max_calls = int(os.getenv("VOICE_RUNTIME_MAX_CALLS", "1"))
         max_seconds = int(os.getenv("VOICE_MAX_CALL_SECONDS", "1800"))
@@ -185,6 +195,7 @@ class Settings:
             os.getenv("VOICE_AUTH_PROVIDER", "local").strip().lower(), cookie_secure_raw == "true",
             os.getenv("VOICE_AUTH_COOKIE_DOMAIN") or None,
             tuple(sorted({email.strip().lower() for email in os.getenv("VOICE_SUPER_ADMIN_EMAILS", "").split(",") if email.strip()})),
+            runtime_audience,
         )
 
     def ticket(self, session_id: str) -> str:
@@ -2742,9 +2753,16 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
             "voice.session.id": sid, "voice.runtime": route.runtime,
             "voice.provider": route.account.provider if route.account else "direct",
         }):
+            runtime_headers = None
+            if settings.runtime_audience:
+                token = await asyncio.to_thread(
+                    fetch_id_token, GoogleAuthRequest(), settings.runtime_audience,
+                )
+                runtime_headers = {"Authorization": f"Bearer {token}"}
             async with connect(
                 settings.runtime_url, open_timeout=4, close_timeout=1, max_size=512_000,
                 max_queue=8, ping_interval=15, ping_timeout=10, compression=None, proxy=None,
+                additional_headers=runtime_headers,
             ) as upstream:
                 factory = runtime_provider(route.runtime).runtime_factory
                 runtime = factory(upstream, on_event=report)

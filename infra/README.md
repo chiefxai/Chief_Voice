@@ -9,25 +9,26 @@ ChiefVoice uses two independently deployed environments:
 | Dev | `https://dev.voice.elvoryx.in` | `https://api.dev.voice.elvoryx.in` | `https://media.dev.voice.elvoryx.in` |
 | Prod | `https://voice.elvoryx.in` | `https://api.voice.elvoryx.in` | `https://media.voice.elvoryx.in` |
 
-Each GCP environment gets its own project, network, two Cloud Run services, Cloud Tasks queue, Postgres/Redis VM, recording bucket, secrets, and Terraform state. The default region is Mumbai (`asia-south1`); the database VM defaults to `asia-south1-a`, 2 vCPU, 4 GB RAM, and a 50 GB disk. The dev environment has its own cookie domain (`.dev.voice.elvoryx.in`) and Redis namespace.
+Each GCP environment gets its own project, network, REST API and media Cloud Run services, Cloud Tasks queue, Postgres/Redis VM, recording bucket, secrets, and Terraform state. Regional resources run in Mumbai (`asia-south1`); the database VM defaults to `asia-south1-a`, 2 vCPU, 4 GB RAM, and a 50 GB disk. A global HTTPS load balancer remains in place only to serve the custom `api.*` hostname in front of the Mumbai API Gateway. The dev environment has its own cookie domain (`.dev.voice.elvoryx.in`) and Redis namespace.
 
 ## Runtime topology
 
 - **REST API Cloud Run service** serves browser HTTP requests and telephony callbacks. The API Gateway and HTTPS load balancer route the `api.*` host to this service. The service also exposes the authenticated internal Cloud Tasks handler.
 - **Media Cloud Run service** accepts Vobiz and direct-call WebSockets, plus the customer live-event WebSocket. The `media.*` host maps directly to this service because API Gateway does not proxy WebSocket upgrades.
+- **Speech runtime** is not provisioned. `VOICE_RUNTIME_MAX_CALLS` defaults to `0`, so live speech sessions stay disabled until a hosted speech WebSocket runtime is configured. The backend retains its provider adapter and optional OIDC audience support for a future runtime.
 - **Cloud Tasks** invokes the REST API task handler with a Cloud Run OIDC identity to evaluate completed post-call sessions. The durable job table is the source of truth; the API dispatcher recovers task enqueue failures.
 - **Postgres and Redis** share the private VM. Both Cloud Run services use the same database and Redis secrets. Redis backs call capacity and cross-service live-event fanout.
 
-Both Cloud Run services use the same image with `VOICE_SERVICE_ROLE=api` or `media`. The role gate restricts API instances to HTTP and media instances to health checks and the approved WebSocket paths. A PostgreSQL advisory lock serializes store initialization while either service runs schema migrations.
+The REST API and media services use the same image with `VOICE_SERVICE_ROLE=api` or `media`. The role gate restricts API instances to HTTP and media instances to health checks and the approved WebSocket paths. A PostgreSQL advisory lock serializes store initialization while either service runs schema migrations.
 
-The existing Vercel project `chief-voice` owns the production hostname `voice.elvoryx.in`, but it is linked to `chiefxai/chief-voice`, not this repository (`chiefxai/Chief_Voice`). Create a separate Vercel project for this repository, rooted at `frontend`, and validate it on its generated `vercel.app` hostname. Move `voice.elvoryx.in` only after the new GCP backend is healthy. A separate dev Vercel project can use `dev.voice.elvoryx.in` after a dev GCP project is available.
+The existing Vercel project `chief-voice` owns the production hostname `voice.elvoryx.in`, but it is linked to `chiefxai/chief-voice`, not this repository (`chiefxai/Chief_Voice`). A separate Vercel project named `chiefvoice-prod` is already linked to this repository, rooted at `frontend`, and has a successful deployment on its generated `vercel.app` hostname. Keep `voice.elvoryx.in` on the existing project until the new GCP API and media services are healthy. A separate dev Vercel project can use `dev.voice.elvoryx.in` after a dev GCP project is available.
 
 ## One-time setup
 
 1. Production uses the existing GCP project `chiefvoice-service`; a separate GCP project is still needed for dev. Enable billing and authenticate `gcloud` as an identity that can deploy the stack.
 2. Create a new protected, versioned GCS Terraform state bucket for prod named `chiefvoice-service-prod-tfstate-577933119654`. Keep dev state in a different bucket. Grant state access only to the deployment identity for that environment. Terraform state contains generated database, Redis, provider-encryption, and recording HMAC credentials.
 3. Create DNS records for `voice.elvoryx.in` and `dev.voice.elvoryx.in` to the respective Vercel projects. Terraform outputs the API Gateway load balancer address and the Cloud Run media domain records; add the corresponding `api.*` and `media.*` DNS records after the GCP apply.
-4. Copy `infra/environments/dev.tfvars.example` to `infra/environments/dev.tfvars` and `prod.tfvars.example` to `prod.tfvars`. Fill in the project IDs, globally unique recording bucket names, speech runtime URLs, and admin emails. Actual tfvars files are ignored by Git.
+4. Copy `infra/environments/dev.tfvars.example` to `infra/environments/dev.tfvars` and `prod.tfvars.example` to `prod.tfvars`. Fill in the project IDs, globally unique recording bucket names, and admin emails. Actual tfvars files are ignored by Git.
 
 Use a different GCP project and state bucket per environment. This also prevents a dev apply from sharing state or production credentials. `infra/deploy.sh` only accepts `dev` or `prod` and uses a distinct state prefix (`chiefvoice/dev` or `chiefvoice/prod`) in the selected bucket.
 
@@ -41,7 +42,9 @@ export TF_STATE_BUCKET_PROD=your-prod-state-bucket
 ./infra/deploy.sh dev
 ```
 
-Inspect and approve both Terraform plans. After dev is ready, deploy prod with `./infra/deploy.sh prod`. The script initializes the matching remote state, creates required Google APIs and Artifact Registry, builds the backend image, and applies the Cloud Run, VM, private networking, Secret Manager, recording storage, API Gateway, load balancer, and media domain mapping resources.
+Inspect and approve both Terraform plans. After dev is ready, deploy prod with `./infra/deploy.sh prod`. The script initializes the matching remote state, creates required Google APIs and Artifact Registry, builds the backend image, and applies the API/media Cloud Run services, VM, private networking, Secret Manager, recording storage, API Gateway, HTTPS load balancer, and media domain mapping resources. Regional application resources use Mumbai (`asia-south1`); the HTTPS load balancer is global to support the confirmed custom API hostname `api.voice.elvoryx.in`.
+
+No hosted speech runtime is included. Live voice sessions remain disabled by the default runtime capacity of zero until an external speech WebSocket endpoint is available and configured.
 
 Cloud Run can scale the API and media roles independently. PostgreSQL and Redis share a single VM as requested. They are not a highly available database tier; configure encrypted off-VM backups and validate restore before storing customer data.
 

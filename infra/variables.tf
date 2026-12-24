@@ -118,8 +118,15 @@ variable "cloud_run_concurrency" {
 }
 
 variable "runtime_url" {
-  description = "WebSocket endpoint for the configured speech runtime. Supply the production endpoint."
+  description = "Optional externally hosted speech WebSocket endpoint. Leave empty until a runtime is available."
   type        = string
+  default     = ""
+}
+
+variable "runtime_audience" {
+  description = "Optional HTTPS audience used to mint an OIDC token for the external speech runtime."
+  type        = string
+  default     = ""
 }
 
 variable "runtime_provider" {
@@ -129,7 +136,7 @@ variable "runtime_provider" {
 
 variable "runtime_max_calls" {
   type    = number
-  default = 1
+  default = 0
 }
 
 variable "max_calls" {

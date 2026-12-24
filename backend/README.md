@@ -40,10 +40,11 @@ For a Mac test session with a temporary public tunnel, follow the [live Vobiz se
 | `VOICE_MEDIA_SECRET` | Independent random secret of at least 32 bytes. |
 | `VOICE_OPERATOR_TOKEN` | Independent random secret of at least 32 bytes. |
 | `VOICE_RUNTIME_URL` | Defaults to `ws://127.0.0.1:8765/v1/realtime`. |
+| `VOICE_RUNTIME_AUDIENCE` | Optional Cloud Run HTTPS origin. When set, the bridge obtains a short-lived Google OIDC ID token for this audience before connecting to the private runtime. |
 | `VOICE_DB_PATH` | Defaults to `data/calls.sqlite3`. Use a persistent, private volume for the pilot. |
 | `VOICE_INSTRUCTIONS` | Optional instructions for the agent. |
 | `VOICE_MAX_CALLS` | Platform-wide cap. Defaults to `1`. |
-| `VOICE_RUNTIME_MAX_CALLS` | Hugging Face runtime cap. Defaults to `1`. Set it to the concurrent sessions the deployed runtime can sustain. |
+| `VOICE_RUNTIME_MAX_CALLS` | Speech runtime cap. Defaults to `1` for a locally configured pilot; the GCP Terraform deployment explicitly sets it to `0` until a hosted speech WebSocket endpoint is configured. |
 | `VOICE_CARRIER_ACCOUNT_REF` | Internal alias for the connected carrier account. Defaults to `default`. |
 | `VOICE_CARRIER_MAX_CALLS` | Call slots allocated to the bridge on this carrier account. Accepts a nonnegative integer, `unlimited`, or `unknown` (default). |
 | `VOICE_ROUTE_MAX_CALLS` | Optional cap for this media route. Accepts a nonnegative integer, `unknown`, or `unlimited` (default). |

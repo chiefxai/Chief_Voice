@@ -9,7 +9,6 @@ This guide separates the values you provide from the credentials Terraform creat
 | Dev and prod GCP project IDs | Google Cloud Console → project selector → create or select a project. Enable billing on each. | `project_id` in `infra/environments/dev.tfvars` and `prod.tfvars` |
 | Terraform state bucket names | Create one globally unique bucket per environment in Google Cloud Console → Cloud Storage → Buckets. Use `asia-south1`, uniform bucket-level access, public access prevention, and object versioning. | Shell variables `TF_STATE_BUCKET_DEV` and `TF_STATE_BUCKET_PROD` when running `infra/deploy.sh` |
 | Recording bucket names | Choose two other globally unique names. Terraform creates these private buckets in the matching GCP project. Do not reuse the Terraform state buckets. | `recording_gcs_bucket` in each environment's `.tfvars` file |
-| Speech runtime WebSocket URL | From the separately hosted Hugging Face Speech-to-Speech runtime or another compatible runtime. It must be reachable by the media Cloud Run service and use the runtime protocol this backend expects. | `runtime_url` in each `.tfvars` file |
 | Super-admin email | The email address you will use to register/sign in to ChiefVoice. | `super_admin_emails` in each `.tfvars` file |
 | Vercel project access | Vercel dashboard access to the existing `chief-voice` production project and permission to create a dev project. | Set the three `VITE_*` variables in each Vercel project as described below |
 | Vobiz account credentials | Vobiz dashboard → account Auth ID and Auth Token for the account that owns the numbers. | Enter them in ChiefVoice → Phone numbers → Add connection after the app is running. They are stored encrypted by the app; do not put them in Git, Vercel, or the tfvars files. |
@@ -92,8 +91,7 @@ Add these values to **Settings → Environments → prod → Environment variabl
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | `chiefvoice-prod-deploy@chiefvoice-service.iam.gserviceaccount.com` |
 | `TF_STATE_BUCKET` | `chiefvoice-service-prod-tfstate-577933119654` |
 | `RECORDING_GCS_BUCKET` | `chiefvoice-service-prod-recordings-577933119654` (verify this globally unique name is available during the first apply) |
-| `RUNTIME_URL` | The reachable production speech runtime `wss://` endpoint; it is not present in the current project or Vercel config. |
-| `SUPER_ADMIN_EMAILS` | Comma-separated platform-admin sign-in email addresses. |
+| `SUPER_ADMIN_EMAILS` | Comma-separated platform-admin emails. Add the production sign-in email only to the private GitHub `prod` environment variables. |
 
 The dev workflow uses the separate GitHub environment `dev` and must point to a separate dev GCP project and state bucket. Do not set its project to `chiefvoice-service`; that project is the production target. Do not put Vobiz credentials, database/Redis passwords, recording HMAC keys, or service-account keys in GitHub variables. Customer provider credentials belong in the app, and generated infrastructure credentials belong in Secret Manager/state.
 
@@ -120,7 +118,7 @@ cp infra/environments/dev.tfvars.example infra/environments/dev.tfvars
 cp infra/environments/prod.tfvars.example infra/environments/prod.tfvars
 ```
 
-Edit each file. Replace the project ID, recording bucket name, and runtime URL. Put the account email that should have platform-admin access in `super_admin_emails`. Keep the provided frontend/API/media domains and cookie domains unless you are intentionally changing the DNS plan. Use different project IDs, recording bucket names, and state buckets for dev and prod.
+Edit each file. Replace the project ID and recording bucket name. Put the account email that should have platform-admin access in `super_admin_emails`. Keep the provided frontend/API/media domains and cookie domains unless you are intentionally changing the DNS plan. Use different project IDs, recording bucket names, and state buckets for dev and prod.
 
 The real `.tfvars` files are ignored by Git. Do not add `terraform.tfvars`, `.env` files, credential JSON files, Vobiz tokens, or database passwords to the repository.
 
@@ -134,7 +132,7 @@ export TF_STATE_BUCKET_DEV=YOUR_DEV_TERRAFORM_STATE_BUCKET
 ./infra/deploy.sh dev
 ```
 
-The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend image, and applies the API Cloud Run service, media Cloud Run service, Cloud Tasks queue, private Postgres/Redis VM, Secret Manager entries, private recording bucket, API Gateway/load balancer, and media hostname mapping. Review the Terraform plan shown by each apply before approving it.
+The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend image, and applies the API and media Cloud Run services, Cloud Tasks queue, private Postgres/Redis VM, Secret Manager entries, private recording bucket, API Gateway, global HTTPS load balancer for the custom API hostname, and media hostname mapping. Regional application resources run in Mumbai (`asia-south1`). Review the Terraform plan shown by each apply before approving it.
 
 After deployment, read the environment outputs:
 
@@ -166,11 +164,11 @@ Save and redeploy. Vite embeds these public endpoint values in the browser bundl
 
 Open `https://dev.voice.elvoryx.in`, register/sign in using the email listed in `super_admin_emails`, and confirm the app can reach the API. Then connect the Vobiz account from the Phone numbers page using its Auth ID and Auth Token. Check that the purchased numbers appear and verify inbound/outbound routing only on a test number. Confirm browser WebSocket sessions and recording access before using real callers.
 
-The speech runtime is a separate dependency: Terraform does not deploy it. The `runtime_url` must point to a working, reachable runtime. The pilot runtime instructions in `LIVE_VOBIZ_PILOT.md` are for a local pilot and are not a production hosting plan. The current deployment does not configure a runtime bearer token, so use a compatible endpoint that does not require an unconfigured auth header.
+No speech runtime is deployed by this stack. Runtime capacity defaults to zero, keeping live speech sessions disabled until a hosted speech WebSocket endpoint is configured. The backend still supports an external runtime URL and optional OIDC audience for a future deployment. The pilot instructions in `LIVE_VOBIZ_PILOT.md` remain local-only.
 
 ## 6. Prepare prod
 
-The existing Vercel project named `chief-voice` currently points at a different GitHub repository (`chiefxai/chief-voice`). Keep its live `voice.elvoryx.in` domain attached while preparing this repository. Create a new Vercel project linked to `chiefxai/Chief_Voice`, with **Root Directory** `frontend`, and validate it on its generated `vercel.app` domain first. Only move `voice.elvoryx.in` after the GCP API and media endpoints pass health and call-flow checks. Set these production project variables:
+The existing Vercel project named `chief-voice` currently points at a different GitHub repository (`chiefxai/chief-voice`). Keep its live `voice.elvoryx.in` domain attached while preparing this repository. The new Vercel project `chiefvoice-prod` is linked to `chiefxai/Chief_Voice`, uses **Root Directory** `frontend`, and has a successful deployment on its generated `vercel.app` domain. Only move `voice.elvoryx.in` after the GCP API and media endpoint pass health checks. Live voice calls remain gated until a speech runtime is configured. The production project variables are:
 
 ```text
 VITE_DEPLOY_ENV=prod
@@ -195,7 +193,7 @@ Add the prod API A record and media mapping records from the outputs, then deplo
 - **Vobiz Auth ID and Auth Token:** enter them in the app's provider connection form. Do not put per-customer credentials in deployment files.
 - **Database/Redis and app signing keys:** Terraform generates these and injects them from Secret Manager. Do not manually copy them into Vercel.
 - **Super-admin email:** set it in the environment `.tfvars`; create/sign in with that same email in the app.
-- **AI runtime:** the compatible WebSocket endpoint is supplied as `runtime_url`; hosting and any authentication for that runtime are external to this Terraform stack.
+- **Speech runtime:** no hosted runtime is provisioned. `runtime_max_calls` defaults to `0`. When an external speech WebSocket runtime is ready, set `runtime_url`, optional `runtime_audience`, and `runtime_max_calls` in the private environment tfvars, then redeploy.
 - **Post-call model provider credentials:** the current Terraform stack does not provision/configure model-provider tokens. Add those only through a future server-side Secret Manager integration; never expose them through frontend variables.
 - **Production identity:** this deployment currently uses the built-in local email/password auth provider. It does not yet integrate Keycloak or Cognito, verified invitations, or account recovery. Do not onboard customer accounts to prod until that identity and onboarding policy is completed.
 

@@ -84,4 +84,4 @@ IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/voice-platform:$ENVIRONMEN
 gcloud builds submit "$ROOT_DIR/backend" --project "$PROJECT_ID" --tag "$IMAGE"
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
 
-echo "Backend deployed to $ENVIRONMENT. Configure the DNS records from the Terraform outputs before assigning the frontend environment variables."
+echo "API and media services deployed to $ENVIRONMENT. Configure the DNS records from the Terraform outputs before assigning the frontend environment variables."
