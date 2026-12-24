@@ -105,6 +105,29 @@ gcloud builds submit "$ROOT_DIR/backend" \
   --region "$REGION" \
   --gcs-source-staging-dir="gs://$BUILD_SOURCE_BUCKET/source" \
   --tag "$IMAGE"
+
+# A failed Cloud Run create leaves an existing service marked tainted in the
+# GCS-backed Terraform state. Clear only that recovery marker before applying
+# the new image; otherwise Terraform tries to destroy a deletion-protected
+# service instead of updating it in place.
+for service_key in api media; do
+  service_address="google_cloud_run_v2_service.services[\"$service_key\"]"
+  if terraform -chdir="$TF_DIR" state list | grep -Fqx "$service_address"; then
+    set +e
+    untaint_output="$(terraform -chdir="$TF_DIR" untaint "$service_address" 2>&1)"
+    untaint_status=$?
+    set -e
+    if (( untaint_status == 0 )); then
+      printf '%s\n' "$untaint_output"
+    elif [[ "$untaint_output" == *"not tainted"* ]]; then
+      echo "$service_address is not tainted; continuing."
+    else
+      printf '%s\n' "$untaint_output" >&2
+      exit "$untaint_status"
+    fi
+  fi
+done
+
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
 
 echo "API and media services deployed to $ENVIRONMENT. Configure the DNS records from the Terraform outputs before assigning the frontend environment variables."
