@@ -194,7 +194,6 @@ button:focus-visible, tr:focus-visible, .MuiButton-root:focus-visible { outline:
   .panel { padding: 16px; }
   .metric { padding: 12px; min-height: 100px; }
 }
-
 .topbar { position: sticky; top: 0; z-index: 1100; }
 .mobile-brand, .mobile-menu-button.MuiIconButton-root, .drawer-close.MuiIconButton-root { display: none; }
 .mobile-drawer-paper.MuiDrawer-paper { width: min(320px, 88vw); background: #23292c; }
@@ -2716,5 +2715,3 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
   .platform-admin-panel.MuiPaper-root { padding: 14px; }
   .platform-catalog-grid { grid-template-columns: minmax(0, 1fr); }
 }
-
-\n
