@@ -394,7 +394,7 @@ class DeploymentRoleMiddleware:
             await send({"type": "websocket.close", "code": 1008})
             return
         if self.role == "media":
-            if scope_type == "http" and path not in {"/healthz", "/readyz"}:
+            if scope_type == "http" and path not in {"/health", "/readyz"}:
                 body = b"Not found"
                 await send({"type": "http.response.start", "status": 404,
                             "headers": [(b"content-type", b"text/plain; charset=utf-8"),
@@ -589,7 +589,7 @@ async def verified_provider_callback(
     return event
 
 
-@app.get("/healthz")
+@app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 

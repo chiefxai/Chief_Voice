@@ -50,7 +50,7 @@ async def ingress(scope, receive, send):
             or re.fullmatch(r"/vobiz/accounts/[^/]+/(answer|hangup|recording-ready)", path)
             or re.fullmatch(r"/vobiz/outbound/[^/]+/(ring|answer|hangup)", path)
         )
-        if allowed or (method == "GET" and path == "/healthz"):
+        if allowed or (method == "GET" and path == "/health"):
             await app(scope, receive, send)
         else:
             await send({"type": "http.response.start", "status": 404, "headers": []})

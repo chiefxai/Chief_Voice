@@ -185,7 +185,7 @@ export TF_STATE_BUCKET_PROD=YOUR_PROD_TERRAFORM_STATE_BUCKET
 terraform -chdir=infra output
 ```
 
-After `./infra/deploy.sh prod`, copy `api_gateway_url` and `media_service_url` from Terraform output into the Vercel environment variables above and redeploy. Validate `/healthz`, login, REST calls, WebSocket sessions, and provider callback URLs before onboarding users. The legacy backend DNS names `api.voice.elvoryx.in` and `media.voice.elvoryx.in` are not used; remove their DNS records if they still exist. Keep the prod project private while validating the route and call flow.
+After `./infra/deploy.sh prod`, copy `api_gateway_url` and `media_service_url` from Terraform output into the Vercel environment variables above and redeploy. Validate `/health`, login, REST calls, WebSocket sessions, and provider callback URLs before onboarding users. The legacy backend DNS names `api.voice.elvoryx.in` and `media.voice.elvoryx.in` are not used; remove their DNS records if they still exist. Keep the prod project private while validating the route and call flow.
 
 ## Credential placement and current limitations
 

@@ -88,7 +88,7 @@ class LocalFlowTests(unittest.IsolatedAsyncioTestCase):
                     async def request(path, method="GET", body=None):
                         return await http(app, token, path, method, body)
 
-                    status, raw = await request("/healthz")
+                    status, raw = await request("/health")
                     self.assertEqual(status, 200)
                     self.assertEqual(json.loads(raw)["status"], "ok")
                     prefix = "/customers/default"

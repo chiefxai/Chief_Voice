@@ -773,7 +773,7 @@ resource "google_cloud_run_v2_service" "services" {
 
       liveness_probe {
         http_get {
-          path = "/healthz"
+          path = "/health"
           port = 8080
         }
         period_seconds    = 30

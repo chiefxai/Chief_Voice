@@ -31,7 +31,7 @@ For a Mac test session with a temporary public tunnel, follow the [live Vobiz se
 
 4. Put the bridge behind an HTTPS reverse proxy that supports WebSocket upgrades. Keep the runtime and operator endpoint on a private network. Public ingress needs only the two callback paths and the media WebSocket path. Preserve callback paths exactly and disable request URL logging for the media path, which carries a short lived credential.
 5. For a Vobiz test number, configure POST answer and hangup webhooks at `https://<public-host>/vobiz/answer` and `https://<public-host>/vobiz/hangup`. Calls should use Vobiz’s signed URL encoded callbacks. The bridge validates both documented signature headers, so confirm that the account sends both before routing calls. The media credential can only attach one stream to the corresponding platform call within two minutes of its first answer callback.
-6. Call the test number and speak first. `GET /healthz` indicates that the bridge process is up. The JSON logs contain the platform session ID. From an operator network, fetch `GET /calls/<session-id>` with `Authorization: Bearer <operator-token>` to view call state and durations.
+6. Call the test number and speak first. `GET /health` indicates that the bridge process is up. The JSON logs contain the platform session ID. From an operator network, fetch `GET /calls/<session-id>` with `Authorization: Bearer <operator-token>` to view call state and durations.
 
 | Setting | Value |
 |---|---|
