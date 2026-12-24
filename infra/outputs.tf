@@ -5,7 +5,7 @@ output "api_service_url" {
 
 output "media_service_url" {
   value       = google_cloud_run_v2_service.services["media"].uri
-  description = "Cloud Run media service URL; the media domain maps directly here for WebSockets."
+  description = "Private implementation URL for the media service; WebSocket clients use the media domain through the load balancer."
 }
 
 output "api_domain" {
@@ -20,17 +20,12 @@ output "api_gateway_default_hostname" {
 
 output "api_gateway_load_balancer_ip" {
   value       = google_compute_global_address.api_gateway.address
-  description = "Create an A record for the environment's api_domain with this value."
+  description = "Create A records for api_domain and media_domain with this value."
 }
 
 output "media_domain" {
   value       = var.media_domain
-  description = "Create the DNS record requested by the Cloud Run domain mapping for this WebSocket hostname."
-}
-
-output "media_domain_mapping_records" {
-  value       = try(google_cloud_run_domain_mapping.media.status[0].resource_records, [])
-  description = "DNS records required to route the environment's media_domain to Cloud Run."
+  description = "WebSocket hostname routed through the global HTTPS load balancer to the Mumbai media service."
 }
 
 output "postcall_queue_name" {

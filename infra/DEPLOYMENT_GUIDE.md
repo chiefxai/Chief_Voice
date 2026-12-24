@@ -134,7 +134,7 @@ export TF_STATE_BUCKET_DEV=YOUR_DEV_TERRAFORM_STATE_BUCKET
 ./infra/deploy.sh dev
 ```
 
-The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend image, and applies the API and media Cloud Run services, Cloud Tasks queue, private Postgres/Redis VM, Secret Manager entries, private recording bucket, API Gateway, global HTTPS load balancer for the custom API hostname, and media hostname mapping. Regional application resources run in Mumbai (`asia-south1`). Review the Terraform plan shown by each apply before approving it.
+The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend image, and applies the API and media Cloud Run services, Cloud Tasks queue, private Postgres/Redis VM, Secret Manager entries, private recording bucket, API Gateway, and global HTTPS load balancer. The load balancer routes the API hostname to API Gateway and the WebSocket hostname to the media service through a regional serverless NEG. Regional application resources run in Mumbai (`asia-south1`). Review the Terraform plan shown by each apply before approving it.
 
 After deployment, read the environment outputs:
 
@@ -144,11 +144,10 @@ terraform -chdir=infra output
 
 Create the DNS records in the DNS provider for `elvoryx.in`:
 
-- `api.dev.voice.elvoryx.in`: A record to `api_gateway_load_balancer_ip`.
-- `media.dev.voice.elvoryx.in`: add the record(s) returned by `media_domain_mapping_records`.
+- `api.dev.voice.elvoryx.in` and `media.dev.voice.elvoryx.in`: A records to `api_gateway_load_balancer_ip`.
 - `dev.voice.elvoryx.in`: add the domain to the dev Vercel project and use the DNS target Vercel displays.
 
-Wait for DNS and TLS to become ready before testing the frontend. The media hostname maps directly to Cloud Run because API Gateway does not proxy WebSocket upgrades.
+Wait for DNS and TLS to become ready before testing the frontend. The load balancer uses separate managed certificates and routes WebSocket upgrades directly to Cloud Run; API Gateway handles only REST traffic.
 
 ## 4. Configure Vercel dev
 

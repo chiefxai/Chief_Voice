@@ -95,6 +95,7 @@ if [[ -n "$TERRAFORM_DEPLOYER_EMAIL" ]]; then
   BOOTSTRAP_TARGETS+=(
     -target=google_project_iam_member.terraform_deployer_secret_admin
     -target=google_project_iam_member.terraform_deployer_artifactregistry_admin
+    -target=google_project_iam_member.terraform_deployer_cloud_run_admin
   )
 fi
 terraform_apply -var-file="$TFVARS" "${BOOTSTRAP_TARGETS[@]}"
@@ -133,6 +134,11 @@ if [[ -n "$TAINTED_SERVICES" ]]; then
   done <<< "$TAINTED_SERVICES"
 fi
 
+# Apply the services first so their provider-generated URLs are persisted in
+# state before the API Gateway OpenAPI document is rendered. The gateway config
+# hash otherwise changes during the same apply when a new service URL appears.
+terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
+  -target=google_cloud_run_v2_service.services
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
 
 echo "API and media services deployed to $ENVIRONMENT. Configure the DNS records from the Terraform outputs before assigning the frontend environment variables."

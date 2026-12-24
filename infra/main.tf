@@ -130,6 +130,13 @@ resource "google_project_iam_member" "terraform_deployer_artifactregistry_admin"
   member  = "serviceAccount:${var.terraform_deployer_email}"
 }
 
+resource "google_project_iam_member" "terraform_deployer_cloud_run_admin" {
+  count   = var.terraform_deployer_email != "" ? 1 : 0
+  project = var.project_id
+  role    = "roles/run.admin"
+  member  = "serviceAccount:${var.terraform_deployer_email}"
+}
+
 resource "random_password" "database" {
   length  = 40
   special = false
@@ -804,19 +811,6 @@ resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
   member   = "serviceAccount:${google_service_account.task_invoker.email}"
 }
 
-resource "google_cloud_run_domain_mapping" "media" {
-  project  = var.project_id
-  location = var.region
-  name     = var.media_domain
-
-  metadata {
-    namespace = var.project_id
-  }
-  spec {
-    route_name = google_cloud_run_v2_service.services["media"].name
-  }
-}
-
 locals {
   gateway_openapi = templatefile("${path.module}/gateway-openapi.yaml.tftpl", {
     api_domain  = var.api_domain
@@ -880,10 +874,53 @@ resource "google_compute_backend_service" "api_gateway" {
   }
 }
 
+resource "google_compute_region_network_endpoint_group" "media" {
+  provider              = google-beta
+  project               = var.project_id
+  name                  = "${local.name_prefix}-media-neg"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+  serverless_deployment {
+    platform = "run.googleapis.com"
+    resource = google_cloud_run_v2_service.services["media"].name
+  }
+}
+
+resource "google_compute_backend_service" "media" {
+  project               = var.project_id
+  name                  = "${local.name_prefix}-media-backend"
+  protocol              = "HTTPS"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  timeout_sec           = 3600
+  backend {
+    group = google_compute_region_network_endpoint_group.media.id
+  }
+}
+
 resource "google_compute_url_map" "api_gateway" {
   project         = var.project_id
   name            = "${local.name_prefix}-api-gateway-map"
   default_service = google_compute_backend_service.api_gateway.id
+
+  host_rule {
+    hosts        = [var.api_domain]
+    path_matcher = "api"
+  }
+
+  host_rule {
+    hosts        = [var.media_domain]
+    path_matcher = "media"
+  }
+
+  path_matcher {
+    name            = "api"
+    default_service = google_compute_backend_service.api_gateway.id
+  }
+
+  path_matcher {
+    name            = "media"
+    default_service = google_compute_backend_service.media.id
+  }
 }
 
 resource "google_compute_managed_ssl_certificate" "api_gateway" {
@@ -894,11 +931,22 @@ resource "google_compute_managed_ssl_certificate" "api_gateway" {
   }
 }
 
+resource "google_compute_managed_ssl_certificate" "media" {
+  project = var.project_id
+  name    = "${local.name_prefix}-media-domain-cert"
+  managed {
+    domains = [var.media_domain]
+  }
+}
+
 resource "google_compute_target_https_proxy" "api_gateway" {
   project          = var.project_id
   name             = "${local.name_prefix}-api-gateway-https"
   url_map          = google_compute_url_map.api_gateway.id
-  ssl_certificates = [google_compute_managed_ssl_certificate.api_gateway.id]
+  ssl_certificates = [
+    google_compute_managed_ssl_certificate.api_gateway.id,
+    google_compute_managed_ssl_certificate.media.id,
+  ]
 }
 
 resource "google_compute_global_address" "api_gateway" {
