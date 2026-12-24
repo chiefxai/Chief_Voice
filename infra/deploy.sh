@@ -61,6 +61,14 @@ REGION="${REGION:-asia-south1}"
 REPOSITORY="$(sed -n 's/^[[:space:]]*artifact_repository[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$TFVARS" | head -n 1)"
 REPOSITORY="${REPOSITORY:-chiefvoice-$ENVIRONMENT}"
 
+terraform_apply() {
+  if [[ "${TF_AUTO_APPROVE:-false}" == "true" ]]; then
+    terraform -chdir="$TF_DIR" apply -auto-approve "$@"
+  else
+    terraform -chdir="$TF_DIR" apply "$@"
+  fi
+}
+
 # Separate environment-specific state buckets and prefixes keep applies from
 # discovering or mutating the other environment's resources.
 terraform -chdir="$TF_DIR" init -reconfigure \
@@ -68,12 +76,12 @@ terraform -chdir="$TF_DIR" init -reconfigure \
   -backend-config="prefix=chiefvoice/$ENVIRONMENT"
 
 # Bootstrap APIs and the environment-specific image repository before building.
-terraform -chdir="$TF_DIR" apply -var-file="$TFVARS" \
+terraform_apply -var-file="$TFVARS" \
   -target=google_project_service.required \
   -target=google_artifact_registry_repository.backend
 
 IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/voice-platform:$ENVIRONMENT-$(date -u +%Y%m%d%H%M%S)"
 gcloud builds submit "$ROOT_DIR/backend" --project "$PROJECT_ID" --tag "$IMAGE"
-terraform -chdir="$TF_DIR" apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
+terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
 
 echo "Backend deployed to $ENVIRONMENT. Configure the DNS records from the Terraform outputs before assigning the frontend environment variables."
