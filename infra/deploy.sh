@@ -87,7 +87,8 @@ terraform_apply -var-file="$TFVARS" \
   -target=google_artifact_registry_repository.backend \
   -target=google_storage_bucket.cloud_build_source \
   -target=google_storage_bucket_iam_member.cloud_build_source_reader \
-  -target=google_project_iam_member.cloud_build_log_writer
+  -target=google_project_iam_member.cloud_build_log_writer \
+  -target=google_project_iam_member.cloud_build_image_writer
 
 IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/voice-platform:$ENVIRONMENT-$(date -u +%Y%m%d%H%M%S)"
 gcloud builds submit "$ROOT_DIR/backend" \

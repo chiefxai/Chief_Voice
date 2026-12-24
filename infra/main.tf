@@ -110,6 +110,12 @@ resource "google_project_iam_member" "cloud_build_log_writer" {
   member  = "serviceAccount:${local.cloud_build_service_account}"
 }
 
+resource "google_project_iam_member" "cloud_build_image_writer" {
+  project = var.project_id
+  role    = "roles/artifactregistry.writer"
+  member  = "serviceAccount:${local.cloud_build_service_account}"
+}
+
 resource "random_password" "database" {
   length  = 40
   special = false
