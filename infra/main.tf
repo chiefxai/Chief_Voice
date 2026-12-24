@@ -1,16 +1,18 @@
 locals {
-  name_prefix         = "chiefvoice-${var.environment}"
-  artifact_repository = var.artifact_repository != "" ? var.artifact_repository : local.name_prefix
-  service_name        = var.service_name != "" ? var.service_name : "${local.name_prefix}-api"
-  media_service_name  = var.media_service_name != "" ? var.media_service_name : "${local.name_prefix}-media"
-  backend_image       = var.backend_image != "" ? var.backend_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/voice-platform:latest"
+  name_prefix                 = "chiefvoice-${var.environment}"
+  artifact_repository         = var.artifact_repository != "" ? var.artifact_repository : local.name_prefix
+  service_name                = var.service_name != "" ? var.service_name : "${local.name_prefix}-api"
+  media_service_name          = var.media_service_name != "" ? var.media_service_name : "${local.name_prefix}-media"
+  backend_image               = var.backend_image != "" ? var.backend_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/voice-platform:latest"
+  cloud_build_service_account = "${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+  cloud_build_source_bucket   = "${var.project_id}-build-source-${data.google_project.current.number}"
   # Terraform can use only non-sensitive values to decide resource shape. This
   # exposes whether the optional token exists, never the token value itself.
   vobiz_auth_token_configured = nonsensitive(var.vobiz_auth_token != "")
-  database_url        = "postgresql://voice_app:${random_password.database.result}@${google_compute_address.database.address}:5432/voice_platform"
-  redis_url           = "redis://:${random_password.redis.result}@${google_compute_address.database.address}:6379/0"
-  recording_bucket    = var.create_recording_gcs_bucket ? google_storage_bucket.recordings[0].name : var.recording_gcs_bucket
-  required_apis       = toset([
+  database_url                = "postgresql://voice_app:${random_password.database.result}@${google_compute_address.database.address}:5432/voice_platform"
+  redis_url                   = "redis://:${random_password.redis.result}@${google_compute_address.database.address}:6379/0"
+  recording_bucket            = var.create_recording_gcs_bucket ? google_storage_bucket.recordings[0].name : var.recording_gcs_bucket
+  required_apis               = toset([
     "artifactregistry.googleapis.com",
     "apigateway.googleapis.com",
     "cloudbuild.googleapis.com",
@@ -23,7 +25,7 @@ locals {
     "storage.googleapis.com",
     "vpcaccess.googleapis.com",
   ])
-  services = {
+  services                    = {
     api   = local.service_name
     media = local.media_service_name
   }
@@ -75,6 +77,45 @@ resource "google_artifact_registry_repository" "backend" {
   format        = "DOCKER"
 
   depends_on = [google_project_service.required]
+}
+
+resource "google_storage_bucket" "cloud_build_source" {
+  project                     = var.project_id
+  name                        = local.cloud_build_source_bucket
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+
+  lifecycle_rule {
+    action {
+      type = "Delete"
+    }
+    condition {
+      age = 7
+    }
+  }
+
+  depends_on = [google_project_service.required]
+}
+
+resource "google_storage_bucket_iam_member" "cloud_build_source_reader" {
+  bucket = google_storage_bucket.cloud_build_source.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${local.cloud_build_service_account}"
+}
+
+resource "google_artifact_registry_repository_iam_member" "cloud_build_image_writer" {
+  project    = var.project_id
+  location   = var.region
+  repository = google_artifact_registry_repository.backend.repository_id
+  role       = "roles/artifactregistry.writer"
+  member     = "serviceAccount:${local.cloud_build_service_account}"
+}
+
+resource "google_project_iam_member" "cloud_build_log_writer" {
+  project = var.project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${local.cloud_build_service_account}"
 }
 
 resource "random_password" "database" {

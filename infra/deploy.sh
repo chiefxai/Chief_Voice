@@ -58,6 +58,12 @@ if [[ -n "$OTHER_BUCKET" && "$OTHER_BUCKET" == "$STATE_BUCKET" ]]; then
 fi
 REGION="$(sed -n 's/^[[:space:]]*region[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$TFVARS" | head -n 1)"
 REGION="${REGION:-asia-south1}"
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+if [[ -z "$PROJECT_NUMBER" ]]; then
+  echo "Could not determine the project number for $PROJECT_ID." >&2
+  exit 1
+fi
+BUILD_SOURCE_BUCKET="${PROJECT_ID}-build-source-${PROJECT_NUMBER}"
 REPOSITORY="$(sed -n 's/^[[:space:]]*artifact_repository[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$TFVARS" | head -n 1)"
 REPOSITORY="${REPOSITORY:-chiefvoice-$ENVIRONMENT}"
 
@@ -78,10 +84,18 @@ terraform -chdir="$TF_DIR" init -reconfigure \
 # Bootstrap APIs and the environment-specific image repository before building.
 terraform_apply -var-file="$TFVARS" \
   -target=google_project_service.required \
-  -target=google_artifact_registry_repository.backend
+  -target=google_artifact_registry_repository.backend \
+  -target=google_storage_bucket.cloud_build_source \
+  -target=google_storage_bucket_iam_member.cloud_build_source_reader \
+  -target=google_artifact_registry_repository_iam_member.cloud_build_image_writer \
+  -target=google_project_iam_member.cloud_build_log_writer
 
 IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/voice-platform:$ENVIRONMENT-$(date -u +%Y%m%d%H%M%S)"
-gcloud builds submit "$ROOT_DIR/backend" --project "$PROJECT_ID" --tag "$IMAGE"
+gcloud builds submit "$ROOT_DIR/backend" \
+  --project "$PROJECT_ID" \
+  --region "$REGION" \
+  --gcs-source-staging-dir="gs://$BUILD_SOURCE_BUCKET/source" \
+  --tag "$IMAGE"
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
 
 echo "API and media services deployed to $ENVIRONMENT. Configure the DNS records from the Terraform outputs before assigning the frontend environment variables."
