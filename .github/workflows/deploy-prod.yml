@@ -1,0 +1,146 @@
+name: Deploy production to GCP
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_deploy:
+        description: Apply production Terraform changes and deploy the backend image
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chiefvoice-prod-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ inputs.confirm_deploy }}
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      TF_STATE_BUCKET_PROD: ${{ vars.TF_STATE_BUCKET }}
+      RECORDING_GCS_BUCKET: ${{ vars.RECORDING_GCS_BUCKET }}
+      RUNTIME_URL: ${{ vars.RUNTIME_URL }}
+      SUPER_ADMIN_EMAILS: ${{ vars.SUPER_ADMIN_EMAILS }}
+      GCP_REGION: asia-south1
+      TF_IN_AUTOMATION: "true"
+      TF_AUTO_APPROVE: "true"
+
+    steps:
+      - name: Require the main branch
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Run this deployment from main." >&2
+            exit 1
+          fi
+
+      - name: Validate production environment values
+        shell: bash
+        run: |
+          required=(
+            GCP_PROJECT_ID
+            GCP_WORKLOAD_IDENTITY_PROVIDER
+            GCP_DEPLOY_SERVICE_ACCOUNT
+            TF_STATE_BUCKET_PROD
+            RECORDING_GCS_BUCKET
+            RUNTIME_URL
+            SUPER_ADMIN_EMAILS
+          )
+          missing=()
+          for name in "${required[@]}"; do
+            if [[ -z "${!name:-}" ]]; then
+              missing+=("$name")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            printf 'Missing GitHub environment variables: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+          if [[ "$GCP_PROJECT_ID" != "chiefvoice-service" ]]; then
+            echo "Production deployments must target chiefvoice-service." >&2
+            exit 1
+          fi
+          if [[ "$GCP_WORKLOAD_IDENTITY_PROVIDER" != "projects/577933119654/locations/global/workloadIdentityPools/github-actions/providers/chiefvoice-prod" ]]; then
+            echo "Production WIF provider does not match the configured project." >&2
+            exit 1
+          fi
+          if [[ "$GCP_DEPLOY_SERVICE_ACCOUNT" != "chiefvoice-prod-deploy@chiefvoice-service.iam.gserviceaccount.com" ]]; then
+            echo "Production deploy service account does not match the configured project." >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os
+          import re
+          from urllib.parse import urlparse
+
+          runtime_url = os.environ["RUNTIME_URL"]
+          if urlparse(runtime_url).scheme != "wss" or not urlparse(runtime_url).netloc:
+              raise SystemExit("RUNTIME_URL must be a reachable wss:// endpoint")
+
+          emails = [email.strip() for email in os.environ["SUPER_ADMIN_EMAILS"].split(",") if email.strip()]
+          if not emails or any(not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) for email in emails):
+              raise SystemExit("SUPER_ADMIN_EMAILS must contain valid sign-in email addresses")
+          PY
+
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud with WIF
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.7.5
+
+      - name: Create ignored production Terraform variables
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          emails = [email.strip() for email in os.environ["SUPER_ADMIN_EMAILS"].split(",") if email.strip()]
+          if not emails:
+              raise SystemExit("SUPER_ADMIN_EMAILS must contain at least one email address")
+
+          values = {
+              "environment": "prod",
+              "project_id": os.environ["GCP_PROJECT_ID"],
+              "recording_gcs_bucket": os.environ["RECORDING_GCS_BUCKET"],
+              "runtime_url": os.environ["RUNTIME_URL"],
+              "super_admin_emails": emails,
+              "frontend_origin": "https://voice.elvoryx.in",
+              "api_domain": "api.voice.elvoryx.in",
+              "media_domain": "media.voice.elvoryx.in",
+              "auth_cookie_domain": ".voice.elvoryx.in",
+          }
+
+          path = Path("infra/environments/prod.tfvars")
+          lines = []
+          for key, value in values.items():
+              lines.append(f"{key} = {json.dumps(value)}")
+          path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+
+      - name: Deploy production API and media services
+        run: ./infra/deploy.sh prod

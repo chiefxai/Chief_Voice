@@ -325,5 +325,3 @@ class KnowledgeBaseStore:
                        (customer_id, base_id))
             result = db.execute("DELETE FROM knowledge_bases WHERE customer_id = ? AND id = ?", (customer_id, base_id))
             return result.rowcount == 1
-
-\n

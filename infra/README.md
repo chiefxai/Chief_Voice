@@ -20,12 +20,12 @@ Each GCP environment gets its own project, network, two Cloud Run services, Clou
 
 Both Cloud Run services use the same image with `VOICE_SERVICE_ROLE=api` or `media`. The role gate restricts API instances to HTTP and media instances to health checks and the approved WebSocket paths. A PostgreSQL advisory lock serializes store initialization while either service runs schema migrations.
 
-The existing Vercel project `chief-voice` owns the production hostname `voice.elvoryx.in`. Create a second Vercel project for dev, rooted at `frontend`, and assign `dev.voice.elvoryx.in` to it. The project names do not have to match the GCP project IDs.
+The existing Vercel project `chief-voice` owns the production hostname `voice.elvoryx.in`, but it is linked to `chiefxai/chief-voice`, not this repository (`chiefxai/Chief_Voice`). Create a separate Vercel project for this repository, rooted at `frontend`, and validate it on its generated `vercel.app` hostname. Move `voice.elvoryx.in` only after the new GCP backend is healthy. A separate dev Vercel project can use `dev.voice.elvoryx.in` after a dev GCP project is available.
 
 ## One-time setup
 
-1. Create separate GCP projects for dev and prod, enable billing, and authenticate `gcloud` as an identity that can deploy the stack.
-2. Create a protected, versioned GCS Terraform state bucket for each environment. Set `TF_STATE_BUCKET_DEV` and `TF_STATE_BUCKET_PROD` to those bucket names when deploying. Keep the buckets in a controlled project and grant state access only to the deployment identities that need each environment. Terraform state contains generated database, Redis, provider-encryption, and recording HMAC credentials.
+1. Production uses the existing GCP project `chiefvoice-service`; a separate GCP project is still needed for dev. Enable billing and authenticate `gcloud` as an identity that can deploy the stack.
+2. Create a new protected, versioned GCS Terraform state bucket for prod named `chiefvoice-service-prod-tfstate-577933119654`. Keep dev state in a different bucket. Grant state access only to the deployment identity for that environment. Terraform state contains generated database, Redis, provider-encryption, and recording HMAC credentials.
 3. Create DNS records for `voice.elvoryx.in` and `dev.voice.elvoryx.in` to the respective Vercel projects. Terraform outputs the API Gateway load balancer address and the Cloud Run media domain records; add the corresponding `api.*` and `media.*` DNS records after the GCP apply.
 4. Copy `infra/environments/dev.tfvars.example` to `infra/environments/dev.tfvars` and `prod.tfvars.example` to `prod.tfvars`. Fill in the project IDs, globally unique recording bucket names, speech runtime URLs, and admin emails. Actual tfvars files are ignored by Git.
 

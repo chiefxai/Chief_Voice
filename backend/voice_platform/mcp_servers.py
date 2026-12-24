@@ -107,5 +107,3 @@ class MCPServerStore:
             result = db.execute("DELETE FROM mcp_servers WHERE customer_id = ? AND id = ?",
                                 (customer_id, server_id))
             return result.rowcount == 1
-
-\n

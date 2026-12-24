@@ -96,5 +96,3 @@ class UsagePricingStore:
         with self._connection() as db:
             db.executemany("DELETE FROM telephony_usage_rates WHERE customer_id=? AND number_id=?",
                            [(customer_id, number_id) for number_id in number_ids])
-
-\n
