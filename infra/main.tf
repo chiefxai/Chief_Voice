@@ -742,7 +742,7 @@ resource "google_cloud_run_v2_service" "services" {
       }
 
       dynamic "env" {
-        for_each = var.vobiz_auth_token == "" ? [] : [1]
+        for_each = var.vobiz_auth_token == "" ? toset([]) : toset(["configured"])
         content {
           name = "VOBIZ_AUTH_TOKEN"
           value_source {
@@ -831,6 +831,7 @@ locals {
 }
 
 resource "google_api_gateway_api" "api" {
+  provider     = google-beta
   project      = var.project_id
   api_id       = "${local.name_prefix}-api"
   display_name = "ChiefVoice HTTP API"
@@ -838,6 +839,7 @@ resource "google_api_gateway_api" "api" {
 }
 
 resource "google_api_gateway_api_config" "api" {
+  provider       = google-beta
   project        = var.project_id
   api            = google_api_gateway_api.api.api_id
   api_config_id = "${local.name_prefix}-${substr(sha256(local.gateway_openapi), 0, 12)}"
@@ -853,6 +855,7 @@ resource "google_api_gateway_api_config" "api" {
 }
 
 resource "google_api_gateway_gateway" "api" {
+  provider     = google-beta
   project      = var.project_id
   region       = var.region
   gateway_id   = "${local.name_prefix}-api"
