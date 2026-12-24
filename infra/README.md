@@ -4,19 +4,20 @@ For the operator checklist covering credential sources, exact per-environment fi
 
 ChiefVoice uses two independently deployed environments:
 
-| Environment | Frontend | REST API | WebSocket endpoint |
+| Environment | Frontend | REST API (browser) | Media WebSockets |
 | --- | --- | --- | --- |
-| Dev | `https://dev.voice.elvoryx.in` | `https://api.dev.voice.elvoryx.in` | `https://media.dev.voice.elvoryx.in` |
-| Prod | `https://voice.elvoryx.in` | `https://api.voice.elvoryx.in` | `https://media.voice.elvoryx.in` |
+| Dev | `https://dev.voice.elvoryx.in` | Same-origin `/api` via Vercel | Direct Mumbai Cloud Run URL |
+| Prod | `https://voice.elvoryx.in` | Same-origin `/api` via Vercel | Direct Mumbai Cloud Run URL |
 
-Each GCP environment gets its own project, network, REST API and media Cloud Run services, Cloud Tasks queue, Postgres/Redis VM, recording bucket, secrets, and Terraform state. Regional resources run in Mumbai (`asia-south1`); the database VM defaults to `asia-south1-a`, 2 vCPU, 4 GB RAM, and a 50 GB disk. A global external HTTPS Application Load Balancer routes the custom `api.*` and `media.*` hostnames to the matching Mumbai Cloud Run services. The dev environment has its own cookie domain (`.dev.voice.elvoryx.in`) and Redis namespace.
+Each GCP environment gets its own project, network, REST API and media Cloud Run services, API Gateway, Cloud Tasks queue, Postgres/Redis VM, recording bucket, secrets, and Terraform state. Cloud Run and data resources run in Mumbai (`asia-south1`); API Gateway uses Tokyo (`asia-northeast1`) because API Gateway is not offered in Mumbai. The database VM defaults to `asia-south1-a`, 2 vCPU, 4 GB RAM, and a 50 GB disk. The browser calls the generated API Gateway hostname through a same-origin Vercel `/api` proxy so auth cookies remain first-party. Media WebSockets connect directly to the media service's `run.app` URL. The dev environment has its own cookie domain (`.dev.voice.elvoryx.in`) and Redis namespace.
 
-Google Cloud API Gateway does not currently support deployment in Mumbai. The REST API therefore uses a direct Cloud Run serverless NEG behind the HTTPS load balancer to keep the backend in one region and retain `api.voice.elvoryx.in`.
+The external HTTPS load balancer is retained temporarily during the first API Gateway rollout so the Vercel environment can be switched and verified. The follow-up Terraform apply removes its forwarding rule, certificates, address, URL map, backends, and serverless NEGs. Backend API custom hostnames are not used after the cutover.
 
 ## Runtime topology
 
-- **REST API Cloud Run service** serves browser HTTP requests and telephony callbacks. The HTTPS load balancer routes the `api.*` host to this service. The service also exposes the authenticated internal Cloud Tasks handler.
-- **Media Cloud Run service** accepts Vobiz and direct-call WebSockets, plus the customer live-event WebSocket. The `media.*` host maps directly to this service.
+- **API Gateway** exposes the REST API at its generated `gateway.dev` hostname. Browser requests use Vercel's same-origin `/api` proxy, and telephony callbacks use the generated gateway URL. Cloud Tasks invokes the API's direct Cloud Run URL with a Cloud Run audience so its OIDC token is validated by the service.
+- **REST API Cloud Run service** serves API Gateway requests and provider callbacks. It also exposes the authenticated internal Cloud Tasks handler.
+- **Media Cloud Run service** accepts Vobiz and direct-call WebSockets, plus the customer live-event WebSocket, at its direct generated Cloud Run URL.
 - **Speech runtime** is not provisioned. `VOICE_RUNTIME_MAX_CALLS` defaults to `0`, so live speech sessions stay disabled until a hosted speech WebSocket runtime is configured. The backend retains its provider adapter and optional OIDC audience support for a future runtime.
 - **Cloud Tasks** invokes the REST API task handler with a Cloud Run OIDC identity to evaluate completed post-call sessions. The durable job table is the source of truth; the API dispatcher recovers task enqueue failures.
 - **Postgres and Redis** share the private VM. Both Cloud Run services use the same database and Redis secrets. Redis backs call capacity and cross-service live-event fanout.
@@ -29,7 +30,7 @@ The existing Vercel project `chief-voice` owns the production hostname `voice.el
 
 1. Production uses the existing GCP project `chiefvoice-service`; a separate GCP project is still needed for dev. Enable billing and authenticate `gcloud` as an identity that can deploy the stack.
 2. Create a new protected, versioned GCS Terraform state bucket for prod named `chiefvoice-service-prod-tfstate-577933119654`. Keep dev state in a different bucket. Grant state access only to the deployment identity for that environment. Terraform state contains generated database, Redis, operator, media-signing, and provider-encryption credentials.
-3. Create DNS records for `voice.elvoryx.in` and `dev.voice.elvoryx.in` to the respective Vercel projects. Terraform outputs `api_load_balancer_ip`; add A records for the corresponding `api.*` and `media.*` domains after the GCP apply.
+3. Create DNS records only for `voice.elvoryx.in` and `dev.voice.elvoryx.in` on the respective Vercel projects. The API Gateway and media endpoints use generated Google hostnames, so no backend DNS records are required. Remove the old `api.*` and `media.*` DNS records after the Vercel cutover is verified.
 4. Copy `infra/environments/dev.tfvars.example` to `infra/environments/dev.tfvars` and `prod.tfvars.example` to `prod.tfvars`. Fill in the project IDs, globally unique recording bucket names, and admin emails. Actual tfvars files are ignored by Git.
 
 Use a different GCP project and state bucket per environment. This also prevents a dev apply from sharing state or production credentials. `infra/deploy.sh` only accepts `dev` or `prod` and uses a distinct state prefix (`chiefvoice/dev` or `chiefvoice/prod`) in the selected bucket.
@@ -44,7 +45,7 @@ export TF_STATE_BUCKET_PROD=your-prod-state-bucket
 ./infra/deploy.sh dev
 ```
 
-Inspect and approve both Terraform plans. After dev is ready, deploy prod with `./infra/deploy.sh prod`. The script initializes the matching remote state, creates required Google APIs and Artifact Registry, builds the backend image, and applies the API/media Cloud Run services, VM, private networking, Secret Manager, recording storage, and HTTPS load balancer. Regional application resources use Mumbai (`asia-south1`); the HTTPS load balancer is global to support the confirmed custom API hostname `api.voice.elvoryx.in`.
+Inspect and approve both Terraform plans. After dev is ready, deploy prod with `./infra/deploy.sh prod`. The script initializes the matching remote state, enables required APIs, builds the backend image, and applies the API/media Cloud Run services, API Gateway, VM, private networking, Secret Manager, recording storage, and legacy HTTPS frontend during the cutover. It then records the generated Gateway and media URLs and reapplies Cloud Run with those origins. After updating and verifying Vercel, remove the legacy HTTPS frontend in a follow-up Terraform change.
 
 No hosted speech runtime is included. Live voice sessions remain disabled by the default runtime capacity of zero until an external speech WebSocket endpoint is available and configured.
 
@@ -57,10 +58,11 @@ Set these Vercel build environment variables for each environment. Values must m
 | Variable | Dev value | Prod value |
 | --- | --- | --- |
 | `VITE_DEPLOY_ENV` | `dev` | `prod` |
-| `VITE_API_BASE_URL` | `https://api.dev.voice.elvoryx.in` | `https://api.voice.elvoryx.in` |
-| `VITE_WEBSOCKET_BASE_URL` | `https://media.dev.voice.elvoryx.in` | `https://media.voice.elvoryx.in` |
+| `API_GATEWAY_URL` | Generated `api_gateway_url` output | Generated `api_gateway_url` output |
+| `VITE_API_BASE_URL` | `/api` | `/api` |
+| `VITE_WEBSOCKET_BASE_URL` | Generated `media_service_url` output | Generated `media_service_url` output |
 
-Deploy dev from its Vercel project and verify login, API access, WebSocket calls, recordings, and provider callbacks before promoting a release to prod. The frontend calls the configured API origin directly, so API CORS must allow the exact frontend origin set in the matching tfvars file. Do not use the old production-only `/api` rewrite for dev traffic.
+Deploy dev from its Vercel project and verify login, API access, WebSocket calls, recordings, and provider callbacks before promoting a release to prod. The `/api` request is proxied by Vercel to the environment-specific Gateway hostname, preserving first-party cookies. WebSocket traffic uses the generated Cloud Run media URL. API CORS continues to allow the exact frontend origin set in the matching tfvars file.
 
 ## Authentication rollout boundary
 
@@ -71,5 +73,5 @@ The only implemented backend auth provider is local email/password auth. It is s
 - Recordings use private Google Cloud Storage with uniform bucket-level access, public access prevention, and versioning. Set a lifecycle/retention policy that matches the recording policy before customer calls.
 - Cloud Run accesses the private recording bucket with its attached service account through Application Default Credentials. No storage service-account or HMAC key is created. State snapshots and backups must be protected like credentials.
 - Workspace-owned Vobiz credentials are encrypted with a stable provider-credential key in Secret Manager. Keep that key and Terraform state protected; changing the key without re-encrypting stored credentials makes them unreadable.
-- The media Cloud Run service is publicly invokable for browser WebSocket sessions. The REST service is also public-invoker so the HTTPS load balancer can reach it. App sessions still enforce user and workspace permissions; application authentication remains required for customer routes.
+- The media Cloud Run service is publicly invokable for browser WebSocket sessions. The REST service is publicly invokable so API Gateway and telephony providers can reach it. App sessions still enforce user and workspace permissions; application authentication remains required for customer routes.
 - PostgreSQL and Redis are on the same private VM. Terraform does not configure automated database backups, point-in-time recovery, or HA.

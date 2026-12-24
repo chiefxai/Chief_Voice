@@ -135,9 +135,49 @@ if [[ -n "$TAINTED_SERVICES" ]]; then
 fi
 
 # Apply the services first so their provider-generated URLs are persisted in
-# state before the serverless NEG and HTTPS load balancer are configured.
+# state before the API Gateway and legacy load balancer are configured.
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -target=google_cloud_run_v2_service.services
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
 
-echo "API and media services deployed to $ENVIRONMENT. Configure the DNS records from the Terraform outputs before assigning the frontend environment variables."
+API_GATEWAY_URL="$(terraform -chdir="$TF_DIR" output -raw api_gateway_url)"
+MEDIA_URL="$(terraform -chdir="$TF_DIR" output -raw media_service_url)"
+if [[ "$API_GATEWAY_URL" != https://*.gateway.dev || "$MEDIA_URL" != https://*.run.app ]]; then
+  echo "Terraform returned an unexpected API Gateway or media URL." >&2
+  exit 1
+fi
+
+# The REST gateway and media service URLs are provider-generated. Persist them
+# in the ignored environment file so Cloud Tasks and carrier callbacks use the
+# gateway, while browser WebSockets go straight to the media Cloud Run service.
+PUBLIC_API_ORIGIN="$API_GATEWAY_URL" MEDIA_ORIGIN="$MEDIA_URL" python3 - "$TFVARS" <<'PY'
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+values = {
+    "public_api_origin": os.environ["PUBLIC_API_ORIGIN"],
+    "media_origin": os.environ["MEDIA_ORIGIN"],
+}
+existing = path.read_text(encoding="utf-8") if path.exists() else ""
+for key in values:
+    existing = re.sub(rf"(?m)^\s*{re.escape(key)}\s*=.*(?:\n|$)", "", existing)
+existing = existing.rstrip() + "\n\n" + "\n".join(
+    f"{key} = {json.dumps(value)}" for key, value in values.items()
+) + "\n"
+path.write_text(existing, encoding="utf-8")
+PY
+
+# Reconcile the generated origins into both Cloud Run roles after API Gateway
+# exists. The old HTTPS frontend remains managed during the Vercel cutover.
+terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
+
+echo "API Gateway and media service deployed to $ENVIRONMENT."
+echo "Set these values in the matching Vercel project and redeploy:"
+echo "API_GATEWAY_URL=$API_GATEWAY_URL"
+echo "VITE_API_BASE_URL=/api"
+echo "VITE_WEBSOCKET_BASE_URL=$MEDIA_URL"
+echo "The previous load balancer is retained until the Vercel cutover is verified."

@@ -10,7 +10,7 @@ This guide separates the values you provide from the credentials Terraform creat
 | Terraform state bucket names | Create one globally unique bucket per environment in Google Cloud Console → Cloud Storage → Buckets. Use `asia-south1`, uniform bucket-level access, public access prevention, and object versioning. | Shell variables `TF_STATE_BUCKET_DEV` and `TF_STATE_BUCKET_PROD` when running `infra/deploy.sh` |
 | Recording bucket names | Choose two other globally unique names. Terraform creates these private buckets in the matching GCP project. Do not reuse the Terraform state buckets. | `recording_gcs_bucket` in each environment's `.tfvars` file |
 | Super-admin email | The email address you will use to register/sign in to ChiefVoice. | `super_admin_emails` in each `.tfvars` file |
-| Vercel project access | Vercel dashboard access to the existing `chief-voice` production project and permission to create a dev project. | Set the three `VITE_*` variables in each Vercel project as described below |
+| Vercel project access | Vercel dashboard access to the `chiefvoice-prod` project and the dev project. | Set `API_GATEWAY_URL`, `VITE_API_BASE_URL`, and `VITE_WEBSOCKET_BASE_URL` in each project as described below |
 | Vobiz account credentials | Vobiz dashboard → account Auth ID and Auth Token for the account that owns the numbers. | Enter them in ChiefVoice → Phone numbers → Add connection after the app is running. They are stored encrypted by the app; do not put them in Git, Vercel, or the tfvars files. |
 
 The API, media, Cloud Tasks, database, Redis, operator, media-signing, and provider-encryption credentials are created by Terraform and stored in Secret Manager. Cloud Run accesses the private recording bucket with its attached service account through Application Default Credentials. Terraform state also contains sensitive generated values, so keep the state buckets private and versioned. Do not download a service-account JSON key for local Terraform; use Google Application Default Credentials (ADC).
@@ -101,7 +101,7 @@ The dev workflow uses the separate GitHub environment `dev` and must point to a 
 
 Production is targeted at the existing `chiefvoice-service` project in `asia-south1`. A separate dev project is still required before setting up the `dev` GitHub environment; do not reuse the production project for dev. Project IDs must be unique in Google Cloud and billing must be enabled. The Google identity performing first-time setup needs permission to enable APIs and create Artifact Registry, VPC networking, service accounts/IAM bindings, Cloud Run, Cloud Tasks, a Compute Engine VM, Secret Manager, load-balancer resources, and Cloud Storage. A project Owner can perform the initial setup; an organization administrator may need to allow the required services and IAM grants.
 
-Google Cloud API Gateway currently does not support deployment in Mumbai (`asia-south1`). To keep the API service in Mumbai and preserve the custom API hostname, this stack routes HTTPS directly through a global external Application Load Balancer (L7) to the regional Cloud Run API service. The same frontend routes the media hostname to the regional media service. The load balancer frontend is global; both application services and regional NEGs stay in Mumbai. See [API Gateway supported regions](https://cloud.google.com/api-gateway/docs/deployment-model#regions) and [global external load balancing for Cloud Run](https://cloud.google.com/load-balancing/docs/https/setup-global-ext-https-serverless).
+Google Cloud API Gateway is not available in Mumbai (`asia-south1`), so this setup deploys the REST Gateway in Tokyo (`asia-northeast1`) and keeps the API, media worker, database, Redis, and recording bucket in Mumbai. The gateway uses its generated `gateway.dev` hostname. Vercel proxies browser `/api/*` requests to the gateway at the same frontend origin, keeping login cookies first-party. The media worker uses its direct Cloud Run `run.app` URL for WebSockets. No custom backend domain or external HTTPS load balancer is needed after migration. See [API Gateway supported regions](https://cloud.google.com/api-gateway/docs/deployment-model#regions) and [Vercel external rewrites](https://vercel.com/docs/routing/rewrites).
 
 Install Terraform 1.7 or newer and the Google Cloud CLI. In a terminal, sign in as the Google identity that has the permissions above:
 
@@ -136,7 +136,7 @@ export TF_STATE_BUCKET_DEV=YOUR_DEV_TERRAFORM_STATE_BUCKET
 ./infra/deploy.sh dev
 ```
 
-The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend image, and applies the API and media Cloud Run services, Cloud Tasks queue, private Postgres/Redis VM, Secret Manager entries, private recording bucket, and global HTTPS load balancer. The load balancer routes the API and media hostnames to their matching Mumbai Cloud Run services through regional serverless NEGs. Regional application resources run in Mumbai (`asia-south1`). Review the Terraform plan shown by each apply before approving it.
+The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend image, and applies the API and media Cloud Run services, API Gateway, Cloud Tasks queue, private Postgres/Redis VM, Secret Manager entries, recording bucket, and (temporarily during migration) the existing HTTPS load balancer. Once the Gateway exists, the script reads its generated hostname and the media Cloud Run URL, updates the ignored tfvars, and applies those URLs to the Cloud Run services. Regional app and data resources run in Mumbai (`asia-south1`); API Gateway runs in Tokyo (`asia-northeast1`). The first deployment retains the existing load balancer so the Vercel cutover can happen without taking the app offline. After Vercel is using `/api` and the direct media URL, a follow-up deploy removes the old load balancer resources.
 
 After deployment, read the environment outputs:
 
@@ -144,12 +144,7 @@ After deployment, read the environment outputs:
 terraform -chdir=infra output
 ```
 
-Create the DNS records in the DNS provider for `elvoryx.in`:
-
-- `api.dev.voice.elvoryx.in` and `media.dev.voice.elvoryx.in`: A records to `api_load_balancer_ip`.
-- `dev.voice.elvoryx.in`: add the domain to the dev Vercel project and use the DNS target Vercel displays.
-
-Wait for DNS and TLS to become ready before testing the frontend. The load balancer uses separate managed certificates and routes both REST and WebSocket traffic directly to the matching Cloud Run service.
+Add only `dev.voice.elvoryx.in` to the dev Vercel project and use the DNS target Vercel displays. No API or media DNS records are required; Terraform outputs the generated API Gateway and Cloud Run URLs.
 
 ## 4. Configure Vercel dev
 
@@ -157,11 +152,12 @@ In Vercel, import `chiefxai/Chief_Voice` as a new project for dev. Set **Root Di
 
 ```text
 VITE_DEPLOY_ENV=dev
-VITE_API_BASE_URL=https://api.dev.voice.elvoryx.in
-VITE_WEBSOCKET_BASE_URL=https://media.dev.voice.elvoryx.in
+API_GATEWAY_URL=<copy the complete api_gateway_url Terraform output>
+VITE_API_BASE_URL=/api
+VITE_WEBSOCKET_BASE_URL=https://<generated-media-service>.run.app
 ```
 
-Save and redeploy. Vite embeds these public endpoint values in the browser bundle, so never put a private key, provider token, database URL, or operator token in a `VITE_*` variable. If a value changes, redeploy the project for the new value to reach the frontend.
+Save and redeploy. `API_GATEWAY_URL` is read by Vercel routing and is not embedded in the browser bundle. The two `VITE_*` values are public. Never put a private key, provider token, database URL, or operator token in a `VITE_*` variable. If an endpoint changes, redeploy the project for the new value to reach the frontend.
 
 ## 5. Verify dev before prod
 
@@ -175,8 +171,9 @@ The existing Vercel project named `chief-voice` currently points at a different 
 
 ```text
 VITE_DEPLOY_ENV=prod
-VITE_API_BASE_URL=https://api.voice.elvoryx.in
-VITE_WEBSOCKET_BASE_URL=https://media.voice.elvoryx.in
+API_GATEWAY_URL=<copy the complete api_gateway_url Terraform output>
+VITE_API_BASE_URL=/api
+VITE_WEBSOCKET_BASE_URL=https://<generated-media-service>.run.app
 ```
 
 Deploy the backend to the production GCP project and state bucket:
@@ -188,7 +185,7 @@ export TF_STATE_BUCKET_PROD=YOUR_PROD_TERRAFORM_STATE_BUCKET
 terraform -chdir=infra output
 ```
 
-Add A records for `api.voice.elvoryx.in` and `media.voice.elvoryx.in` using `api_load_balancer_ip`, then deploy the Vercel project. Keep the prod project private while validating the route and call flow.
+After `./infra/deploy.sh prod`, copy `api_gateway_url` and `media_service_url` from Terraform output into the Vercel environment variables above. Deploy the Vercel project and validate login, REST calls, WebSocket sessions, and provider callback URLs. Then remove the old `api.voice.elvoryx.in` and `media.voice.elvoryx.in` DNS records and apply the Terraform removal of the legacy load balancer. Keep the prod project private while validating the route and call flow.
 
 ## Credential placement and current limitations
 
@@ -202,4 +199,4 @@ Add A records for `api.voice.elvoryx.in` and `media.voice.elvoryx.in` using `api
 
 ## Stop and inspect
 
-The apply creates billable Cloud Run, load-balancer, VM, disk, Cloud Tasks, and storage resources in each project. Deploy dev first and inspect the plan. The VM is the requested 2 vCPU / 4 GB / 50 GB shape and hosts both Postgres and Redis; it is not a highly available database tier. Set up and verify encrypted off-VM backups before storing customer call data.
+The apply creates billable API Gateway, Cloud Run, VM, disk, Cloud Tasks, and storage resources in each project. During the first migration deploy it also retains the old load balancer until Vercel is verified; the follow-up deploy removes it. Deploy dev first and inspect the plan. The VM is the requested 2 vCPU / 4 GB / 50 GB shape and hosts both Postgres and Redis; it is not a highly available database tier. Set up and verify encrypted off-VM backups before storing customer call data.

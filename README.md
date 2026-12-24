@@ -85,7 +85,7 @@ The development proxy is intended for a local workspace. Dev and prod use isolat
 npm --prefix frontend run build
 ~~~
 
-The output is in `frontend/dist/`. Set `VITE_API_BASE_URL` and `VITE_WEBSOCKET_BASE_URL` to the matching environment endpoints before deployment. Vercel builds validate these values and reject dev/prod cross-wiring.
+The output is in `frontend/dist/`. On Vercel, set `VITE_API_BASE_URL=/api`, `API_GATEWAY_URL` to the generated environment Gateway URL, and `VITE_WEBSOCKET_BASE_URL` to the generated media Cloud Run URL. The `/api` route stays same-origin so the browser can keep first-party auth cookies.
 
 ## Design guidance
 

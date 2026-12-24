@@ -1,26 +1,31 @@
 output "api_service_url" {
   value       = google_cloud_run_v2_service.services["api"].uri
-  description = "Implementation URL for the REST API Cloud Run service. Public API traffic uses the custom-domain HTTPS load balancer."
+  description = "Direct Cloud Run REST API URL. API Gateway and telephony callbacks use the generated gateway URL."
 }
 
 output "media_service_url" {
   value       = google_cloud_run_v2_service.services["media"].uri
-  description = "Private implementation URL for the media service; WebSocket clients use the media domain through the load balancer."
+  description = "Direct Cloud Run URL for media WebSocket clients."
+}
+
+output "api_gateway_url" {
+  value       = "https://${google_api_gateway_gateway.backend.default_hostname}"
+  description = "Generated API Gateway URL. Set this as API_GATEWAY_URL in the matching Vercel project."
 }
 
 output "api_domain" {
   value       = var.api_domain
-  description = "Stable REST API and telephony callback hostname routed to Cloud Run through the HTTPS load balancer."
+  description = "Legacy REST hostname retained only during the API Gateway cutover."
 }
 
 output "api_load_balancer_ip" {
   value       = google_compute_global_address.api_gateway.address
-  description = "Create A records for api_domain and media_domain with this value. The global L7 HTTPS frontend routes to Mumbai Cloud Run services."
+  description = "Legacy HTTPS load balancer IP retained only during the API Gateway cutover."
 }
 
 output "media_domain" {
   value       = var.media_domain
-  description = "WebSocket hostname routed through the global HTTPS load balancer to the Mumbai media service."
+  description = "Legacy media hostname retained only during the API Gateway cutover."
 }
 
 output "postcall_queue_name" {

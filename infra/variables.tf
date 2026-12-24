@@ -18,6 +18,12 @@ variable "region" {
   default     = "asia-south1"
 }
 
+variable "api_gateway_region" {
+  description = "Google API Gateway region. Mumbai is not currently supported, so the gateway uses a supported nearby region."
+  type        = string
+  default     = "asia-northeast1"
+}
+
 variable "zone" {
   description = "Mumbai zone for the PostgreSQL and Redis VM."
   type        = string
@@ -30,13 +36,25 @@ variable "frontend_origin" {
 }
 
 variable "api_domain" {
-  description = "Custom host routed through the HTTPS load balancer to the REST API and used for telephony callbacks."
+  description = "Legacy REST API custom hostname kept during the zero-downtime migration away from the external load balancer."
   type        = string
 }
 
 variable "media_domain" {
-  description = "Direct Cloud Run hostname used by browser WebSocket sessions."
+  description = "Legacy media hostname kept during the zero-downtime migration away from the external load balancer."
   type        = string
+}
+
+variable "public_api_origin" {
+  description = "Generated API Gateway origin used for telephony callbacks and Cloud Tasks. The deploy script fills this after gateway creation."
+  type        = string
+  default     = ""
+}
+
+variable "media_origin" {
+  description = "Generated Cloud Run media service origin used by browser WebSockets. The deploy script fills this after service creation."
+  type        = string
+  default     = ""
 }
 
 variable "auth_cookie_domain" {

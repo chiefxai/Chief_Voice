@@ -3,6 +3,13 @@
   "buildCommand": "npm run build:vercel",
   "installCommand": "npm ci",
   "outputDirectory": "dist",
+  "routes": [
+    {
+      "src": "/api/(.*)",
+      "dest": "${API_GATEWAY_URL}/$1",
+      "env": ["API_GATEWAY_URL"]
+    }
+  ],
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ]

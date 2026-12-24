@@ -4,24 +4,19 @@ if (!isVercelBuild) process.exit(0);
 const environment = process.env.VITE_DEPLOY_ENV;
 const apiBaseUrl = process.env.VITE_API_BASE_URL;
 const websocketBaseUrl = process.env.VITE_WEBSOCKET_BASE_URL;
-const expected = {
-  dev: {
-    api: 'https://api.dev.voice.elvoryx.in',
-    websocket: 'https://media.dev.voice.elvoryx.in',
-  },
-  prod: {
-    api: 'https://api.voice.elvoryx.in',
-    websocket: 'https://media.voice.elvoryx.in',
-  },
-};
+const apiGatewayUrl = process.env.API_GATEWAY_URL;
 
-if (!Object.hasOwn(expected, environment)) {
+if (!['dev', 'prod'].includes(environment)) {
   throw new Error('Set VITE_DEPLOY_ENV to dev or prod in the Vercel environment settings.');
 }
-if (apiBaseUrl !== expected[environment].api) {
-  throw new Error(`VITE_API_BASE_URL must be ${expected[environment].api} for ${environment}.`);
+if (apiBaseUrl !== '/api' && !/^https:\/\/[^/]+$/.test(apiBaseUrl || '')) {
+  throw new Error('VITE_API_BASE_URL must be /api or a bare HTTPS API origin.');
 }
-if (websocketBaseUrl !== expected[environment].websocket) {
-  throw new Error(`VITE_WEBSOCKET_BASE_URL must be ${expected[environment].websocket} for ${environment}.`);
+if (!/^https:\/\/[^/]+\.run\.app$/.test(websocketBaseUrl || '') &&
+    !/^https:\/\/[^/]+\.voice\.elvoryx\.in$/.test(websocketBaseUrl || '')) {
+  throw new Error('VITE_WEBSOCKET_BASE_URL must be a Cloud Run URL or a legacy voice.elvoryx.in URL.');
 }
-console.log(`Vercel environment configuration is valid for ${environment}.`);
+if (apiBaseUrl === '/api' && !/^https:\/\/[^/]+\.gateway\.dev$/.test(apiGatewayUrl || '')) {
+  throw new Error('Set API_GATEWAY_URL to the generated HTTPS API Gateway hostname when VITE_API_BASE_URL is /api.');
+}
+console.log(`Vercel endpoint configuration is valid for ${environment}.`);

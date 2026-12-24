@@ -6,6 +6,8 @@ locals {
   backend_image               = var.backend_image != "" ? var.backend_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/voice-platform:latest"
   cloud_build_service_account = "${data.google_project.current.number}-compute@developer.gserviceaccount.com"
   cloud_build_source_bucket   = "${var.project_id}-build-source-${data.google_project.current.number}"
+  public_api_origin           = var.public_api_origin != "" ? trimsuffix(var.public_api_origin, "/") : "https://${var.api_domain}"
+  media_origin                = var.media_origin != "" ? trimsuffix(var.media_origin, "/") : "https://${var.media_domain}"
   # Terraform can use only non-sensitive values to decide resource shape. This
   # exposes whether the optional token exists, never the token value itself.
   vobiz_auth_token_configured = nonsensitive(var.vobiz_auth_token != "")
@@ -14,11 +16,14 @@ locals {
   recording_bucket            = var.create_recording_gcs_bucket ? google_storage_bucket.recordings[0].name : var.recording_gcs_bucket
   required_apis               = toset([
     "artifactregistry.googleapis.com",
+    "apigateway.googleapis.com",
     "cloudbuild.googleapis.com",
     "cloudtasks.googleapis.com",
     "compute.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
+    "servicemanagement.googleapis.com",
+    "servicecontrol.googleapis.com",
     "storage.googleapis.com",
     "vpcaccess.googleapis.com",
   ])
@@ -587,11 +592,11 @@ resource "google_cloud_run_v2_service" "services" {
 
       env {
         name  = "VOICE_PUBLIC_ORIGIN"
-        value = "https://${var.api_domain}"
+        value = local.public_api_origin
       }
       env {
         name  = "VOICE_MEDIA_ORIGIN"
-        value = "https://${var.media_domain}"
+        value = local.media_origin
       }
       env {
         name  = "VOICE_SERVICE_ROLE"
@@ -615,11 +620,11 @@ resource "google_cloud_run_v2_service" "services" {
       }
       env {
         name  = "VOICE_CLOUD_TASKS_TARGET_URL"
-        value = "https://${var.api_domain}"
+        value = google_cloud_run_v2_service.services["api"].uri
       }
       env {
         name  = "VOICE_CLOUD_TASKS_AUDIENCE"
-        value = "https://${var.api_domain}"
+        value = google_cloud_run_v2_service.services["api"].uri
       }
       env {
         name  = "VOICE_CLOUD_TASKS_INVOKER_EMAIL"
@@ -916,4 +921,50 @@ resource "google_compute_global_forwarding_rule" "api_gateway_https" {
   port_range            = "443"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   network_tier          = "PREMIUM"
+}
+
+locals {
+  api_gateway_openapi = templatefile("${path.module}/api-gateway.yaml.tftpl", {
+    backend_url = google_cloud_run_v2_service.services["api"].uri
+  })
+  api_gateway_config_id = "${local.name_prefix}-api-${substr(sha256(local.api_gateway_openapi), 0, 12)}"
+}
+
+resource "google_api_gateway_api" "backend" {
+  provider     = google-beta
+  project      = var.project_id
+  api_id       = "${local.name_prefix}-api"
+  display_name = "ChiefVoice ${var.environment} REST API"
+
+  depends_on = [google_project_service.required]
+}
+
+resource "google_api_gateway_api_config" "backend" {
+  provider      = google-beta
+  project       = var.project_id
+  api           = google_api_gateway_api.backend.api_id
+  api_config_id = local.api_gateway_config_id
+  display_name  = "ChiefVoice ${var.environment} REST API config"
+
+  openapi_documents {
+    document {
+      path     = "openapi.yaml"
+      contents = base64encode(local.api_gateway_openapi)
+    }
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "google_api_gateway_gateway" "backend" {
+  provider     = google-beta
+  project      = var.project_id
+  region       = var.api_gateway_region
+  gateway_id   = "${local.name_prefix}-api"
+  api_config   = google_api_gateway_api_config.backend.id
+  display_name = "ChiefVoice ${var.environment} API Gateway"
+
+  depends_on = [google_project_service.required]
 }
