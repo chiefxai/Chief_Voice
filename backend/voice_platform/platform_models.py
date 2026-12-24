@@ -11,7 +11,7 @@ import re
 import sqlite3
 from typing import Iterator
 
-from .database import connect as db_connect, database_location, ensure_database_parent
+from .database import connect as db_connect, database_location, ensure_database_parent, table_exists
 from .stage_providers import DEFAULT_MODELS, STAGES, stage_catalog
 
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}\Z")
@@ -93,7 +93,7 @@ class PlatformModelCatalogStore:
 
     @staticmethod
     def _table_exists(db: sqlite3.Connection, name: str) -> bool:
-        return db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
+        return table_exists(db, name)
 
     @staticmethod
     def _seed_existing(db: sqlite3.Connection, stage: str, rows, now: str) -> None:

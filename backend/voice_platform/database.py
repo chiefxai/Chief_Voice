@@ -214,6 +214,15 @@ class _PostgresConnection:
         return self._connection.__exit__(exc_type, exc, traceback)
 
 
+def table_exists(connection: sqlite3.Connection | _PostgresConnection, name: str) -> bool:
+    """Check for a table using the active database's catalog."""
+    if isinstance(connection, _PostgresConnection):
+        query = "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?"
+    else:
+        query = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
+    return connection.execute(query, (name,)).fetchone() is not None
+
+
 def connect(path: str | object, timeout: float = 5, isolation_level: str | None = "DEFERRED"):
     if not is_postgres(path):
         return sqlite3.connect(path, timeout=timeout, isolation_level=isolation_level)
