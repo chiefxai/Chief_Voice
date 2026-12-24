@@ -519,10 +519,10 @@ resource "google_compute_firewall" "connector_database_egress" {
 
 resource "google_compute_firewall" "connector_private_egress_deny" {
   for_each = {
-    rfc1918_10      = "10.0.0.0/8"
-    rfc1918_172     = "172.16.0.0/12"
-    rfc1918_192     = "192.168.0.0/16"
-    link_local      = "169.254.0.0/16"
+    "rfc1918-10"  = "10.0.0.0/8"
+    "rfc1918-172" = "172.16.0.0/12"
+    "rfc1918-192" = "192.168.0.0/16"
+    "link-local"  = "169.254.0.0/16"
   }
 
   project            = var.project_id
