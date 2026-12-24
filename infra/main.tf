@@ -4,6 +4,9 @@ locals {
   service_name        = var.service_name != "" ? var.service_name : "${local.name_prefix}-api"
   media_service_name  = var.media_service_name != "" ? var.media_service_name : "${local.name_prefix}-media"
   backend_image       = var.backend_image != "" ? var.backend_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/voice-platform:latest"
+  # Terraform can use only non-sensitive values to decide resource shape. This
+  # exposes whether the optional token exists, never the token value itself.
+  vobiz_auth_token_configured = nonsensitive(var.vobiz_auth_token != "")
   database_url        = "postgresql://voice_app:${random_password.database.result}@${google_compute_address.database.address}:5432/voice_platform"
   redis_url           = "redis://:${random_password.redis.result}@${google_compute_address.database.address}:6379/0"
   recording_bucket    = var.create_recording_gcs_bucket ? google_storage_bucket.recordings[0].name : var.recording_gcs_bucket
@@ -262,7 +265,7 @@ resource "google_secret_manager_secret_version" "gcs_hmac_secret" {
 }
 
 resource "google_secret_manager_secret" "vobiz_auth_token" {
-  count     = var.vobiz_auth_token == "" ? 0 : 1
+  count     = local.vobiz_auth_token_configured ? 1 : 0
   project   = var.project_id
   secret_id = "${local.name_prefix}-vobiz-auth-token"
   replication {
@@ -272,7 +275,7 @@ resource "google_secret_manager_secret" "vobiz_auth_token" {
 }
 
 resource "google_secret_manager_secret_version" "vobiz_auth_token" {
-  count       = var.vobiz_auth_token == "" ? 0 : 1
+  count       = local.vobiz_auth_token_configured ? 1 : 0
   secret      = google_secret_manager_secret.vobiz_auth_token[0].id
   secret_data = var.vobiz_auth_token
 }
@@ -349,7 +352,7 @@ resource "google_secret_manager_secret_iam_member" "api_secrets" {
     google_secret_manager_secret.provider_credential_key.secret_id,
     google_secret_manager_secret.gcs_hmac_access_id.secret_id,
     google_secret_manager_secret.gcs_hmac_secret.secret_id,
-  ], var.vobiz_auth_token == "" ? [] : [google_secret_manager_secret.vobiz_auth_token[0].secret_id]))
+  ], local.vobiz_auth_token_configured ? [google_secret_manager_secret.vobiz_auth_token[0].secret_id] : []))
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -742,7 +745,7 @@ resource "google_cloud_run_v2_service" "services" {
       }
 
       dynamic "env" {
-        for_each = var.vobiz_auth_token == "" ? toset([]) : toset(["configured"])
+        for_each = local.vobiz_auth_token_configured ? ["configured"] : []
         content {
           name = "VOBIZ_AUTH_TOKEN"
           value_source {
