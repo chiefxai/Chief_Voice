@@ -1,0 +1,275 @@
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, InputAdornment, Menu as MuiMenu,
+  MenuItem, Paper, Stack, TablePagination, TextField, Typography,
+} from '@mui/material';
+import { Check, Clock3, Filter, MoreVertical, Search, Settings2 } from 'lucide-react';
+import { api, Call, customerPath, errorMessage, getProviderProfiles, getProviderUsage,
+  getTelephonyConfig, getUsagePricing, TelephonyUsageRate } from './api';
+import { useToast } from './ToastProvider';
+import { usePermissions } from './Permissions';
+import { LoadingState } from './LoadingState';
+import { ResizableTable } from './ResizableTable';
+
+function duration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return '—';
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = seconds % 60;
+  if (hours) return `${hours}h ${minutes}m`;
+  if (minutes) return `${minutes}m ${remainder}s`;
+  return `${remainder}s`;
+}
+
+function startedAt(value: string | null) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+}
+
+function dateInputValue(value: Date) {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export default function UsagePage({ calls, onSelect }: {
+  calls: Call[]; onSelect: (call: Call) => void;
+}) {
+  const notify = useToast();
+  const { canWrite } = usePermissions();
+  const client = useQueryClient();
+  const pricing = useQuery({ queryKey: ['usage-pricing'], queryFn: getUsagePricing });
+  const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
+  const providerProfiles = useQuery({ queryKey: ['provider-profiles'], queryFn: getProviderProfiles });
+  const [ratesOpen, setRatesOpen] = useState(false);
+  const [currency, setCurrency] = useState('USD');
+  const [rateDrafts, setRateDrafts] = useState<Record<string, { inbound: string; outbound: string }>>({});
+  const [tablePage, setTablePage] = useState(0);
+  const [tableLimit, setTableLimit] = useState(10);
+  const [providerProfileId, setProviderProfileId] = useState('');
+  const [providerSearch, setProviderSearch] = useState('');
+  const [providerFilterAnchor, setProviderFilterAnchor] = useState<HTMLElement | null>(null);
+  const [providerActionsAnchor, setProviderActionsAnchor] = useState<HTMLElement | null>(null);
+  const [providerStartDate, setProviderStartDate] = useState(() => {
+    const value = new Date(); value.setDate(value.getDate() - 30); return dateInputValue(value);
+  });
+  const [providerEndDate, setProviderEndDate] = useState(() => dateInputValue(new Date()));
+  const providerUsageRequest = useMutation({
+    mutationFn: (range: { profileId: string; startDate: string; endDate: string }) =>
+      getProviderUsage(range.profileId, range.startDate, range.endDate),
+  });
+  function fetchProviderUsage(profileId = providerProfileId || defaultProviderProfileId,
+    startDate = providerStartDate, endDate = providerEndDate) {
+    providerUsageRequest.reset();
+    if (!profileId || !startDate || !endDate || startDate > endDate) return;
+    providerUsageRequest.mutate({ profileId, startDate, endDate });
+  }
+  const savePricing = useMutation({ mutationFn: async () => {
+    const rates = Object.entries(rateDrafts).filter(([, value]) => value.inbound.trim() || value.outbound.trim()).map(([number_id, value]) => ({
+      number_id, inbound_per_minute: value.inbound.trim() || null, outbound_per_minute: value.outbound.trim() || null,
+    }));
+    return (await api.put(customerPath + '/usage-pricing', { currency, rates })).data;
+  }, onSuccess: () => { setRatesOpen(false); void client.invalidateQueries({ queryKey: ['usage-pricing'] });
+    notify('Usage rates saved.', 'success'); }, onError: error => notify(errorMessage(error), 'error') });
+  const rateByNumber = new Map((pricing.data?.rates || []).map(rate => [rate.number_id, rate]));
+  function costFor(call: Call): number | null {
+    if (call.channel !== 'telephony' || !call.number_id || call.bill_duration_seconds == null) return null;
+    const rate = rateByNumber.get(call.number_id);
+    const amount = call.direction === 'outbound' ? rate?.outbound_per_minute : rate?.inbound_per_minute;
+    if (amount == null) return null;
+    const parsed = Number(amount);
+    return Number.isFinite(parsed) ? parsed * call.bill_duration_seconds / 60 : null;
+  }
+  const callEstimates = calls.map(call => ({ call, cost: costFor(call) }));
+  const lastTablePage = Math.max(0, Math.ceil(callEstimates.length / tableLimit) - 1);
+  const visibleTablePage = Math.min(tablePage, lastTablePage);
+  const visibleCallEstimates = callEstimates.slice(visibleTablePage * tableLimit, visibleTablePage * tableLimit + tableLimit);
+  const currencyCode = pricing.data?.currency || 'USD';
+  function money(value: number | null) {
+    if (value === null) return '—';
+    try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(value); }
+    catch { return `${currencyCode} ${value.toFixed(2)}`; }
+  }
+
+  function openRates() {
+    const saved = new Map((pricing.data?.rates || []).map(rate => [rate.number_id, rate]));
+    const next: Record<string, { inbound: string; outbound: string }> = {};
+    for (const number of telephony.data?.numbers || []) {
+      const rate = saved.get(number.id);
+      next[number.id] = { inbound: rate?.inbound_per_minute || '', outbound: rate?.outbound_per_minute || '' };
+    }
+    setRateDrafts(next); setCurrency(currencyCode); setRatesOpen(true);
+  }
+
+  function costLabel(value: number | null) { return value === null ? '—' : money(value); }
+  const connectedTelephonyProfiles = (providerProfiles.data?.profiles || []).filter(profile =>
+    profile.kind === 'telephony' && Boolean(profile.account_id));
+  const defaultProviderProfileId = connectedTelephonyProfiles[0]?.id || '';
+  useEffect(() => {
+    if (!providerProfileId && defaultProviderProfileId) setProviderProfileId(defaultProviderProfileId);
+  }, [defaultProviderProfileId, providerProfileId]);
+  const providerUsageCosts = providerUsageRequest.data?.summary.costs || {};
+  const providerCostLabel = Object.entries(providerUsageCosts).map(([code, amount]) => {
+    try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).format(amount); }
+    catch { return `${code} ${amount.toFixed(2)}`; }
+  }).join(' · ') || '—';
+  const providerUsageRecords = (providerUsageRequest.data?.records || []).filter(record => {
+    const needle = providerSearch.trim().toLowerCase();
+    if (!needle) return true;
+    return [record.id, record.direction, record.from_number, record.to_number, record.started_at]
+      .some(value => String(value || '').toLowerCase().includes(needle));
+  });
+
+  return <div className="usage-page">
+    {(pricing.isError || telephony.isError) && <Alert severity="warning">
+      Cost rates are unavailable. {errorMessage(pricing.error || telephony.error)}
+    </Alert>}
+
+    <Paper className="usage-table-panel table-panel" elevation={0}>
+      <div className="table-frame table-frame-data usage-data-frame">
+        <div className="usage-table-scroll">
+          <ResizableTable id="usage" className="usage-table" minWidth={1080} columns={[
+            { id: 'session', label: 'Session', width: 115, minWidth: 85 },
+            { id: 'channel', label: 'Channel', width: 130, minWidth: 90 },
+            { id: 'started', label: 'Started', width: 160, minWidth: 125 },
+            { id: 'call-duration', label: 'Call duration', width: 120, minWidth: 85 },
+            { id: 'billable-duration', label: 'Billable duration', width: 140, minWidth: 100 },
+            { id: 'telephony-cost', label: 'Est. telephony cost', width: 145, minWidth: 110 },
+            { id: 'ai-cost', label: 'AI stage cost', width: 110, minWidth: 90 },
+            { id: 'recording', label: 'Recording', width: 160, minWidth: 110 },
+          ]}><tbody>{visibleCallEstimates.map(({ call, cost }) => <tr key={call.session_id}>
+            <td><button type="button" className="usage-session-link" onClick={() => onSelect(call)}>
+              {call.session_id.slice(0, 8)}
+            </button></td>
+            <td><span className="usage-channel">{call.channel === 'telephony' ? call.provider || 'Telephony' : call.channel}</span>
+              <small className="usage-subline">{call.direction}</small></td>
+            <td>{startedAt(call.answered_observed_at)}</td>
+            <td>{duration(call.duration_seconds)}</td>
+            <td>{duration(call.bill_duration_seconds)}</td>
+            <td>{costLabel(cost)}</td><td><span className="usage-not-metered">Not metered</span></td>
+            <td><span className="usage-recording">{call.recording.mode} · {call.recording.status}</span></td>
+          </tr>)}</tbody></ResizableTable>
+        {calls.length === 0 && <div className="usage-empty"><Clock3 size={22} />
+          <Typography fontWeight={650}>No usage records yet</Typography>
+          <Typography variant="body2" color="text.secondary">Completed calls will appear here with their reported and billable durations.</Typography>
+        </div>}
+        </div>
+        <TablePagination className="table-pagination" component="div" count={callEstimates.length} page={visibleTablePage}
+          rowsPerPage={tableLimit} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Limit:"
+          onPageChange={(_, nextPage) => setTablePage(nextPage)}
+          onRowsPerPageChange={event => { setTableLimit(Number(event.target.value)); setTablePage(0); }} />
+      </div>
+    </Paper>
+
+    <Paper className="provider-usage-panel" elevation={0}>
+      <div className="provider-usage-controls">
+        <div className="provider-usage-controls-title"><span className="eyebrow">Carrier data</span>
+          <Typography component="h2">Provider usage</Typography>
+          {providerUsageRequest.isPending && <LoadingState className="provider-usage-loading" label="Fetching usage…" variant="compact" />}
+          {providerProfiles.isPending && <LoadingState className="provider-usage-loading" label="Loading connections…" variant="compact" />}
+        </div>
+        <TextField className="provider-usage-search" size="small" placeholder="Search calls, numbers, or direction"
+          value={providerSearch} onChange={event => setProviderSearch(event.target.value)}
+          slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search size={17} /></InputAdornment> } }} />
+        <IconButton className={'provider-usage-filter ' + (providerFilterAnchor ? 'active' : '')}
+          aria-label="Filter provider usage" title="Filter provider usage"
+          onClick={event => setProviderFilterAnchor(event.currentTarget)}><Filter size={18} /></IconButton>
+        <IconButton className="provider-usage-more" aria-label="Provider usage options" title="Provider usage options"
+          onClick={event => setProviderActionsAnchor(event.currentTarget)}><MoreVertical size={19} /></IconButton>
+        <MuiMenu className="provider-usage-filter-menu" anchorEl={providerFilterAnchor} open={Boolean(providerFilterAnchor)}
+          onClose={() => setProviderFilterAnchor(null)}>
+          <MenuItem disabled><Typography variant="caption">Connection</Typography></MenuItem>
+          {connectedTelephonyProfiles.map(profile => <MenuItem key={profile.id} selected={(providerProfileId || defaultProviderProfileId) === profile.id}
+            onClick={() => { setProviderProfileId(profile.id); fetchProviderUsage(profile.id); }}>
+            {profile.label} {(providerProfileId || defaultProviderProfileId) === profile.id && <Check className="phone-filter-check" size={15} />}
+          </MenuItem>)}
+          {!connectedTelephonyProfiles.length && <MenuItem disabled>No telephony connections</MenuItem>}
+          <Divider />
+          <MenuItem disabled><Typography variant="caption">Date range</Typography></MenuItem>
+          <div className="provider-usage-date-filters">
+            <TextField size="small" type="date" label="From" value={providerStartDate}
+              onChange={event => { const nextDate = event.target.value; setProviderStartDate(nextDate);
+                fetchProviderUsage(providerProfileId || defaultProviderProfileId, nextDate, providerEndDate); }}
+              slotProps={{ inputLabel: { shrink: true } }} />
+            <TextField size="small" type="date" label="To" value={providerEndDate}
+              onChange={event => { const nextDate = event.target.value; setProviderEndDate(nextDate);
+                fetchProviderUsage(providerProfileId || defaultProviderProfileId, providerStartDate, nextDate); }}
+              slotProps={{ inputLabel: { shrink: true } }} />
+          </div>
+          <MenuItem onClick={() => setProviderFilterAnchor(null)}>Close filters</MenuItem>
+        </MuiMenu>
+        <MuiMenu anchorEl={providerActionsAnchor} open={Boolean(providerActionsAnchor)} onClose={() => setProviderActionsAnchor(null)}>
+          {canWrite && <MenuItem disabled={telephony.isPending || pricing.isPending} onClick={() => {
+            setProviderActionsAnchor(null); openRates();
+          }}><Settings2 size={16} /> Manage usage rates</MenuItem>}
+        </MuiMenu>
+      </div>
+      {providerProfiles.isError && <Alert severity="warning">{errorMessage(providerProfiles.error)}</Alert>}
+      {!providerProfiles.isPending && connectedTelephonyProfiles.length === 0 && <Typography variant="body2" color="text.secondary">
+        Connect a telephony provider to fetch its reported usage and call costs.
+      </Typography>}
+      {providerUsageRequest.isError && <Alert severity="error">{errorMessage(providerUsageRequest.error)}</Alert>}
+      {providerUsageRequest.data && <>
+        <div className="provider-usage-summary">
+          <div><small>Calls</small><strong>{providerUsageRequest.data.summary.calls}</strong></div>
+          <div><small>Call duration</small><strong>{duration(providerUsageRequest.data.summary.duration_seconds)}</strong></div>
+          <div><small>Billable duration</small><strong>{duration(providerUsageRequest.data.summary.billable_seconds)}</strong></div>
+          <div><small>Provider reported cost</small><strong>{providerCostLabel}</strong></div>
+        </div>
+        <div className="provider-usage-table-scroll">
+          <ResizableTable id="provider-usage" className="provider-usage-table" minWidth={650} columns={[
+            { id: 'provider-call', label: 'Provider call', width: 145, minWidth: 100 },
+            { id: 'direction', label: 'Direction', width: 95, minWidth: 70 },
+            { id: 'started', label: 'Started', width: 135, minWidth: 110 },
+            { id: 'duration', label: 'Duration', width: 90, minWidth: 70 },
+            { id: 'billable', label: 'Billable', width: 90, minWidth: 70 },
+            { id: 'actual-cost', label: 'Actual cost', width: 95, minWidth: 75 },
+          ]}><tbody>{providerUsageRecords.map(record => <tr key={record.id}>
+              <td><code>{record.id.slice(0, 12)}</code></td><td>{record.direction}</td><td>{startedAt(record.started_at)}</td>
+              <td>{duration(record.duration_seconds)}</td><td>{duration(record.billable_seconds)}</td>
+              <td>{record.cost === null ? '—' : `${record.currency || ''} ${record.cost.toFixed(2)}`}</td>
+            </tr>)}</tbody></ResizableTable>
+          {!providerUsageRecords.length && <Typography className="provider-usage-empty" variant="body2" color="text.secondary">
+            {providerUsageRequest.data.records.length ? 'No provider usage records match this search.' : 'No provider usage records for this period.'}
+          </Typography>}
+        </div>
+      </>}
+    </Paper>
+
+    <Dialog open={ratesOpen} onClose={() => !savePricing.isPending && setRatesOpen(false)} fullWidth maxWidth="md">
+      <DialogTitle>Telephony usage rates</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Typography variant="body2" color="text.secondary">
+            Estimates use the carrier’s billable duration and the rate for the call direction. Use your Vobiz plan rates; provider invoices remain the source of actual charges.
+          </Typography>
+          <TextField select label="Currency" value={currency} onChange={event => setCurrency(event.target.value)}>
+            {['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'JPY'].map(value =>
+              <MenuItem key={value} value={value}>{value}</MenuItem>)}
+          </TextField>
+          {!telephony.data?.numbers.length ? <Alert severity="info">Add a telephony phone number before setting rates.</Alert>
+            : telephony.data.numbers.map(number => <div className="usage-rate-row" key={number.id}>
+              <div className="usage-rate-number"><strong>{number.number || number.id}</strong>
+                <small>{number.provider_label} · {number.direction}</small></div>
+              {number.direction !== 'outbound' && <TextField label={`Inbound · ${currency}/min`} type="number" size="small"
+                value={rateDrafts[number.id]?.inbound || ''} onChange={event => setRateDrafts(current => ({
+                  ...current, [number.id]: { inbound: event.target.value, outbound: current[number.id]?.outbound || '' },
+                }))} slotProps={{ htmlInput: { min: 0, step: '0.0001' } }} />}
+              {number.direction !== 'inbound' && <TextField label={`Outbound · ${currency}/min`} type="number" size="small"
+                value={rateDrafts[number.id]?.outbound || ''} onChange={event => setRateDrafts(current => ({
+                  ...current, [number.id]: { inbound: current[number.id]?.inbound || '', outbound: event.target.value },
+                }))} slotProps={{ htmlInput: { min: 0, step: '0.0001' } }} />}
+            </div>)}
+          {savePricing.isError && <Alert severity="error">{errorMessage(savePricing.error)}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions><Button disabled={savePricing.isPending} onClick={() => setRatesOpen(false)}>Cancel</Button>
+        <Button variant="contained" disabled={!canWrite || savePricing.isPending || !telephony.data?.numbers.length} onClick={() => savePricing.mutate()}>
+          {savePricing.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : 'Save rates'}
+        </Button></DialogActions>
+    </Dialog>
+  </div>;
+}

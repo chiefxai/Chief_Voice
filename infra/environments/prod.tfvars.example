@@ -1,0 +1,10 @@
+environment          = "prod"
+project_id           = "replace-with-prod-gcp-project-id"
+recording_gcs_bucket = "replace-with-globally-unique-prod-recordings-bucket"
+runtime_url          = "wss://replace-with-prod-speech-runtime.example/v1/realtime"
+super_admin_emails   = ["admin@elvoryx.in"]
+
+frontend_origin    = "https://voice.elvoryx.in"
+api_domain         = "api.voice.elvoryx.in"
+media_domain       = "media.voice.elvoryx.in"
+auth_cookie_domain = ".voice.elvoryx.in"

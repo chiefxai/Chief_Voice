@@ -1,0 +1,277 @@
+"""Workspace-scoped agent profiles used by live sessions and post-call analysis."""
+
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+from .database import connect as db_connect, database_location, ensure_database_parent
+from .stage_providers import default_stage_model
+from typing import Iterator
+from uuid import uuid4
+
+from jsonschema import Draft202012Validator
+from .postcall_integrations import normalize_mcp_servers, validate_endpoint_url, validate_env_name
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+class AgentStore:
+    def __init__(self, path: str | Path) -> None:
+        self.path = database_location(path)
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        with closing(db_connect(self.path, timeout=5)) as db:
+            db.row_factory = sqlite3.Row
+            with db:
+                yield db
+
+    def initialize(self) -> None:
+        ensure_database_parent(self.path)
+        with self._connection() as db:
+            db.execute("PRAGMA journal_mode = WAL").fetchone()
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS agent_profiles (
+                    id TEXT PRIMARY KEY,
+                    customer_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    language TEXT NOT NULL,
+                    languages_json TEXT NOT NULL DEFAULT '[]',
+                    live_prompt TEXT NOT NULL,
+                    post_call_enabled INTEGER NOT NULL CHECK(post_call_enabled IN (0, 1)),
+                    post_call_prompt TEXT NOT NULL,
+                    criteria_json TEXT NOT NULL,
+                    output_schema_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    stt_provider TEXT NOT NULL DEFAULT 'sarvam',
+                    tts_provider TEXT NOT NULL DEFAULT 'sarvam',
+                    llm_provider TEXT NOT NULL DEFAULT 'sarvam',
+                    post_call_webhook_url TEXT,
+                    post_call_webhook_token_env TEXT,
+                    post_call_mcp_servers_json TEXT NOT NULL DEFAULT '[]',
+                    post_call_mcp_server_ids_json TEXT NOT NULL DEFAULT '[]',
+                    knowledge_base_ids_json TEXT NOT NULL DEFAULT '[]',
+                    post_call_knowledge_base_ids_json TEXT NOT NULL DEFAULT '[]',
+                    connection_type TEXT NOT NULL DEFAULT 'websocket',
+                    call_direction TEXT NOT NULL DEFAULT 'both',
+                    inbound_number_id TEXT,
+                    outbound_number_id TEXT,
+                    websocket_connection_id TEXT,
+                    stt_model TEXT NOT NULL DEFAULT 'saaras:v4',
+                    tts_model TEXT NOT NULL DEFAULT 'bulbul:v4-flash',
+                    llm_model TEXT NOT NULL DEFAULT 'sarvam-105b-conversations',
+                    post_call_model TEXT,
+                    post_call_provider TEXT NOT NULL DEFAULT 'sarvam'
+                );
+                CREATE INDEX IF NOT EXISTS agent_profiles_customer
+                    ON agent_profiles(customer_id, updated_at DESC);
+            """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_profiles)")}
+            for name in ("stt_provider", "tts_provider", "llm_provider"):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE agent_profiles ADD COLUMN {name} TEXT NOT NULL DEFAULT 'sarvam'")
+            if "languages_json" not in columns:
+                db.execute("ALTER TABLE agent_profiles ADD COLUMN languages_json TEXT NOT NULL DEFAULT '[]'")
+            for name, declaration in (
+                ("post_call_webhook_url", "TEXT"),
+                ("post_call_webhook_token_env", "TEXT"),
+                ("post_call_mcp_servers_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("post_call_mcp_server_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("knowledge_base_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("post_call_knowledge_base_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("connection_type", "TEXT NOT NULL DEFAULT 'websocket'"),
+                ("call_direction", "TEXT NOT NULL DEFAULT 'both'"),
+                ("inbound_number_id", "TEXT"),
+                ("outbound_number_id", "TEXT"),
+                ("websocket_connection_id", "TEXT"),
+                ("stt_model", "TEXT NOT NULL DEFAULT 'saaras:v4'"),
+                ("tts_model", "TEXT NOT NULL DEFAULT 'bulbul:v4-flash'"),
+                ("llm_model", "TEXT NOT NULL DEFAULT 'sarvam-105b-conversations'"),
+                ("post_call_model", "TEXT"),
+                ("post_call_provider", "TEXT NOT NULL DEFAULT 'sarvam'"),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE agent_profiles ADD COLUMN {name} {declaration}")
+            db.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS agent_profiles_inbound_number_unique
+                ON agent_profiles(customer_id, inbound_number_id)
+                WHERE connection_type = 'telephony' AND inbound_number_id IS NOT NULL
+            """)
+
+    @staticmethod
+    def _profile(row: sqlite3.Row) -> dict:
+        languages = json.loads(row["languages_json"] or "[]")
+        if not languages:
+            languages = [row["language"]]
+        return {
+            "id": row["id"], "name": row["name"], "core_engine": "huggingface",
+            "stt_provider": row["stt_provider"], "tts_provider": row["tts_provider"],
+            "llm_provider": row["llm_provider"],
+            "stt_model": row["stt_model"], "tts_model": row["tts_model"],
+            "llm_model": row["llm_model"], "post_call_model": row["post_call_model"],
+            "post_call_provider": row["post_call_provider"],
+            "language": languages[0], "languages": languages, "live_prompt": row["live_prompt"],
+            "post_call_enabled": bool(row["post_call_enabled"]),
+            "post_call_prompt": row["post_call_prompt"],
+            "post_call_webhook_url": row["post_call_webhook_url"],
+            "post_call_webhook_token_env": row["post_call_webhook_token_env"],
+            "post_call_mcp_servers": json.loads(row["post_call_mcp_servers_json"] or "[]"),
+            "post_call_mcp_server_ids": json.loads(row["post_call_mcp_server_ids_json"] or "[]"),
+            "knowledge_base_ids": json.loads(row["knowledge_base_ids_json"] or "[]"),
+            "post_call_knowledge_base_ids": json.loads(row["post_call_knowledge_base_ids_json"] or "[]"),
+            "connection_type": row["connection_type"], "call_direction": row["call_direction"],
+            "inbound_number_id": row["inbound_number_id"], "outbound_number_id": row["outbound_number_id"],
+            "websocket_connection_id": row["websocket_connection_id"],
+            "criteria": json.loads(row["criteria_json"]),
+            "output_schema": json.loads(row["output_schema_json"]),
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+        }
+
+    def list(self, customer_id: str) -> list[dict]:
+        with self._connection() as db:
+            rows = db.execute("SELECT * FROM agent_profiles WHERE customer_id = ? ORDER BY updated_at DESC, name", (customer_id,))
+            return [self._profile(row) for row in rows]
+
+    def get(self, customer_id: str, agent_id: str) -> dict | None:
+        with self._connection() as db:
+            row = db.execute("SELECT * FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, agent_id)).fetchone()
+            return self._profile(row) if row else None
+
+    def save(self, customer_id: str, body: dict, agent_id: str | None = None) -> dict:
+        name = body["name"].strip()
+        requested_languages = body.get("languages") or ([body.get("language", "")] if body.get("language") else [])
+        languages = list(dict.fromkeys(
+            language.strip() for language in requested_languages if isinstance(language, str) and language.strip()
+        ))
+        if not languages or len(languages) > 30 or any(len(language) > 80 for language in languages):
+            raise ValueError("Choose between 1 and 30 supported languages")
+        language = languages[0]
+        live_prompt = body["live_prompt"].strip()
+        post_call_prompt = body["post_call_prompt"].strip()
+        stage_models: dict[str, str] = {}
+        for stage in ("stt", "tts", "llm"):
+            provider = body[f"{stage}_provider"]
+            model = body.get(f"{stage}_model") or default_stage_model(stage, provider)
+            if not isinstance(model, str) or not model.strip() or len(model.strip()) > 120 or any(ord(char) < 32 for char in model):
+                raise ValueError(f"Enter a valid {stage.upper()} model ID")
+            stage_models[stage] = model.strip()
+        post_call_model = (body.get("post_call_model") or "").strip()
+        if len(post_call_model) > 120 or any(ord(char) < 32 for char in post_call_model):
+            raise ValueError("Enter a valid post-call model ID")
+        post_call_provider = body.get("post_call_provider") or "sarvam"
+        if post_call_provider not in {"sarvam", "gcp"}:
+            raise ValueError("Choose a supported post-call provider")
+        post_call_webhook_url = validate_endpoint_url(body.get("post_call_webhook_url"), "Post-call webhook URL")
+        post_call_webhook_token_env = validate_env_name(
+            body.get("post_call_webhook_token_env"), "Webhook token environment variable",
+        )
+        post_call_mcp_servers = normalize_mcp_servers(body.get("post_call_mcp_servers"))
+        post_call_mcp_server_ids = list(dict.fromkeys(body.get("post_call_mcp_server_ids") or []))
+        if any(not isinstance(identifier, str) or len(identifier) > 80 for identifier in post_call_mcp_server_ids):
+            raise ValueError("Invalid reusable MCP server selection")
+        knowledge_base_ids = list(dict.fromkeys(body.get("knowledge_base_ids") or []))
+        if any(not isinstance(identifier, str) or len(identifier) > 80 for identifier in knowledge_base_ids):
+            raise ValueError("Invalid knowledge base selection")
+        post_call_knowledge_base_ids = list(dict.fromkeys(body.get("post_call_knowledge_base_ids") or []))
+        if any(not isinstance(identifier, str) or len(identifier) > 80 for identifier in post_call_knowledge_base_ids):
+            raise ValueError("Invalid post-call knowledge base selection")
+        connection_type = body.get("connection_type", "websocket")
+        call_direction = body.get("call_direction", "both")
+        inbound_number_id = body.get("inbound_number_id")
+        outbound_number_id = body.get("outbound_number_id")
+        websocket_connection_id = body.get("websocket_connection_id") or None
+        if connection_type not in {"telephony", "websocket"}:
+            raise ValueError("Choose telephony or WebSocket as the agent connection")
+        if connection_type == "websocket":
+            inbound_number_id = outbound_number_id = None
+            call_direction = "both"
+        elif call_direction not in {"inbound", "outbound", "both"}:
+            raise ValueError("Choose inbound, outbound, or both call directions")
+        elif call_direction == "inbound":
+            outbound_number_id = None
+        elif call_direction == "outbound":
+            inbound_number_id = None
+        if connection_type == "telephony" and (
+            (call_direction in {"inbound", "both"} and not inbound_number_id)
+            or (call_direction in {"outbound", "both"} and not outbound_number_id)
+        ):
+            raise ValueError("Select a phone number for each enabled call direction")
+        criteria = [item.strip() for item in body["criteria"]]
+        schema = body["output_schema"]
+        Draft202012Validator.check_schema(schema)
+        now = _now()
+        with self._connection() as db:
+            existing = db.execute("SELECT created_at FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, agent_id)).fetchone() if agent_id else None
+            if agent_id and not existing:
+                raise LookupError("Agent not found")
+            if connection_type == "telephony" and inbound_number_id:
+                owner = db.execute(
+                    "SELECT id, name FROM agent_profiles WHERE customer_id = ? AND connection_type = 'telephony' "
+                    "AND inbound_number_id = ? AND id != ?",
+                    (customer_id, inbound_number_id, agent_id or ""),
+                ).fetchone()
+                if owner:
+                    raise ValueError(f"That number already routes inbound calls to {owner['name']}")
+            profile_id = agent_id or str(uuid4())
+            created_at = existing["created_at"] if existing else now
+            db.execute("""
+                INSERT INTO agent_profiles (
+                    id, customer_id, name, provider, language, languages_json, live_prompt,
+                    post_call_enabled, post_call_prompt, criteria_json, output_schema_json,
+                    created_at, updated_at, stt_provider, tts_provider, llm_provider,
+                    post_call_webhook_url, post_call_webhook_token_env, post_call_mcp_servers_json,
+                    post_call_mcp_server_ids_json, knowledge_base_ids_json, post_call_knowledge_base_ids_json,
+                    connection_type, call_direction,
+                    inbound_number_id, outbound_number_id, websocket_connection_id,
+                    stt_model, tts_model, llm_model, post_call_model, post_call_provider
+                ) VALUES (?, ?, ?, 'huggingface', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET name=excluded.name, provider=excluded.provider,
+                    language=excluded.language, languages_json=excluded.languages_json, live_prompt=excluded.live_prompt,
+                    post_call_enabled=excluded.post_call_enabled, post_call_prompt=excluded.post_call_prompt,
+                    criteria_json=excluded.criteria_json, output_schema_json=excluded.output_schema_json,
+                    updated_at=excluded.updated_at, stt_provider=excluded.stt_provider,
+                    tts_provider=excluded.tts_provider, llm_provider=excluded.llm_provider,
+                    post_call_webhook_url=excluded.post_call_webhook_url,
+                    post_call_webhook_token_env=excluded.post_call_webhook_token_env,
+                    post_call_mcp_servers_json=excluded.post_call_mcp_servers_json,
+                    post_call_mcp_server_ids_json=excluded.post_call_mcp_server_ids_json,
+                    knowledge_base_ids_json=excluded.knowledge_base_ids_json,
+                    post_call_knowledge_base_ids_json=excluded.post_call_knowledge_base_ids_json,
+                    connection_type=excluded.connection_type, call_direction=excluded.call_direction,
+                    inbound_number_id=excluded.inbound_number_id, outbound_number_id=excluded.outbound_number_id,
+                    websocket_connection_id=excluded.websocket_connection_id,
+                    stt_model=excluded.stt_model, tts_model=excluded.tts_model, llm_model=excluded.llm_model,
+                    post_call_model=excluded.post_call_model, post_call_provider=excluded.post_call_provider
+            """, (profile_id, customer_id, name, language, _json(languages), live_prompt,
+                  int(body["post_call_enabled"]), post_call_prompt, _json(criteria), _json(schema), created_at, now,
+                  body["stt_provider"], body["tts_provider"], body["llm_provider"], post_call_webhook_url,
+                  post_call_webhook_token_env, _json(post_call_mcp_servers), _json(post_call_mcp_server_ids),
+                  _json(knowledge_base_ids), _json(post_call_knowledge_base_ids), connection_type, call_direction,
+                  inbound_number_id, outbound_number_id, websocket_connection_id,
+                  stage_models["stt"], stage_models["tts"], stage_models["llm"], post_call_model or None,
+                  post_call_provider))
+            row = db.execute("SELECT * FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, profile_id)).fetchone()
+            return self._profile(row)
+
+    def delete(self, customer_id: str, agent_id: str) -> bool:
+        with self._connection() as db:
+            result = db.execute("DELETE FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, agent_id))
+            return result.rowcount == 1
+
+    def get_inbound_for_number(self, customer_id: str, number_id: str) -> dict | None:
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT * FROM agent_profiles WHERE customer_id = ? AND connection_type = 'telephony' "
+                "AND call_direction IN ('inbound', 'both') AND inbound_number_id = ?",
+                (customer_id, number_id),
+            ).fetchone()
+            return self._profile(row) if row else None

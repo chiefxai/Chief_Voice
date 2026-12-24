@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+exec > >(tee -a /var/log/chiefvoice-data-startup.log | logger -t chiefvoice-data-startup -s 2>/dev/console) 2>&1
+
+PROJECT_ID='${project_id}'
+DB_SECRET='${database_password_name}'
+REDIS_SECRET='${redis_password_name}'
+
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl gnupg docker.io
+install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
+  | gpg --dearmor -o /etc/apt/keyrings/google-cloud.gpg
+echo "deb [signed-by=/etc/apt/keyrings/google-cloud.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
+  > /etc/apt/sources.list.d/google-cloud-sdk.list
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y google-cloud-cli
+systemctl enable --now docker
+
+install -d -m 0700 /var/lib/chiefvoice/postgres /var/lib/chiefvoice/redis
+DB_PASSWORD="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$PROJECT_ID")"
+REDIS_PASSWORD="$(gcloud secrets versions access latest --secret="$REDIS_SECRET" --project="$PROJECT_ID")"
+
+if ! docker container inspect chiefvoice-postgres >/dev/null 2>&1; then
+  docker run -d --name chiefvoice-postgres --restart unless-stopped \
+    --publish 5432:5432 \
+    --volume /var/lib/chiefvoice/postgres:/var/lib/postgresql/data \
+    --env POSTGRES_USER=voice_app \
+    --env POSTGRES_DB=voice_platform \
+    --env POSTGRES_PASSWORD="$DB_PASSWORD" \
+    postgres:16-alpine \
+    -c max_connections=80 -c shared_buffers=1GB -c effective_cache_size=3GB -c work_mem=8MB
+else
+  docker start chiefvoice-postgres >/dev/null || true
+fi
+
+if ! docker container inspect chiefvoice-redis >/dev/null 2>&1; then
+  docker run -d --name chiefvoice-redis --restart unless-stopped \
+    --publish 6379:6379 \
+    --volume /var/lib/chiefvoice/redis:/data \
+    redis:7-alpine \
+    redis-server --appendonly yes --appendfsync everysec \
+      --maxmemory 256mb --maxmemory-policy noeviction --requirepass "$REDIS_PASSWORD"
+else
+  docker start chiefvoice-redis >/dev/null || true
+fi
+
+unset DB_PASSWORD REDIS_PASSWORD

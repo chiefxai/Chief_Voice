@@ -1,0 +1,890 @@
+locals {
+  name_prefix         = "chiefvoice-${var.environment}"
+  artifact_repository = var.artifact_repository != "" ? var.artifact_repository : local.name_prefix
+  service_name        = var.service_name != "" ? var.service_name : "${local.name_prefix}-api"
+  media_service_name  = var.media_service_name != "" ? var.media_service_name : "${local.name_prefix}-media"
+  backend_image       = var.backend_image != "" ? var.backend_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/voice-platform:latest"
+  database_url        = "postgresql://voice_app:${random_password.database.result}@${google_compute_address.database.address}:5432/voice_platform"
+  redis_url           = "redis://:${random_password.redis.result}@${google_compute_address.database.address}:6379/0"
+  recording_bucket    = var.create_recording_gcs_bucket ? google_storage_bucket.recordings[0].name : var.recording_gcs_bucket
+  required_apis       = toset([
+    "artifactregistry.googleapis.com",
+    "apigateway.googleapis.com",
+    "cloudbuild.googleapis.com",
+    "cloudtasks.googleapis.com",
+    "compute.googleapis.com",
+    "run.googleapis.com",
+    "secretmanager.googleapis.com",
+    "servicecontrol.googleapis.com",
+    "servicemanagement.googleapis.com",
+    "storage.googleapis.com",
+    "vpcaccess.googleapis.com",
+  ])
+  services = {
+    api   = local.service_name
+    media = local.media_service_name
+  }
+}
+
+# Preserve an existing AWS recording bucket during the storage migration. These
+# blocks remove the old provider resources from Terraform state without asking
+# AWS to delete the bucket or its configuration.
+removed {
+  from = aws_s3_bucket.recordings
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_s3_bucket_public_access_block.recordings
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_s3_bucket_server_side_encryption_configuration.recordings
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_s3_bucket_versioning.recordings
+  lifecycle {
+    destroy = false
+  }
+}
+
+resource "google_project_service" "required" {
+  for_each           = local.required_apis
+  project            = var.project_id
+  service            = each.value
+  disable_on_destroy = false
+}
+
+resource "google_artifact_registry_repository" "backend" {
+  project       = var.project_id
+  location      = var.region
+  repository_id = local.artifact_repository
+  description   = "ChiefVoice Cloud Run backend images"
+  format        = "DOCKER"
+
+  depends_on = [google_project_service.required]
+}
+
+resource "random_password" "database" {
+  length  = 40
+  special = false
+}
+
+resource "random_password" "redis" {
+  length  = 40
+  special = false
+}
+
+resource "random_password" "media" {
+  length  = 48
+  special = false
+}
+
+resource "random_password" "operator" {
+  length  = 48
+  special = false
+}
+
+resource "random_password" "provider_credentials" {
+  length  = 64
+  special = false
+}
+
+resource "google_secret_manager_secret" "database_password" {
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-database-password"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "database_password" {
+  secret      = google_secret_manager_secret.database_password.id
+  secret_data = random_password.database.result
+}
+
+resource "google_secret_manager_secret" "redis_password" {
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-redis-password"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "redis_password" {
+  secret      = google_secret_manager_secret.redis_password.id
+  secret_data = random_password.redis.result
+}
+
+resource "google_secret_manager_secret" "database_url" {
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-database-url"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "database_url" {
+  secret      = google_secret_manager_secret.database_url.id
+  secret_data = local.database_url
+  depends_on  = [google_secret_manager_secret_version.database_password]
+}
+
+resource "google_secret_manager_secret" "redis_url" {
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-redis-url"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "redis_url" {
+  secret      = google_secret_manager_secret.redis_url.id
+  secret_data = local.redis_url
+  depends_on  = [google_secret_manager_secret_version.redis_password]
+}
+
+resource "google_secret_manager_secret" "media_secret" {
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-media-secret"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "media_secret" {
+  secret      = google_secret_manager_secret.media_secret.id
+  secret_data = random_password.media.result
+}
+
+resource "google_secret_manager_secret" "operator_token" {
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-operator-token"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "operator_token" {
+  secret      = google_secret_manager_secret.operator_token.id
+  secret_data = random_password.operator.result
+}
+
+resource "google_secret_manager_secret" "provider_credential_key" {
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-provider-credential-key"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "provider_credential_key" {
+  secret      = google_secret_manager_secret.provider_credential_key.id
+  secret_data = random_password.provider_credentials.result
+}
+
+resource "google_service_account" "recording_storage" {
+  project      = var.project_id
+  account_id   = "${local.name_prefix}-recordings"
+  display_name = "ChiefVoice recording object access"
+}
+
+resource "google_storage_bucket" "recordings" {
+  count                       = var.create_recording_gcs_bucket ? 1 : 0
+  project                     = var.project_id
+  name                        = var.recording_gcs_bucket
+  location                    = var.recording_gcs_location
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+
+  versioning {
+    enabled = true
+  }
+
+  depends_on = [google_project_service.required]
+}
+
+resource "google_storage_bucket_iam_member" "recording_object_user" {
+  bucket = local.recording_bucket
+  role   = "roles/storage.objectUser"
+  member = "serviceAccount:${google_service_account.recording_storage.email}"
+  depends_on = [google_project_service.required]
+}
+
+resource "google_storage_hmac_key" "recordings" {
+  project               = var.project_id
+  service_account_email = google_service_account.recording_storage.email
+  depends_on            = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret" "gcs_hmac_access_id" {
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-gcs-hmac-access-id"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "gcs_hmac_access_id" {
+  secret      = google_secret_manager_secret.gcs_hmac_access_id.id
+  secret_data = google_storage_hmac_key.recordings.access_id
+}
+
+resource "google_secret_manager_secret" "gcs_hmac_secret" {
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-gcs-hmac-secret"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "gcs_hmac_secret" {
+  secret      = google_secret_manager_secret.gcs_hmac_secret.id
+  secret_data = google_storage_hmac_key.recordings.secret
+}
+
+resource "google_secret_manager_secret" "vobiz_auth_token" {
+  count     = var.vobiz_auth_token == "" ? 0 : 1
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-vobiz-auth-token"
+  replication { auto {} }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_secret_manager_secret_version" "vobiz_auth_token" {
+  count       = var.vobiz_auth_token == "" ? 0 : 1
+  secret      = google_secret_manager_secret.vobiz_auth_token[0].id
+  secret_data = var.vobiz_auth_token
+}
+
+resource "google_service_account" "api" {
+  project      = var.project_id
+  account_id   = "${local.name_prefix}-api"
+  display_name = "ChiefVoice Cloud Run API"
+}
+
+resource "google_service_account" "database_vm" {
+  project      = var.project_id
+  account_id   = "${local.name_prefix}-database"
+  display_name = "ChiefVoice PostgreSQL and Redis VM"
+}
+
+resource "google_service_account" "task_invoker" {
+  project      = var.project_id
+  account_id   = "${local.name_prefix}-task-invoker"
+  display_name = "ChiefVoice Cloud Tasks invoker"
+}
+
+data "google_project" "current" {
+  project_id = var.project_id
+}
+
+resource "google_cloud_tasks_queue" "postcall" {
+  project  = var.project_id
+  location = var.region
+  name     = "${local.name_prefix}-postcall"
+
+  rate_limits {
+    max_dispatches_per_second = 5
+    max_concurrent_dispatches = 10
+  }
+
+  retry_config {
+    max_attempts       = 8
+    max_backoff        = "300s"
+    max_doublings      = 4
+    min_backoff        = "2s"
+    max_retry_duration = "3600s"
+  }
+
+  depends_on = [google_project_service.required]
+}
+
+resource "google_project_iam_member" "api_tasks_enqueuer" {
+  project = var.project_id
+  role    = "roles/cloudtasks.enqueuer"
+  member  = "serviceAccount:${google_service_account.api.email}"
+}
+
+resource "google_service_account_iam_member" "cloud_tasks_can_mint_oidc" {
+  service_account_id = google_service_account.task_invoker.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudtasks.iam.gserviceaccount.com"
+}
+
+resource "google_artifact_registry_repository_iam_member" "api_reader" {
+  project    = var.project_id
+  location   = var.region
+  repository = google_artifact_registry_repository.backend.repository_id
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.api.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "api_secrets" {
+  for_each = toset(concat([
+    google_secret_manager_secret.database_url.secret_id,
+    google_secret_manager_secret.redis_url.secret_id,
+    google_secret_manager_secret.media_secret.secret_id,
+    google_secret_manager_secret.operator_token.secret_id,
+    google_secret_manager_secret.provider_credential_key.secret_id,
+    google_secret_manager_secret.gcs_hmac_access_id.secret_id,
+    google_secret_manager_secret.gcs_hmac_secret.secret_id,
+  ], var.vobiz_auth_token == "" ? [] : [google_secret_manager_secret.vobiz_auth_token[0].secret_id]))
+  project   = var.project_id
+  secret_id = each.value
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.api.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "vm_secrets" {
+  for_each = toset([
+    google_secret_manager_secret.database_password.secret_id,
+    google_secret_manager_secret.redis_password.secret_id,
+  ])
+  project   = var.project_id
+  secret_id = each.value
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.database_vm.email}"
+}
+
+resource "google_compute_network" "voice" {
+  project                 = var.project_id
+  name                    = "${local.name_prefix}-network"
+  auto_create_subnetworks = false
+  routing_mode            = "REGIONAL"
+  depends_on              = [google_project_service.required]
+}
+
+resource "google_compute_subnetwork" "voice" {
+  project                  = var.project_id
+  name                     = "${local.name_prefix}-${var.region}"
+  region                   = var.region
+  network                  = google_compute_network.voice.id
+  ip_cidr_range            = var.subnet_cidr
+  private_ip_google_access = true
+}
+
+resource "google_vpc_access_connector" "cloud_run" {
+  project        = var.project_id
+  name           = "${local.name_prefix}-run"
+  region         = var.region
+  network        = google_compute_network.voice.name
+  ip_cidr_range  = var.connector_cidr
+  min_throughput = 200
+  max_throughput = 300
+  depends_on     = [google_project_service.required]
+}
+
+# The data VM has no external address. Cloud NAT lets its boot script fetch OS
+# packages and container images; Private Google Access handles Google APIs.
+resource "google_compute_router" "voice" {
+  project = var.project_id
+  name    = "${local.name_prefix}-router"
+  region  = var.region
+  network = google_compute_network.voice.id
+}
+
+resource "google_compute_router_nat" "voice" {
+  project                            = var.project_id
+  name                               = "${local.name_prefix}-nat"
+  router                             = google_compute_router.voice.name
+  region                             = var.region
+  nat_ip_allocate_option             = "AUTO_ONLY"
+  source_subnetwork_ip_ranges_to_nat = "LIST_OF_SUBNETWORKS"
+
+  subnetwork {
+    name                    = google_compute_subnetwork.voice.id
+    source_ip_ranges_to_nat = ["ALL_IP_RANGES"]
+  }
+}
+
+resource "google_compute_address" "database" {
+  project      = var.project_id
+  name         = "${local.name_prefix}-database-private"
+  region       = var.region
+  address_type = "INTERNAL"
+  address      = var.database_internal_ip
+  subnetwork   = google_compute_subnetwork.voice.id
+}
+
+resource "google_compute_firewall" "database_from_cloud_run" {
+  project   = var.project_id
+  name      = "${local.name_prefix}-database-from-cloud-run"
+  network   = google_compute_network.voice.name
+  direction = "INGRESS"
+  priority  = 900
+  source_ranges = [var.connector_cidr]
+  target_tags   = ["${local.name_prefix}-database"]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["5432", "6379"]
+  }
+}
+
+resource "google_compute_firewall" "database_ssh_iap" {
+  project       = var.project_id
+  name          = "${local.name_prefix}-database-ssh-iap"
+  network       = google_compute_network.voice.name
+  direction     = "INGRESS"
+  priority      = 900
+  source_ranges = ["35.235.240.0/20"]
+  target_tags   = ["${local.name_prefix}-database"]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+# Serverless VPC Access connectors carry the unique tag below. Permit only the
+# database's Postgres/Redis ports, then block private and link-local targets so
+# SSRF from the API cannot reach other VPC services or metadata endpoints.
+resource "google_compute_firewall" "connector_database_egress" {
+  project           = var.project_id
+  name              = "${local.name_prefix}-connector-database-egress"
+  network           = google_compute_network.voice.name
+  direction         = "EGRESS"
+  priority          = 800
+  destination_ranges = ["${google_compute_address.database.address}/32"]
+  target_tags       = ["vpc-connector-${var.region}-${google_vpc_access_connector.cloud_run.name}"]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["5432", "6379"]
+  }
+}
+
+resource "google_compute_firewall" "connector_private_egress_deny" {
+  for_each = {
+    rfc1918_10      = "10.0.0.0/8"
+    rfc1918_172     = "172.16.0.0/12"
+    rfc1918_192     = "192.168.0.0/16"
+    link_local      = "169.254.0.0/16"
+  }
+
+  project            = var.project_id
+  name               = "${local.name_prefix}-connector-deny-${each.key}"
+  network            = google_compute_network.voice.name
+  direction          = "EGRESS"
+  priority           = 900
+  destination_ranges = [each.value]
+  target_tags        = ["vpc-connector-${var.region}-${google_vpc_access_connector.cloud_run.name}"]
+
+  deny {
+    protocol = "all"
+  }
+}
+
+resource "google_compute_instance" "database" {
+  project      = var.project_id
+  name         = "${local.name_prefix}-postgres-redis"
+  zone         = var.zone
+  machine_type = var.database_vm_machine_type
+  tags         = ["${local.name_prefix}-database"]
+
+  boot_disk {
+    auto_delete = false
+    initialize_params {
+      image = var.database_vm_image
+      size  = var.database_vm_disk_gb
+      type  = "pd-balanced"
+    }
+  }
+
+  network_interface {
+    subnetwork = google_compute_subnetwork.voice.id
+    network_ip = google_compute_address.database.address
+  }
+
+  service_account {
+    email  = google_service_account.database_vm.email
+    scopes = ["cloud-platform"]
+  }
+
+  metadata_startup_script = templatefile("${path.module}/database-startup.sh.tftpl", {
+    project_id             = var.project_id
+    database_password_name = google_secret_manager_secret.database_password.secret_id
+    redis_password_name    = google_secret_manager_secret.redis_password.secret_id
+  })
+
+  depends_on = [
+    google_secret_manager_secret_iam_member.vm_secrets,
+    google_secret_manager_secret_version.database_password,
+    google_secret_manager_secret_version.redis_password,
+    google_compute_firewall.database_from_cloud_run,
+    google_compute_firewall.database_ssh_iap,
+  ]
+}
+
+resource "google_cloud_run_v2_service" "services" {
+  for_each            = local.services
+  project             = var.project_id
+  name                = each.value
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = true
+
+  template {
+    service_account                  = google_service_account.api.email
+    timeout                          = "3600s"
+    max_instance_request_concurrency = var.cloud_run_concurrency
+    scaling {
+      max_instance_count = var.cloud_run_max_instances
+    }
+
+    vpc_access {
+      connector = google_vpc_access_connector.cloud_run.id
+      egress    = "PRIVATE_RANGES_ONLY"
+    }
+
+    containers {
+      image = local.backend_image
+      ports {
+        container_port = 8080
+      }
+      resources {
+        limits = { cpu = "2", memory = "2Gi" }
+      }
+
+      env {
+        name  = "VOICE_PUBLIC_ORIGIN"
+        value = "https://${var.api_domain}"
+      }
+      env {
+        name  = "VOICE_MEDIA_ORIGIN"
+        value = "https://${var.media_domain}"
+      }
+      env {
+        name  = "VOICE_SERVICE_ROLE"
+        value = each.key
+      }
+      env {
+        name  = "VOICE_CLOUD_TASKS_ENABLED"
+        value = "true"
+      }
+      env {
+        name  = "VOICE_CLOUD_TASKS_PROJECT"
+        value = var.project_id
+      }
+      env {
+        name  = "VOICE_CLOUD_TASKS_LOCATION"
+        value = var.region
+      }
+      env {
+        name  = "VOICE_CLOUD_TASKS_QUEUE"
+        value = google_cloud_tasks_queue.postcall.name
+      }
+      env {
+        name  = "VOICE_CLOUD_TASKS_TARGET_URL"
+        value = "https://${var.api_domain}"
+      }
+      env {
+        name  = "VOICE_CLOUD_TASKS_AUDIENCE"
+        value = "https://${var.api_domain}"
+      }
+      env {
+        name  = "VOICE_CLOUD_TASKS_INVOKER_EMAIL"
+        value = google_service_account.task_invoker.email
+      }
+      env {
+        name  = "VOICE_CORS_ORIGINS"
+        value = var.frontend_origin
+      }
+      env {
+        name = "VOICE_DATABASE_URL"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.database_url.secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name = "VOICE_CAPACITY_REDIS_URL"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.redis_url.secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name = "VOICE_MEDIA_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.media_secret.secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name = "VOICE_OPERATOR_TOKEN"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.operator_token.secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name = "VOICE_PROVIDER_CREDENTIAL_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.provider_credential_key.secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name = "GCS_HMAC_ACCESS_ID"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.gcs_hmac_access_id.secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name = "GCS_HMAC_SECRET"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.gcs_hmac_secret.secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name  = "VOICE_AUTH_COOKIE_DOMAIN"
+        value = var.auth_cookie_domain
+      }
+      env {
+        name  = "VOICE_RECORDING_GCS_BUCKET"
+        value = local.recording_bucket
+      }
+      env {
+        name  = "VOICE_RECORDING_GCS_PREFIX"
+        value = "voice-recordings"
+      }
+      env {
+        name  = "VOICE_CAPACITY_NAMESPACE"
+        value = local.name_prefix
+      }
+      env {
+        name  = "VOICE_RECORDING_MODE"
+        value = "platform"
+      }
+      env {
+        name  = "VOICE_AUTH_PROVIDER"
+        value = "local"
+      }
+      env {
+        name  = "VOICE_AUTH_COOKIE_SECURE"
+        value = "true"
+      }
+      env {
+        name  = "VOICE_RUNTIME_URL"
+        value = var.runtime_url
+      }
+      env {
+        name  = "VOICE_RUNTIME_PROVIDER"
+        value = var.runtime_provider
+      }
+      env {
+        name  = "VOICE_RUNTIME_MAX_CALLS"
+        value = tostring(var.runtime_max_calls)
+      }
+      env {
+        name  = "VOICE_MAX_CALLS"
+        value = tostring(var.max_calls)
+      }
+      env {
+        name  = "VOICE_SUPER_ADMIN_EMAILS"
+        value = join(",", var.super_admin_emails)
+      }
+      env {
+        name  = "VOICE_OTEL_ENABLED"
+        value = "true"
+      }
+      env {
+        name  = "OTEL_SERVICE_NAME"
+        value = "${local.name_prefix}-${each.key}"
+      }
+
+      dynamic "env" {
+        for_each = var.vobiz_auth_token == "" ? [] : [1]
+        content {
+          name = "VOBIZ_AUTH_TOKEN"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.vobiz_auth_token[0].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+
+      startup_probe {
+        http_get {
+          path = "/readyz"
+          port = 8080
+        }
+        initial_delay_seconds = 2
+        period_seconds        = 10
+        timeout_seconds       = 5
+        failure_threshold     = 36
+      }
+
+      liveness_probe {
+        http_get {
+          path = "/healthz"
+          port = 8080
+        }
+        period_seconds    = 30
+        timeout_seconds   = 5
+        failure_threshold = 3
+      }
+    }
+  }
+
+  depends_on = [
+    google_project_service.required,
+    google_artifact_registry_repository_iam_member.api_reader,
+    google_secret_manager_secret_iam_member.api_secrets,
+    google_secret_manager_secret_version.database_url,
+    google_secret_manager_secret_version.redis_url,
+    google_secret_manager_secret_version.media_secret,
+    google_secret_manager_secret_version.operator_token,
+    google_secret_manager_secret_version.provider_credential_key,
+    google_secret_manager_secret_version.gcs_hmac_access_id,
+    google_secret_manager_secret_version.gcs_hmac_secret,
+    google_compute_instance.database,
+    google_storage_bucket_iam_member.recording_object_user,
+  ]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "public_invoker" {
+  for_each = google_cloud_run_v2_service.services
+  project  = var.project_id
+  location = each.value.location
+  name     = each.value.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
+  project  = var.project_id
+  location = google_cloud_run_v2_service.services["api"].location
+  name     = google_cloud_run_v2_service.services["api"].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.task_invoker.email}"
+}
+
+resource "google_cloud_run_domain_mapping" "media" {
+  project  = var.project_id
+  location = var.region
+  name     = var.media_domain
+
+  metadata {
+    namespace = var.project_id
+  }
+  spec {
+    route_name = google_cloud_run_v2_service.services["media"].name
+  }
+}
+
+locals {
+  gateway_openapi = templatefile("${path.module}/gateway-openapi.yaml.tftpl", {
+    api_domain  = var.api_domain
+    backend_url = google_cloud_run_v2_service.services["api"].uri
+  })
+}
+
+resource "google_api_gateway_api" "api" {
+  project      = var.project_id
+  api_id       = "${local.name_prefix}-api"
+  display_name = "ChiefVoice HTTP API"
+  depends_on   = [google_project_service.required]
+}
+
+resource "google_api_gateway_api_config" "api" {
+  project        = var.project_id
+  api            = google_api_gateway_api.api.api_id
+  api_config_id = "${local.name_prefix}-${substr(sha256(local.gateway_openapi), 0, 12)}"
+  display_name  = "ChiefVoice HTTP API config"
+
+  openapi_documents {
+    document {
+      path     = "gateway-openapi.yaml"
+      contents = base64encode(local.gateway_openapi)
+    }
+  }
+  depends_on = [google_cloud_run_v2_service.services["api"]]
+}
+
+resource "google_api_gateway_gateway" "api" {
+  project      = var.project_id
+  region       = var.region
+  gateway_id   = "${local.name_prefix}-api"
+  display_name = "ChiefVoice API Gateway"
+  api_config   = google_api_gateway_api_config.api.id
+}
+
+resource "google_compute_region_network_endpoint_group" "api_gateway" {
+  provider              = google-beta
+  project               = var.project_id
+  name                  = "${local.name_prefix}-api-gateway-neg"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+  serverless_deployment {
+    platform = "apigateway.googleapis.com"
+    resource = google_api_gateway_gateway.api.gateway_id
+  }
+}
+
+resource "google_compute_backend_service" "api_gateway" {
+  project               = var.project_id
+  name                  = "${local.name_prefix}-api-gateway-backend"
+  protocol              = "HTTPS"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  timeout_sec           = 30
+  backend {
+    group = google_compute_region_network_endpoint_group.api_gateway.id
+  }
+}
+
+resource "google_compute_url_map" "api_gateway" {
+  project         = var.project_id
+  name            = "${local.name_prefix}-api-gateway-map"
+  default_service = google_compute_backend_service.api_gateway.id
+}
+
+resource "google_compute_managed_ssl_certificate" "api_gateway" {
+  project = var.project_id
+  name    = "${local.name_prefix}-api-domain-cert"
+  managed {
+    domains = [var.api_domain]
+  }
+}
+
+resource "google_compute_target_https_proxy" "api_gateway" {
+  project          = var.project_id
+  name             = "${local.name_prefix}-api-gateway-https"
+  url_map          = google_compute_url_map.api_gateway.id
+  ssl_certificates = [google_compute_managed_ssl_certificate.api_gateway.id]
+}
+
+resource "google_compute_global_address" "api_gateway" {
+  project = var.project_id
+  name    = "${local.name_prefix}-api-gateway-ip"
+}
+
+resource "google_compute_global_forwarding_rule" "api_gateway_https" {
+  project               = var.project_id
+  name                  = "${local.name_prefix}-api-gateway-https"
+  target                = google_compute_target_https_proxy.api_gateway.id
+  ip_address            = google_compute_global_address.api_gateway.id
+  port_range            = "443"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  network_tier          = "PREMIUM"
+}

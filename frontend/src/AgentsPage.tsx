@@ -1,0 +1,584 @@
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Alert, Autocomplete, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  FormControlLabel, IconButton, MenuItem, Paper, Stack, Switch, Tab, Tabs, TextField, Typography,
+} from '@mui/material';
+import { ArrowLeft, AudioLines, BookOpen, Mic, Pencil, Plus, Square, Trash2, Wifi, Phone } from 'lucide-react';
+import { AgentProfile, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile } from './api';
+import { VoiceSession } from './voiceSession';
+import { useToast } from './ToastProvider';
+import { usePermissions } from './Permissions';
+import { LoadingState } from './LoadingState';
+import { useNavigate } from 'react-router-dom';
+
+type AgentDraft = Omit<AgentProfile, 'id' | 'created_at' | 'updated_at' | 'core_engine' | 'post_call_webhook_url' | 'post_call_webhook_token_env' | 'post_call_mcp_servers'> & {
+  post_call_webhook_url: string; post_call_webhook_token_env: string; post_call_mcp_servers: MCPServerProfile[];
+};
+const COMMON_LANGUAGES = ['English', 'Hindi', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Bengali', 'Marathi', 'Gujarati',
+  'Punjabi', 'Urdu', 'Arabic', 'Spanish', 'French', 'German', 'Portuguese', 'Japanese', 'Korean', 'Chinese'];
+const languagesOf = (agent: AgentProfile) => agent.languages?.length ? agent.languages : [agent.language].filter(Boolean);
+const providerName = (provider: string) => provider === 'gcp' ? 'Google Cloud' : provider === 'sarvam' ? 'Sarvam' : provider;
+const defaultModels = {
+  stt: { sarvam: 'saaras:v4', gcp: 'chirp_3' },
+  tts: { sarvam: 'bulbul:v4-flash', gcp: 'en-US-Chirp3-HD-Charon' },
+  llm: { sarvam: 'sarvam-105b-conversations', gcp: 'gemini-3.8-flash' },
+} as const;
+const blankAgent = (): AgentDraft => ({ name: '', connection_type: 'websocket', call_direction: 'both', inbound_number_id: null,
+  outbound_number_id: null, websocket_connection_id: null, stt_provider: 'sarvam', tts_provider: 'sarvam', llm_provider: 'sarvam',
+  stt_model: defaultModels.stt.sarvam, tts_model: defaultModels.tts.sarvam,
+  llm_model: defaultModels.llm.sarvam, language: 'English', languages: ['English'],
+  knowledge_base_ids: [], post_call_knowledge_base_ids: [],
+  live_prompt: 'You are a helpful voice assistant. Answer clearly and concisely.',
+  post_call_enabled: false, post_call_prompt: 'Summarize the conversation and next steps.',
+  post_call_provider: 'sarvam', post_call_model: defaultModels.llm.sarvam,
+  post_call_webhook_url: '', post_call_webhook_token_env: '', post_call_mcp_servers: [],
+  post_call_mcp_server_ids: [],
+  criteria: ['Resolution', 'Customer sentiment'],
+  output_schema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] } });
+
+function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnly?: boolean }) {
+  const notify = useToast();
+  const [phase, setPhase] = useState<'idle' | 'connecting' | 'live'>('idle');
+  const [message, setMessage] = useState('');
+  const [sessionId, setSessionId] = useState('');
+  const [recording, setRecording] = useState<'' | 'off' | 'platform'>('');
+  const [recordingNoticeAccepted, setRecordingNoticeAccepted] = useState(false);
+  const startGeneration = useRef(0);
+  const liveSession = useRef<VoiceSession | null>(null);
+  useEffect(() => () => {
+    startGeneration.current++;
+    liveSession.current?.stop();
+  }, []);
+  async function start() {
+    if (!recording || (recording === 'platform' && !recordingNoticeAccepted)) return;
+    const generation = ++startGeneration.current;
+    setPhase('connecting'); setMessage(''); setSessionId('');
+    try {
+      const response = await api.post<{ session_id: string; websocket_url: string }>(customerPath + '/direct-sessions', {
+        channel: 'web', agent_id: agent.id, websocket_connection_id: agent.websocket_connection_id, recording,
+      });
+      if (generation !== startGeneration.current) return;
+      setSessionId(response.data.session_id);
+      const url = new URL(response.data.websocket_url);
+      if (import.meta.env.DEV) { url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; url.host = location.host; }
+      const session = new VoiceSession(reason => { setPhase('idle'); setMessage(reason || 'Session ended.'); });
+      liveSession.current = session;
+      const connected = await session.start(url.toString());
+      if (generation !== startGeneration.current || !connected) return;
+      setPhase('live'); notify('Voice session started.', 'success');
+    } catch (error) {
+      if (generation !== startGeneration.current) return;
+      setPhase('idle'); setMessage(errorMessage(error)); notify(errorMessage(error), 'error');
+    }
+  }
+  function stop() {
+    startGeneration.current++;
+    liveSession.current?.stop(); liveSession.current = null;
+    setPhase('idle'); setMessage('Session ended.'); notify('Session ended.', 'info');
+  }
+  return <Paper className="panel studio" elevation={0} sx={{ mt: 2 }}>
+    <div className={'studio-visual ' + (phase === 'live' ? 'is-live' : '')}><div className="studio-orb"><Mic size={35} /></div></div>
+    <Typography variant="h5" fontWeight={750}>Test {agent.name}</Typography>
+    <Typography color="text.secondary" sx={{ maxWidth: 510, mb: 2 }}>
+      Core engine: {agent.core_engine} · STT: {agent.stt_model} · TTS: {agent.tts_model} · LLM: {agent.llm_model} · {languagesOf(agent).join(', ')}
+    </Typography>
+    <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 560, mb: 2 }}>
+      This live test runs the current Hugging Face speech-to-speech adapter. Sarvam and GCP stage choices are saved in the profile but are not connected to live audio yet.
+    </Typography>
+    <TextField select label="Recording for this session" value={recording}
+      onChange={event => { setRecording(event.target.value as '' | 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
+      disabled={phase !== 'idle'} sx={{ maxWidth: 360, mb: 1 }}>
+      <MenuItem value="" disabled>Choose a recording mode</MenuItem>
+      <MenuItem value="off">Off</MenuItem>
+      <MenuItem value="platform">Platform recording</MenuItem>
+    </TextField>
+    {recording === 'platform' ? <>
+      <Alert severity="info" sx={{ maxWidth: 560, mb: 1 }}>
+        Audio from this session will be recorded and stored according to the workspace retention policy. Tell the other participant before connecting.
+      </Alert>
+      <FormControlLabel control={<Switch checked={recordingNoticeAccepted}
+        onChange={event => setRecordingNoticeAccepted(event.target.checked)} disabled={phase !== 'idle'} />}
+        label="I have notified the participant about recording" />
+    </> : recording === 'off' ? <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+      Audio recording is off. Final transcripts may still be collected for post-call processing.
+    </Typography> : null}
+    {phase === 'live'
+      ? <Button variant="contained" color="error" startIcon={<Square size={16} />} onClick={stop}>End session</Button>
+      : phase === 'connecting' ? <Button variant="outlined" onClick={stop}>Cancel connection</Button>
+        : <Button variant="contained" startIcon={<Mic size={17} />} onClick={start}
+          disabled={readOnly || !recording || (recording === 'platform' && !recordingNoticeAccepted)}>
+          Start session
+        </Button>}
+    {sessionId && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>Session {sessionId}</Typography>}
+    {message && <Alert sx={{ mt: 2 }} severity="info">{message}</Alert>}
+  </Paper>;
+}
+
+export default function AgentsPage({ agentId, pageMode = 'list' }: {
+  agentId?: string; pageMode?: 'list' | 'detail' | 'create' | 'edit';
+}) {
+  const notify = useToast();
+  const navigate = useNavigate();
+  const { canWrite } = usePermissions();
+  const client = useQueryClient();
+  const query = useQuery({ queryKey: ['agents'], queryFn: getAgents });
+  const knowledgeBases = useQuery({ queryKey: ['knowledge-bases'], queryFn: getKnowledgeBases });
+  const mcpServers = useQuery({ queryKey: ['mcp-servers'], queryFn: getMCPServers });
+  const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
+  const providerProfiles = useQuery({ queryKey: ['provider-profiles'], queryFn: getProviderProfiles });
+  const [editing, setEditing] = useState<AgentProfile | null | false>(false);
+  const [form, setForm] = useState<AgentDraft>(blankAgent());
+  const [section, setSection] = useState<'connection' | 'live' | 'post-call'>('connection');
+  const [criteriaText, setCriteriaText] = useState('');
+  const [schemaText, setSchemaText] = useState('');
+  const [activeStudio, setActiveStudio] = useState<AgentProfile | null>(null);
+  const [remove, setRemove] = useState<AgentProfile | null>(null);
+  const [schemaError, setSchemaError] = useState('');
+
+  function openEditor(agent?: AgentProfile) {
+    setEditing(agent || null);
+    const initial = blankAgent();
+    const defaultFor = (stage: 'stt' | 'tts' | 'llm', provider: string) =>
+      query.data?.stage_providers[stage].find(item => item.id === provider)?.default_model || '';
+    const next: AgentDraft = agent ? { ...agent, languages: languagesOf(agent),
+      stt_model: agent.stt_model || defaultModels.stt[agent.stt_provider as keyof typeof defaultModels.stt] || '',
+      tts_model: agent.tts_model || defaultModels.tts[agent.tts_provider as keyof typeof defaultModels.tts] || '',
+      llm_model: agent.llm_model || defaultModels.llm[agent.llm_provider as keyof typeof defaultModels.llm] || '',
+      post_call_provider: agent.post_call_provider || 'sarvam',
+      post_call_model: agent.post_call_model || '',
+      knowledge_base_ids: agent.knowledge_base_ids || [],
+      post_call_knowledge_base_ids: agent.post_call_knowledge_base_ids || [],
+      post_call_mcp_server_ids: agent.post_call_mcp_server_ids || [],
+      post_call_webhook_url: agent.post_call_webhook_url || '',
+      post_call_webhook_token_env: agent.post_call_webhook_token_env || '',
+      post_call_mcp_servers: agent.post_call_mcp_servers || [],
+    } : { ...initial,
+      stt_model: defaultFor('stt', initial.stt_provider) || initial.stt_model,
+      tts_model: defaultFor('tts', initial.tts_provider) || initial.tts_model,
+      llm_model: defaultFor('llm', initial.llm_provider) || initial.llm_model,
+      post_call_model: defaultFor('llm', initial.post_call_provider) || initial.post_call_model,
+    };
+    setForm(next);
+    setCriteriaText(next.criteria.join('\n'));
+    setSchemaText(JSON.stringify(next.output_schema, null, 2));
+    setSection('connection'); setSchemaError('');
+  }
+  const isEditorPage = pageMode === 'create' || pageMode === 'edit';
+  const save = useMutation({ mutationFn: async () => {
+    let output_schema: Record<string, unknown>;
+    try { output_schema = JSON.parse(schemaText) as Record<string, unknown>; }
+    catch { setSchemaError('Enter a valid JSON schema.'); throw new Error('invalid_schema_json'); }
+    setSchemaError('');
+    const languages = [...new Set(form.languages.map(item => item.trim()).filter(Boolean))];
+    const body = { ...form, languages, language: languages[0] || '',
+      inbound_number_id: form.connection_type === 'telephony' ? form.inbound_number_id || null : null,
+      outbound_number_id: form.connection_type === 'telephony' ? form.outbound_number_id || null : null,
+      websocket_connection_id: form.connection_type === 'websocket' ? form.websocket_connection_id || null : null,
+      criteria: criteriaText.split('\n').map(item => item.trim()).filter(Boolean), output_schema };
+    return editing
+      ? (await api.put<AgentProfile>(`${customerPath}/agents/${editing.id}`, body)).data
+      : (await api.post<AgentProfile>(`${customerPath}/agents`, body)).data;
+  }, onSuccess: agent => {
+    setEditing(false); setActiveStudio(current => current?.id === agent.id ? agent : current);
+    notify('Agent saved.', 'success'); void client.invalidateQueries({ queryKey: ['agents'] });
+    navigate(`/agents/${encodeURIComponent(agent.id)}`);
+  }, onError: error => { if (!(error instanceof Error && error.message === 'invalid_schema_json')) notify(errorMessage(error), 'error'); } });
+  const removeAgent = useMutation({ mutationFn: async (agent: AgentProfile) => api.delete(`${customerPath}/agents/${agent.id}`),
+    onSuccess: (_, agent) => { setRemove(null); if (activeStudio?.id === agent.id) setActiveStudio(null);
+      notify('Agent removed.', 'success'); void client.invalidateQueries({ queryKey: ['agents'] });
+      if (agentId === agent.id) navigate('/agents'); },
+    onError: error => notify(errorMessage(error), 'error') });
+  const agents = query.data?.agents || [];
+  const selectedAgent = agentId ? agents.find(agent => agent.id === agentId) || null : null;
+  useEffect(() => {
+    if (pageMode === 'create') openEditor();
+    else if (pageMode === 'edit' && selectedAgent) openEditor(selectedAgent);
+  }, [pageMode, selectedAgent?.id]);
+  useEffect(() => {
+    if (pageMode !== 'create' || editing !== null || !query.data) return;
+    const initial = blankAgent();
+    const defaultFor = (stage: 'stt' | 'tts' | 'llm', provider: string) =>
+      query.data.stage_providers[stage].find(item => item.id === provider)?.default_model || '';
+    setForm(current => ({ ...current,
+      stt_model: current.stt_model === initial.stt_model ? defaultFor('stt', current.stt_provider) || current.stt_model : current.stt_model,
+      tts_model: current.tts_model === initial.tts_model ? defaultFor('tts', current.tts_provider) || current.tts_model : current.tts_model,
+      llm_model: current.llm_model === initial.llm_model ? defaultFor('llm', current.llm_provider) || current.llm_model : current.llm_model,
+      post_call_model: current.post_call_model === initial.post_call_model
+        ? defaultFor('llm', current.post_call_provider) || current.post_call_model : current.post_call_model,
+    }));
+  }, [pageMode, editing, query.data]);
+  const numberLabel = (id: string | null | undefined) => {
+    const number = telephony.data?.numbers.find(item => item.id === id);
+    return number ? `${number.provider_label} · ${number.number || 'Unassigned number'}` : 'No number selected';
+  };
+  const numberOptions = telephony.data?.numbers || [];
+  const inboundOptions = numberOptions.filter(number => ['inbound', 'both'].includes(number.direction || 'both'));
+  const outboundOptions = numberOptions.filter(number => ['outbound', 'both'].includes(number.direction || 'both'));
+  const connectionValid = form.connection_type === 'websocket'
+    ? true
+    : form.call_direction === 'inbound' ? !!form.inbound_number_id
+      : form.call_direction === 'outbound' ? !!form.outbound_number_id
+        : !!form.inbound_number_id && !!form.outbound_number_id;
+  const directionLabel = (direction: string) => direction === 'inbound' ? 'Inbound only'
+    : direction === 'outbound' ? 'Outbound only' : 'Inbound and outbound';
+  function updateMcpServer(index: number, patch: Partial<MCPServerProfile>) {
+    setForm(current => ({ ...current, post_call_mcp_servers: current.post_call_mcp_servers.map((server, i) =>
+      i === index ? { ...server, ...patch } : server) }));
+  }
+  function updateStageProvider(stage: 'stt' | 'tts' | 'llm', providerId: string) {
+    const provider = query.data?.stage_providers[stage].find(item => item.id === providerId);
+    const model = provider?.default_model || provider?.models?.[0]
+      || defaultModels[stage][providerId as keyof typeof defaultModels[typeof stage]] || '';
+    setForm(current => stage === 'stt' ? { ...current, stt_provider: providerId, stt_model: model }
+      : stage === 'tts' ? { ...current, tts_provider: providerId, tts_model: model }
+        : { ...current, llm_provider: providerId, llm_model: model });
+  }
+  function updateStageModel(stage: 'stt' | 'tts' | 'llm', model: string) {
+    setForm(current => stage === 'stt' ? { ...current, stt_model: model }
+      : stage === 'tts' ? { ...current, tts_model: model }
+        : { ...current, llm_model: model });
+  }
+  function updatePostCallProvider(provider: string) {
+    const model = query.data?.stage_providers.llm.find(item => item.id === provider)?.default_model
+      || query.data?.post_call_models_by_provider[provider]?.[0]
+      || defaultModels.llm[provider as keyof typeof defaultModels.llm] || '';
+    setForm(current => ({ ...current, post_call_provider: provider, post_call_model: model }));
+  }
+  function updateConnectionType(type: 'telephony' | 'websocket') {
+    setForm(current => ({ ...current, connection_type: type,
+      call_direction: 'both',
+      inbound_number_id: type === 'telephony' ? inboundOptions[0]?.id || null : null,
+      outbound_number_id: type === 'telephony' ? outboundOptions[0]?.id || null : null,
+      websocket_connection_id: null,
+    }));
+  }
+  function updateCallDirection(direction: 'inbound' | 'outbound' | 'both') {
+    setForm(current => ({ ...current, call_direction: direction,
+      inbound_number_id: direction === 'outbound' ? null
+        : inboundOptions.some(number => number.id === current.inbound_number_id) ? current.inbound_number_id : inboundOptions[0]?.id || null,
+      outbound_number_id: direction === 'inbound' ? null
+        : outboundOptions.some(number => number.id === current.outbound_number_id) ? current.outbound_number_id : outboundOptions[0]?.id || null,
+    }));
+  }
+
+  return <>
+    {query.isPending ? <LoadingState label="Loading agents…" variant="page" />
+      : query.isError ? <Alert severity="error">{errorMessage(query.error)}</Alert>
+        : isEditorPage ? null
+        : agentId ? selectedAgent ? <Paper className="panel agent-detail-page" elevation={0}>
+          <div className="agent-detail-page-heading">
+            <div>
+              <Button className="agent-back-link" startIcon={<ArrowLeft size={16} />} onClick={() => navigate('/agents')}>
+                All agents
+              </Button>
+              <div className="agent-detail-kicker"><AudioLines size={14} /><span>Agent configuration</span></div>
+              <Typography component="h2" variant="h4">{selectedAgent.name}</Typography>
+              <Typography className="agent-detail-description" variant="body2" color="text.secondary">
+                Review and configure this agent’s connection, voice models, and post-call setup.
+              </Typography>
+            </div>
+            <div className="agent-detail-page-actions">
+              {canWrite && selectedAgent.connection_type === 'websocket' &&
+                <Button startIcon={<Mic size={15} />} onClick={() => setActiveStudio(selectedAgent)}>Test current engine</Button>}
+              {canWrite && <Button variant="contained" startIcon={<Pencil size={15} />}
+                onClick={() => navigate(`/agents/${encodeURIComponent(selectedAgent.id)}/edit`)}>
+                Configure agent
+              </Button>}
+              {canWrite && <IconButton color="error" aria-label={`Delete ${selectedAgent.name}`} title="Delete agent"
+                onClick={() => setRemove(selectedAgent)}><Trash2 size={17} /></IconButton>}
+            </div>
+          </div>
+          <div className="agent-detail-providers">
+            <div><small>Core engine</small><strong>{selectedAgent.core_engine}</strong></div>
+            <div><small>Speech-to-text (STT)</small><strong>{providerName(selectedAgent.stt_provider)}</strong></div>
+            <div><small>STT model</small><strong>{selectedAgent.stt_model}</strong></div>
+            <div><small>Text-to-speech (TTS)</small><strong>{providerName(selectedAgent.tts_provider)}</strong></div>
+            <div><small>TTS model</small><strong>{selectedAgent.tts_model}</strong></div>
+            <div><small>Language model (LLM)</small><strong>{providerName(selectedAgent.llm_provider)}</strong></div>
+            <div><small>LLM model</small><strong>{selectedAgent.llm_model}</strong></div>
+          </div>
+          <section className="agent-detail-section"><Typography variant="h6">Supported languages</Typography>
+            <div className="agent-card-languages agent-detail-languages">{languagesOf(selectedAgent).map(language => <Chip size="small" key={language} label={language} />)}</div>
+          </section>
+          <section className="agent-detail-section"><Typography variant="h6">Live knowledge bases</Typography>
+            {selectedAgent.knowledge_base_ids?.length
+              ? <div className="agent-knowledge-list">{selectedAgent.knowledge_base_ids.map(id => {
+                  const base = knowledgeBases.data?.find(item => item.id === id);
+                  return <Chip key={id} size="small" icon={<BookOpen size={14} />} label={base?.name || 'Unavailable knowledge base'} />;
+                })}</div>
+              : <Typography variant="body2" color="text.secondary">No knowledge bases attached.</Typography>}
+            <Typography variant="caption" color="text.secondary">The association is saved with this agent; live retrieval is not connected yet.</Typography>
+          </section>
+          <section className="agent-detail-section"><Typography variant="h6">Connection</Typography>
+            {selectedAgent.connection_type === 'telephony' ? <div className="agent-connection-detail-grid">
+              <div><small>Call direction</small><strong>{directionLabel(selectedAgent.call_direction)}</strong></div>
+              {selectedAgent.call_direction !== 'outbound' && <div><small>Inbound number</small><strong>{numberLabel(selectedAgent.inbound_number_id)}</strong></div>}
+              {selectedAgent.call_direction !== 'inbound' && <div><small>Outbound number</small><strong>{numberLabel(selectedAgent.outbound_number_id)}</strong></div>}
+              <Typography variant="caption" color="text.secondary" className="agent-connection-note">
+                Inbound numbers route to one agent. Outbound numbers can be shared by multiple agents.
+              </Typography>
+            </div> : <div className="agent-connection-detail-grid">
+              <div><small>Connection type</small><strong>Direct WebSocket</strong></div>
+              <div><small>Reusable connection</small><strong>{providerProfiles.data?.profiles.find(profile => profile.id === selectedAgent.websocket_connection_id)?.label || 'Default WebSocket'}</strong></div>
+              <div><small>Clients</small><strong>Web and mobile apps</strong></div>
+            </div>}
+          </section>
+          <section className="agent-detail-section"><Typography variant="h6">Live prompt</Typography>
+            <pre className="agent-prompt-view">{selectedAgent.live_prompt}</pre>
+          </section>
+          <section className="agent-detail-section"><Typography variant="h6">Post-call analysis</Typography>
+            <Chip size="small" label={selectedAgent.post_call_enabled ? 'Enabled' : 'Disabled'} />
+            <div className="agent-postcall-integrations"><div><small>Post-call provider</small><strong>{providerName(selectedAgent.post_call_provider)}</strong></div>
+              <div><small>Post-call model</small><strong>{selectedAgent.post_call_model || 'Provider default'}</strong></div></div>
+            <div className="agent-postcall-integrations">
+              <div><small>Webhook</small><strong>{selectedAgent.post_call_webhook_url || 'Not configured'}</strong>
+                {selectedAgent.post_call_webhook_token_env && <span>Bearer token from {selectedAgent.post_call_webhook_token_env}</span>}</div>
+              <div><small>Reusable MCP servers</small><strong>{selectedAgent.post_call_mcp_server_ids?.length || 0} attached</strong>
+                {selectedAgent.post_call_mcp_server_ids?.map(id => {
+                  const server = mcpServers.data?.find(item => item.id === id);
+                  return <span key={id}>{server?.name || 'Unavailable MCP server'} · {server?.transport || '—'} · {server?.url || ''}</span>;
+                })}</div>
+              <div><small>Custom MCP servers</small><strong>{selectedAgent.post_call_mcp_servers?.length || 0} configured</strong>
+                {selectedAgent.post_call_mcp_servers?.map(server => <span key={server.name}>{server.name} · {server.transport} · {server.url}</span>)}</div>
+            </div>
+            <Typography variant="subtitle2" sx={{ mt: 2 }}>Post-call knowledge bases</Typography>
+            {selectedAgent.post_call_knowledge_base_ids?.length
+              ? <div className="agent-knowledge-list">{selectedAgent.post_call_knowledge_base_ids.map(id => {
+                  const base = knowledgeBases.data?.find(item => item.id === id);
+                  return <Chip key={id} size="small" icon={<BookOpen size={14} />} label={base?.name || 'Unavailable knowledge base'} />;
+                })}</div>
+              : <Typography variant="body2" color="text.secondary">No post-call knowledge bases attached.</Typography>}
+            {selectedAgent.post_call_enabled && <>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>{selectedAgent.post_call_prompt || 'No post-call prompt configured.'}</Typography>
+              <Typography variant="subtitle2" sx={{ mt: 2 }}>Evaluation criteria</Typography>
+              <ul className="agent-criteria-list">{selectedAgent.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
+              <Typography variant="subtitle2" sx={{ mt: 2 }}>Output schema</Typography>
+              <pre className="json-view">{JSON.stringify(selectedAgent.output_schema, null, 2)}</pre>
+            </>}
+          </section>
+        </Paper> : <Alert severity="warning" action={<Button onClick={() => navigate('/agents')}>Back to agents</Button>}>
+          This agent is unavailable in the current workspace.
+        </Alert>
+        : agents.length ? <div className="resource-card-grid agent-grid">{agents.map(agent => <Paper key={agent.id} component="a"
+          href={`/agents/${encodeURIComponent(agent.id)}`} className="resource-card agent-card" elevation={0}
+          onClick={event => { event.preventDefault(); navigate(`/agents/${encodeURIComponent(agent.id)}`); }}
+          aria-label={`Open ${agent.name} configuration`}>
+          <div className="agent-card-head"><span className="setting-icon"><AudioLines size={19} /></span><div className="setting-main">
+            <strong>{agent.name}</strong><small>Speech-to-speech voice agent</small></div></div>
+          <div className="agent-card-providers" aria-label="AI stage providers">
+            <span title={`${providerName(agent.stt_provider)} · ${agent.stt_model}`}><small>STT · {providerName(agent.stt_provider)}</small><strong>{agent.stt_model}</strong></span>
+            <span title={`${providerName(agent.tts_provider)} · ${agent.tts_model}`}><small>TTS · {providerName(agent.tts_provider)}</small><strong>{agent.tts_model}</strong></span>
+            <span title={`${providerName(agent.llm_provider)} · ${agent.llm_model}`}><small>LLM · {providerName(agent.llm_provider)}</small><strong>{agent.llm_model}</strong></span>
+          </div>
+          <div className="agent-connection-summary">
+            {agent.connection_type === 'telephony' ? <Phone size={14} /> : <Wifi size={14} />}
+            <span>{agent.connection_type === 'telephony'
+              ? `${directionLabel(agent.call_direction)} · ${agent.call_direction === 'outbound'
+                ? numberLabel(agent.outbound_number_id)
+                : numberLabel(agent.inbound_number_id)}`
+              : 'WebSocket · web and mobile'}</span>
+          </div>
+          <div className="agent-card-languages"><span>Languages</span><div>{languagesOf(agent).map(language =>
+            <Chip size="small" key={language} label={language} />)}</div></div>
+          {(agent.knowledge_base_ids?.length || agent.post_call_knowledge_base_ids?.length) ? <div className="agent-knowledge-summary"><BookOpen size={14} />
+            {agent.knowledge_base_ids?.length ? `Live: ${agent.knowledge_base_ids.length}` : ''}
+            {agent.knowledge_base_ids?.length && agent.post_call_knowledge_base_ids?.length ? ' · ' : ''}
+            {agent.post_call_knowledge_base_ids?.length ? `Post-call: ${agent.post_call_knowledge_base_ids.length}` : ''}</div> : null}
+        </Paper>)}</div> : <div className="resource-empty agent-empty"><AudioLines size={27} /><Typography fontWeight={700}>No agents yet</Typography>
+          <Typography color="text.secondary">Use Create agent in the header to configure its live voice, languages, and post-call analysis.</Typography>
+        </div>}
+    {activeStudio && <VoiceStudio key={activeStudio.id} agent={activeStudio} readOnly={!canWrite} />}
+
+    {isEditorPage && !query.isPending && !query.isError && !canWrite &&
+      <Alert severity="warning" action={<Button onClick={() => navigate('/agents')}>Back to agents</Button>}>
+        You don’t have permission to configure agents in this workspace.
+      </Alert>}
+    {canWrite && isEditorPage && pageMode === 'edit' && selectedAgent && editing === false &&
+      <LoadingState label="Preparing agent editor…" variant="page" />}
+    {canWrite && isEditorPage && pageMode === 'edit' && !selectedAgent && !query.isPending && !query.isError &&
+      <Alert severity="warning" action={<Button onClick={() => navigate('/agents')}>Back to agents</Button>}>
+        This agent is unavailable in the current workspace.
+      </Alert>}
+    {canWrite && isEditorPage && !query.isPending && !query.isError &&
+      (pageMode === 'create' || (selectedAgent && editing !== false)) && <Paper className="panel agent-editor-page" elevation={0}>
+      <div className="agent-editor-page-heading">
+        <Button className="agent-back-link" startIcon={<ArrowLeft size={16} />}
+          onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>
+          {pageMode === 'edit' ? 'Back to agent' : 'All agents'}
+        </Button>
+        <div className="agent-detail-kicker"><AudioLines size={14} />
+          <span>{pageMode === 'create' ? 'New agent' : 'Agent configuration'}</span>
+        </div>
+        <Typography component="h2" variant="h4">{pageMode === 'create' ? 'Create an agent' : `Configure ${editing && editing.name}`}</Typography>
+        <Typography variant="body2" color="text.secondary">
+          Set up the agent’s connection, live voice models, and post-call behavior.
+        </Typography>
+      </div>
+      <Stack className="agent-editor-page-content" spacing={2.2}>
+          <TextField label="Agent name" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} autoFocus />
+          <Tabs value={section} onChange={(_, value: 'connection' | 'live' | 'post-call') => setSection(value)} aria-label="Agent configuration sections">
+            <Tab value="connection" label="Connection" /><Tab value="live" label="Live" /><Tab value="post-call" label="Post-call" />
+          </Tabs>
+          {section === 'connection' ? <Stack spacing={2}>
+            <TextField select label="Connection type" value={form.connection_type}
+              onChange={event => updateConnectionType(event.target.value as 'telephony' | 'websocket')}>
+              <MenuItem value="telephony">Telephony</MenuItem>
+              <MenuItem value="websocket">WebSocket · web and mobile</MenuItem>
+            </TextField>
+            {form.connection_type === 'websocket' ? <>
+              <Typography variant="body2" color="text.secondary">
+                Direct WebSocket sessions connect web and mobile clients to this agent. No telephone number is required.
+              </Typography>
+              <TextField select label="WebSocket connection" value={form.websocket_connection_id || ''}
+                onChange={event => setForm({ ...form, websocket_connection_id: event.target.value || null })}>
+                <MenuItem value="">Direct WebSocket (default)</MenuItem>
+                {(providerProfiles.data?.profiles || []).filter(profile => profile.kind === 'web').map(profile =>
+                  <MenuItem key={profile.id} value={profile.id}>{profile.label}</MenuItem>)}
+              </TextField>
+            </> : <>
+              <TextField select label="Call direction" value={form.call_direction}
+                onChange={event => updateCallDirection(event.target.value as 'inbound' | 'outbound' | 'both')}>
+                <MenuItem value="inbound">Inbound only</MenuItem>
+                <MenuItem value="outbound">Outbound only</MenuItem>
+                <MenuItem value="both">Inbound and outbound</MenuItem>
+              </TextField>
+              {form.call_direction !== 'outbound' && <TextField select label="Inbound phone number"
+                value={form.inbound_number_id || ''} onChange={event => setForm({ ...form, inbound_number_id: event.target.value || null })}
+                helperText="Each phone number can route inbound calls to one agent only." disabled={telephony.isPending}>
+                <MenuItem value="" disabled>Select an inbound phone number</MenuItem>
+                {inboundOptions.map(number => <MenuItem key={number.id} value={number.id}>
+                  {number.provider_label} · {number.number || 'Unassigned number'}
+                </MenuItem>)}
+              </TextField>}
+              {form.call_direction !== 'inbound' && <TextField select label="Outbound phone number"
+                value={form.outbound_number_id || ''} onChange={event => setForm({ ...form, outbound_number_id: event.target.value || null })}
+                helperText="Outbound phone numbers can be shared by multiple agents." disabled={telephony.isPending}>
+                <MenuItem value="" disabled>Select an outbound phone number</MenuItem>
+                {outboundOptions.map(number => <MenuItem key={number.id} value={number.id}>
+                  {number.provider_label} · {number.number || 'Unassigned number'}
+                </MenuItem>)}
+              </TextField>}
+              {telephony.isError && <Alert severity="error">{errorMessage(telephony.error)}</Alert>}
+              {!telephony.isPending && !inboundOptions.length && form.call_direction !== 'outbound' &&
+                <Alert severity="info">Add an inbound-capable phone number in Phone numbers first.</Alert>}
+              {!telephony.isPending && !outboundOptions.length && form.call_direction !== 'inbound' &&
+                <Alert severity="info">Add an outbound-capable phone number in Phone numbers first.</Alert>}
+              {form.call_direction === 'both' && <Typography variant="caption" color="text.secondary">
+                Choose the same number for both directions or assign separate inbound and outbound numbers.
+              </Typography>}
+            </>}
+          </Stack> : section === 'live' ? <Stack spacing={2}>
+            <Typography variant="body2" color="text.secondary">
+              Hugging Face is the core speech-to-speech engine. Choose a provider independently for each stage. Sarvam and GCP choices are saved here; live provider adapters still need to be connected.
+            </Typography>
+            {(['stt', 'tts', 'llm'] as const).map(stage => {
+              const providerField = `${stage}_provider` as 'stt_provider' | 'tts_provider' | 'llm_provider';
+              const modelField = `${stage}_model` as 'stt_model' | 'tts_model' | 'llm_model';
+              const provider = query.data?.stage_providers[stage].find(item => item.id === form[providerField]);
+              return <Stack key={stage} direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                <TextField select sx={{ flex: 1 }}
+                  label={stage === 'stt' ? 'Speech-to-text (STT) provider' : stage === 'tts' ? 'Text-to-speech (TTS) provider' : 'Language model (LLM) provider'}
+                  value={form[providerField]} onChange={event => updateStageProvider(stage, event.target.value)}>
+                  {(query.data?.stage_providers[stage] || []).map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}
+                </TextField>
+                <Autocomplete sx={{ flex: 1.4 }} options={provider?.models || []} value={form[modelField]}
+                  onChange={(_, value) => updateStageModel(stage, value || '')}
+                  renderInput={params => <TextField {...params} label={`${stage.toUpperCase()} model`}
+                    helperText="Models registered by the platform administrator." />} />
+              </Stack>;
+            })}
+            <Autocomplete multiple freeSolo options={COMMON_LANGUAGES} value={form.languages}
+              onChange={(_, languages) => setForm({ ...form, languages, language: languages[0] || '' })}
+              renderInput={params => <TextField {...params} label="Supported languages"
+                helperText="Choose one or more languages. You can also type a custom language and press Enter." />} />
+            <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
+              loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
+              getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+              value={(knowledgeBases.data || []).filter(base => form.knowledge_base_ids.includes(base.id))}
+              onChange={(_, bases) => setForm(current => ({ ...current, knowledge_base_ids: bases.map(base => base.id) }))}
+              renderInput={params => <TextField {...params} label="Knowledge bases" helperText={knowledgeBases.data?.length
+                ? 'Attach collections to this agent. Runtime retrieval is not connected yet.'
+                : 'Create a knowledge base first from the sidebar.'} />} />
+            <TextField label="Live prompt" multiline minRows={8} value={form.live_prompt}
+              onChange={e => setForm({ ...form, live_prompt: e.target.value })} />
+          </Stack> : <Stack spacing={2}>
+            <FormControlLabel control={<Switch checked={form.post_call_enabled}
+              onChange={e => setForm({ ...form, post_call_enabled: e.target.checked })} />} label="Enable post-call analysis" />
+            <TextField select label="Post-call provider" value={form.post_call_provider}
+              onChange={event => updatePostCallProvider(event.target.value)}>
+              {(query.data?.stage_providers.llm || []).map(provider => <MenuItem key={provider.id} value={provider.id}>{provider.label}</MenuItem>)}
+            </TextField>
+            <Autocomplete options={query.data?.post_call_models_by_provider[form.post_call_provider] || []} value={form.post_call_model || ''}
+              onChange={(_, value) => setForm(current => ({ ...current, post_call_model: value || '' }))}
+              renderInput={params => <TextField {...params} label="Post-call model"
+                helperText="Models registered by the platform administrator. Configure the matching provider endpoint in the backend environment." />} />
+            <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
+              loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
+              getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+              value={(knowledgeBases.data || []).filter(base => form.post_call_knowledge_base_ids.includes(base.id))}
+              onChange={(_, bases) => setForm(current => ({ ...current, post_call_knowledge_base_ids: bases.map(base => base.id) }))}
+              renderInput={params => <TextField {...params} label="Post-call knowledge bases" helperText={knowledgeBases.data?.length
+                ? 'Readable text files in these collections are supplied to LangChain during evaluation. This is separate from live agent knowledge.'
+                : 'Create a knowledge base first from the sidebar.'} />} />
+            <TextField label="Post-call prompt" multiline minRows={4} value={form.post_call_prompt}
+              onChange={e => setForm({ ...form, post_call_prompt: e.target.value })} />
+            <TextField label="Evaluation criteria" multiline minRows={3} helperText="One criterion per line."
+              value={criteriaText} onChange={e => setCriteriaText(e.target.value)} />
+            <TextField label="Output JSON schema" multiline minRows={7} value={schemaText}
+              onChange={e => setSchemaText(e.target.value)} />
+            <TextField label="Completion webhook URL" placeholder="https://your-server.example/webhooks/chiefvoice"
+              value={form.post_call_webhook_url} onChange={e => setForm({ ...form, post_call_webhook_url: e.target.value })}
+              helperText={form.post_call_enabled ? 'Sent after a successful post-call evaluation. Use HTTPS; localhost is allowed for development.' : 'This webhook will not run while post-call analysis is disabled.'} />
+            <TextField label="Webhook bearer token environment variable" placeholder="CHIEFVOICE_WEBHOOK_TOKEN"
+              value={form.post_call_webhook_token_env} onChange={e => setForm({ ...form, post_call_webhook_token_env: e.target.value })}
+              helperText="Optional. Store the token in the backend environment; only this variable name is saved." />
+            <Autocomplete multiple options={mcpServers.data || []} loading={mcpServers.isPending}
+              loadingText={<LoadingState label="Loading MCP servers…" variant="compact" />}
+              getOptionLabel={(server: MCPServer) => server.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+              value={(mcpServers.data || []).filter(server => form.post_call_mcp_server_ids.includes(server.id))}
+              onChange={(_, selected) => setForm(current => ({ ...current, post_call_mcp_server_ids: selected.map(server => server.id) }))}
+              renderInput={params => <TextField {...params} label="Reusable MCP servers" helperText={mcpServers.data?.length
+                ? 'Select workspace servers for LangChain post-call tools.' : 'Create reusable servers from the MCP servers page.'} />} />
+            <div className="agent-mcp-editor">
+              <div className="agent-mcp-heading"><div><Typography variant="subtitle1" fontWeight={650}>Custom MCP servers</Typography>
+                <Typography variant="caption" color="text.secondary">LangChain can call these tools during evaluation. Put bearer tokens in backend environment variables.</Typography></div>
+                <Button size="small" startIcon={<Plus size={15} />} onClick={() => setForm(current => ({
+                  ...current, post_call_mcp_servers: [...current.post_call_mcp_servers,
+                    { name: '', transport: 'http', url: '', token_env: '' }],
+                }))}>Add server</Button></div>
+              {form.post_call_mcp_servers.map((server, index) => <div className="agent-mcp-server" key={index}>
+                <div className="agent-mcp-server-heading"><Typography fontWeight={600}>MCP server {index + 1}</Typography>
+                  <Button size="small" color="error" onClick={() => setForm(current => ({
+                    ...current, post_call_mcp_servers: current.post_call_mcp_servers.filter((_, i) => i !== index),
+                  }))}>Remove</Button></div>
+                <div className="agent-mcp-fields">
+                  <TextField label="Server name" placeholder="crm" value={server.name}
+                    onChange={e => updateMcpServer(index, { name: e.target.value })} />
+                  <TextField select label="Transport" value={server.transport}
+                    onChange={e => updateMcpServer(index, { transport: e.target.value as 'http' | 'sse' })}>
+                    <MenuItem value="http">Streamable HTTP</MenuItem><MenuItem value="sse">SSE</MenuItem>
+                  </TextField>
+                  <TextField className="agent-mcp-url" label="MCP server URL" placeholder="https://mcp.example.com/mcp" value={server.url}
+                    onChange={e => updateMcpServer(index, { url: e.target.value })} />
+                  <TextField className="agent-mcp-token" label="Bearer token environment variable" placeholder="CRM_MCP_TOKEN"
+                    value={server.token_env || ''} onChange={e => updateMcpServer(index, { token_env: e.target.value })} />
+                </div>
+              </div>)}
+            </div>
+            {schemaError && <Alert severity="error">{schemaError}</Alert>}
+          </Stack>}
+      </Stack>
+      <div className="agent-editor-page-actions">
+        <Button onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>Cancel</Button>
+        <Button variant="contained" disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || save.isPending}
+          onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>
+      </div>
+    </Paper>}
+    <Dialog open={!!remove} onClose={() => setRemove(null)}>
+      <DialogTitle>Delete agent?</DialogTitle><DialogContent><Typography>Delete {remove?.name} and its saved live and post-call configuration?</Typography></DialogContent>
+      <DialogActions><Button onClick={() => setRemove(null)}>Cancel</Button>
+        <Button color="error" disabled={removeAgent.isPending} onClick={() => remove && removeAgent.mutate(remove)}>Delete agent</Button></DialogActions>
+    </Dialog>
+  </>;
+}

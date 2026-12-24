@@ -1,0 +1,32 @@
+[project]
+name = "voice-platform"
+version = "0.1.0"
+description = "Provider neutral realtime voice bridge"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.34,<1",
+  "websockets>=15,<17",
+  "jsonschema>=4.22,<5",
+  "redis>=5.2,<7",
+  "google-cloud-tasks>=2.18,<3",
+  "google-auth>=2.37,<3",
+  "psycopg[binary]>=3.2,<4",
+  "cryptography>=44,<52",
+  "boto3>=1.35,<2",
+  "langchain>=1.0,<2",
+  "langchain-openai>=1.0,<2",
+  "langchain-mcp-adapters>=0.1,<1",
+  "opentelemetry-api>=1.27,<2",
+  "opentelemetry-sdk>=1.27,<2",
+  "opentelemetry-exporter-otlp>=1.27,<2",
+  "opentelemetry-instrumentation-fastapi>=0.48b0,<1",
+  "opentelemetry-instrumentation-sqlite3>=0.48b0,<1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["voice_platform"]

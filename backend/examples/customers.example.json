@@ -1,0 +1,24 @@
+{
+  "customers": [
+    {"id": "customer-a", "concurrency": 8, "token_env": "CUSTOMER_A_TOKEN"},
+    {"id": "customer-b", "concurrency": 8, "token_env": "CUSTOMER_B_TOKEN"},
+    {"id": "customer-c", "concurrency": 5, "token_env": "CUSTOMER_C_TOKEN"}
+  ],
+  "accounts": [
+    {
+      "id": "managed-vobiz", "provider": "vobiz", "owner_customer_id": null,
+      "concurrency": 16, "auth_id_env": "MANAGED_VOBIZ_AUTH_ID",
+      "auth_token_env": "MANAGED_VOBIZ_AUTH_TOKEN"
+    },
+    {
+      "id": "customer-c-vobiz", "provider": "vobiz", "owner_customer_id": "customer-c",
+      "concurrency": "unlimited", "auth_id_env": "CUSTOMER_C_VOBIZ_AUTH_ID",
+      "auth_token_env": "CUSTOMER_C_VOBIZ_AUTH_TOKEN"
+    }
+  ],
+  "numbers": [
+    {"id": "number-a", "customer_id": "customer-a", "account_id": "managed-vobiz", "number": "+12025550101", "concurrency": 8},
+    {"id": "number-b", "customer_id": "customer-b", "account_id": "managed-vobiz", "number": "+12025550102", "concurrency": 8},
+    {"id": "number-c", "customer_id": "customer-c", "account_id": "customer-c-vobiz", "number": "+12025550103", "concurrency": 5}
+  ]
+}

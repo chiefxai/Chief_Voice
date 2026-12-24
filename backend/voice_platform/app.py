@@ -1,0 +1,2847 @@
+"""Inbound Vobiz pilot service."""
+
+import asyncio
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import sqlite3
+import time
+from contextlib import asynccontextmanager, closing
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from pydantic import BaseModel, Field
+from jsonschema.exceptions import SchemaError
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+from .bridge import Bridge, log_event
+from .database import DatabaseSchemaLock, connect as db_connect
+from .capacity import CallCapacity, CallRoute, CarrierAccount, capacity_call, parse_plan_limit
+from .contracts import MediaAdapter, MediaClosed, ProtocolError
+from .direct import DirectMedia
+from .directory import Account, Customer, Directory, NumberBinding, phone_number
+from .workspaces import WorkspaceStore
+from .live_events import LiveEvents, stream_events
+from .number_settings import NumberSettings
+from .provider_profiles import ProviderProfiles, provider_catalog
+from .websocket_security import normalize_websocket_security, websocket_security_rejection
+from .providers import PROVIDERS, provider_label, runtime_provider
+from .stage_providers import STAGES
+from .agents import AgentStore
+from .knowledge_bases import KnowledgeBaseStore
+from .mcp_servers import MCPServerStore
+from .usage_pricing import UsagePricingStore
+from .platform_pricing import PlatformPricingStore
+from .platform_capabilities import PlatformAgentCapabilitiesStore
+from .platform_models import PlatformModelCatalogStore
+from .feature_flags import FeatureFlagStore
+from .auth import AuthProvider, Role, ROLES, SQLiteWorkspaceAccessStore, WorkspaceAccessStore, create_auth_provider
+from .postcall_integrations import normalize_mcp_servers
+from .telephony_providers import (
+    InboundAdapter, InboundAnswerRequest, InboundEventKind, ProviderCallEvent,
+    ProviderDetailsError, TELEPHONY_PROVIDERS, get_telephony_provider,
+)
+from .outbound import MAX_BATCH_SIZE, IdempotencyConflict, OutboundConflict, OutboundRequest, OutboundStore
+from .outbound_service import OutboundDispatchModeRegistry, OutboundService
+from .postcall import PostCallConfig, PostCallStore, run_one_job
+from .postcall_service import postcall_worker, postcall_webhook_worker, ProviderAwareEvaluator
+from .cloud_tasks import CloudTasksDispatcher
+from .recording import PlatformRecording, recording_path
+from .recording_storage import GCSRecordingStorage
+from .redis_capacity import RedisCallCapacity
+from .store import CallRecord, CallStore
+from .transcripts import TranscriptCapture
+from .telemetry import (
+    configure as configure_telemetry, configure_safe_logger, count, observe,
+    SafeHTTPTracingMiddleware, shutdown as shutdown_telemetry, span,
+)
+
+VOBIZ_PROVIDER = "vobiz"
+MEDIA_PATH = "/telephony/media"
+LEGACY_MEDIA_PATH = "/vobiz/media"
+ANSWER_PATH = "/vobiz/answer"
+HANGUP_PATH = "/vobiz/hangup"
+RECORDING_PATH = "/vobiz/recording-ready"
+MAX_CALLBACK_BYTES = 16_384
+IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    public_origin: str
+    media_origin: str
+    service_role: str
+    cors_origins: tuple[str, ...]
+    vobiz_auth_token: str
+    media_secret: bytes
+    operator_token: str
+    runtime_url: str
+    runtime_provider: str
+    db_path: str
+    instructions: str
+    max_calls: int
+    max_call_seconds: int
+    runtime_max_calls: int
+    call_route: CallRoute
+    recording_mode: str
+    recording_directory: Path
+    recording_notice: str
+    capacity_redis_url: str | None
+    recording_gcs_bucket: str | None
+    recording_gcs_prefix: str
+    gcs_hmac_access_id: str | None
+    gcs_hmac_secret: str | None
+    capacity_namespace: str
+    scheduled_outbound_enabled: bool
+    auth_provider: str
+    auth_cookie_secure: bool
+    auth_cookie_domain: str | None
+    super_admin_emails: tuple[str, ...]
+
+    @classmethod
+    def from_environment(cls) -> "Settings":
+        origin = os.environ["VOICE_PUBLIC_ORIGIN"].rstrip("/")
+        parsed = urlsplit(origin)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or (
+            parsed.path or parsed.query or parsed.fragment
+        ):
+            raise ValueError("VOICE_PUBLIC_ORIGIN must be a bare HTTPS origin")
+        service_role = os.getenv("VOICE_SERVICE_ROLE", "all").strip().lower()
+        if service_role not in {"all", "api", "media"}:
+            raise ValueError("VOICE_SERVICE_ROLE must be all, api, or media")
+        media_origin = os.getenv("VOICE_MEDIA_ORIGIN", origin).rstrip("/")
+        media_parsed = urlsplit(media_origin)
+        if media_parsed.scheme != "https" or not media_parsed.hostname or media_parsed.username or media_parsed.password or (
+            media_parsed.path or media_parsed.query or media_parsed.fragment
+        ):
+            raise ValueError("VOICE_MEDIA_ORIGIN must be a bare HTTPS origin")
+        media_secret = os.environ["VOICE_MEDIA_SECRET"].encode()
+        operator_token = os.environ["VOICE_OPERATOR_TOKEN"]
+        auth_token = os.getenv("VOBIZ_AUTH_TOKEN", "")
+        if len(media_secret) < 32 or len(operator_token) < 32:
+            raise ValueError("Configure long, independent platform secrets")
+        runtime_id = os.getenv("VOICE_RUNTIME_PROVIDER", "huggingface")
+        runtime_provider(runtime_id)
+        runtime_url = os.getenv("VOICE_RUNTIME_URL", "ws://127.0.0.1:8765/v1/realtime")
+        runtime = urlsplit(runtime_url)
+        if runtime.scheme not in {"ws", "wss"} or not runtime.hostname or runtime.username or runtime.password:
+            raise ValueError("VOICE_RUNTIME_URL must be a WebSocket endpoint")
+        max_calls = int(os.getenv("VOICE_MAX_CALLS", "1"))
+        runtime_max_calls = int(os.getenv("VOICE_RUNTIME_MAX_CALLS", "1"))
+        max_seconds = int(os.getenv("VOICE_MAX_CALL_SECONDS", "1800"))
+        if max_calls < 0 or runtime_max_calls < 0 or max_seconds < 1:
+            raise ValueError("Use nonnegative call limits and a positive session length")
+        account_ref = os.getenv("VOICE_CARRIER_ACCOUNT_REF", "default")
+        if not IDENTIFIER.fullmatch(account_ref):
+            raise ValueError("VOICE_CARRIER_ACCOUNT_REF must be a valid account alias")
+        account = CarrierAccount(
+            VOBIZ_PROVIDER, account_ref, parse_plan_limit(os.getenv("VOICE_CARRIER_MAX_CALLS", "unknown")),
+        )
+        route = CallRoute(
+            "websocket", account, runtime_id, parse_plan_limit(os.getenv("VOICE_ROUTE_MAX_CALLS", "unlimited")),
+        )
+        recording_mode = os.getenv("VOICE_RECORDING_MODE", "platform").strip().lower()
+        if recording_mode not in {"off", "provider", "vobiz", "platform"}:
+            raise ValueError("VOICE_RECORDING_MODE must be off, provider, or platform")
+        recording_dir = Path(os.getenv("VOICE_RECORDING_DIR", "data/recordings"))
+        notice = os.getenv("VOICE_RECORDING_NOTICE", "This call will be recorded.").strip()
+        if not 1 <= len(notice) <= 160:
+            raise ValueError("VOICE_RECORDING_NOTICE must contain a short recording announcement")
+        scheduled_enabled_raw = os.getenv("VOICE_SCHEDULED_OUTBOUND_ENABLED", "false").strip().lower()
+        if scheduled_enabled_raw not in {"true", "false"}:
+            raise ValueError("VOICE_SCHEDULED_OUTBOUND_ENABLED must be true or false")
+        cookie_secure_raw = os.getenv("VOICE_AUTH_COOKIE_SECURE", "true").strip().lower()
+        if cookie_secure_raw not in {"true", "false"}:
+            raise ValueError("VOICE_AUTH_COOKIE_SECURE must be true or false")
+        return cls(
+            origin, media_origin, service_role,
+            tuple(sorted({item.strip().rstrip("/") for item in os.getenv(
+                "VOICE_CORS_ORIGINS",
+                "http://localhost:5173,http://127.0.0.1:5173,https://voice.elvoryx.in",
+            ).split(",") if item.strip()})),
+            auth_token, media_secret, operator_token, runtime_url, runtime_id,
+            os.getenv("VOICE_DATABASE_URL") or os.getenv("VOICE_DB_PATH", "data/calls.sqlite3"),
+            os.getenv("VOICE_INSTRUCTIONS", "You are a helpful voice assistant. Answer concisely."),
+            max_calls, max_seconds, runtime_max_calls, route,
+            "provider" if recording_mode == "vobiz" else recording_mode, recording_dir, notice,
+            os.getenv("VOICE_CAPACITY_REDIS_URL"),
+            os.getenv("VOICE_RECORDING_GCS_BUCKET"),
+            os.getenv("VOICE_RECORDING_GCS_PREFIX", "voice-recordings"),
+            os.getenv("GCS_HMAC_ACCESS_ID"), os.getenv("GCS_HMAC_SECRET"),
+            os.getenv("VOICE_CAPACITY_NAMESPACE", "voice-platform"),
+            scheduled_enabled_raw == "true",
+            os.getenv("VOICE_AUTH_PROVIDER", "local").strip().lower(), cookie_secure_raw == "true",
+            os.getenv("VOICE_AUTH_COOKIE_DOMAIN") or None,
+            tuple(sorted({email.strip().lower() for email in os.getenv("VOICE_SUPER_ADMIN_EMAILS", "").split(",") if email.strip()})),
+        )
+
+    def ticket(self, session_id: str) -> str:
+        return hmac.new(self.media_secret, session_id.encode("ascii"), hashlib.sha256).hexdigest()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger = logging.getLogger("voice.bridge")
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+    configure_telemetry(app)
+    configure_safe_logger(logger)
+    settings = Settings.from_environment()
+    schema_lock = await asyncio.to_thread(DatabaseSchemaLock, settings.db_path)
+    store = CallStore(settings.db_path)
+    await asyncio.to_thread(store.initialize)
+    await asyncio.to_thread(settings.recording_directory.mkdir, mode=0o700, parents=True, exist_ok=True)
+    directory = Directory.load(settings.call_route, settings.vobiz_auth_token)
+    app.state.deployment_directory = Directory(
+        list(directory.customers.values()), list(directory.accounts.values()), list(directory.numbers.values()),
+    )
+    workspace_store = WorkspaceStore(settings.db_path)
+    auth_provider = create_auth_provider(settings.auth_provider, settings.db_path)
+    workspace_access = SQLiteWorkspaceAccessStore(settings.db_path)
+    provider_profiles = ProviderProfiles(settings.db_path)
+    for workspace in await asyncio.to_thread(workspace_store.list):
+        if workspace["id"] in directory.customers:
+            raise ValueError("Console workspace conflicts with a configured workspace")
+        directory.customers[workspace["id"]] = Customer(workspace["id"], "unlimited")
+    for stored_account in await asyncio.to_thread(provider_profiles.customer_vobiz_accounts):
+        customer = directory.customers.get(stored_account["customer_id"])
+        if customer is None:
+            continue
+        account = Account(
+            CarrierAccount(VOBIZ_PROVIDER, stored_account["account_id"], "unlimited"),
+            customer.customer_id, stored_account["auth_token"], stored_account["auth_id"],
+        )
+        directory.accounts[account.capacity.reference] = account
+    number_settings = NumberSettings(settings.db_path)
+    await asyncio.to_thread(number_settings.restore, directory)
+    postcall = PostCallStore(settings.db_path)
+    await asyncio.to_thread(postcall.initialize)
+    agents = AgentStore(settings.db_path)
+    await asyncio.to_thread(agents.initialize)
+    platform_models = PlatformModelCatalogStore(settings.db_path)
+    await asyncio.to_thread(platform_models.initialize)
+    knowledge_bases = KnowledgeBaseStore(settings.db_path)
+    await asyncio.to_thread(knowledge_bases.initialize)
+    mcp_servers = MCPServerStore(settings.db_path)
+    await asyncio.to_thread(mcp_servers.initialize)
+    usage_pricing = UsagePricingStore(settings.db_path)
+    await asyncio.to_thread(usage_pricing.initialize)
+    platform_pricing = PlatformPricingStore(settings.db_path)
+    await asyncio.to_thread(platform_pricing.initialize)
+    platform_agent_capabilities = PlatformAgentCapabilitiesStore(settings.db_path)
+    await asyncio.to_thread(platform_agent_capabilities.initialize)
+    feature_flags = FeatureFlagStore(settings.db_path)
+    await asyncio.to_thread(feature_flags.initialize)
+    outbound = OutboundStore(settings.db_path)
+    await asyncio.to_thread(outbound.initialize)
+    await asyncio.to_thread(schema_lock.close)
+    object_storage = (
+        GCSRecordingStorage(
+            settings.recording_gcs_bucket, settings.gcs_hmac_access_id or "",
+            settings.gcs_hmac_secret or "", settings.recording_gcs_prefix,
+        ) if settings.recording_gcs_bucket else None
+    )
+    if (settings.gcs_hmac_access_id or settings.gcs_hmac_secret) and not settings.recording_gcs_bucket:
+        raise ValueError("GCS_HMAC_ACCESS_ID and GCS_HMAC_SECRET require VOICE_RECORDING_GCS_BUCKET")
+    app.state.settings = settings
+    app.state.store = store
+    app.state.directory = directory
+    app.state.number_settings = number_settings
+    app.state.workspace_store = workspace_store
+    app.state.auth_provider = auth_provider
+    app.state.workspace_access = workspace_access
+    app.state.provider_profiles = provider_profiles
+    app.state.number_settings_lock = asyncio.Lock()
+    app.state.postcall = postcall
+    app.state.postcall_tasks = (
+        CloudTasksDispatcher.from_environment() if settings.service_role in {"all", "api"} else None
+    )
+    app.state.agents = agents
+    app.state.platform_models = platform_models
+    app.state.knowledge_bases = knowledge_bases
+    app.state.mcp_servers = mcp_servers
+    app.state.usage_pricing = usage_pricing
+    app.state.platform_pricing = platform_pricing
+    app.state.platform_agent_capabilities = platform_agent_capabilities
+    app.state.feature_flags = feature_flags
+    app.state.outbound = outbound
+    app.state.recording_storage = object_storage
+    app.state.live_events = LiveEvents(settings.capacity_redis_url, settings.capacity_namespace)
+    await app.state.live_events.start()
+    app.state.directory_lock = asyncio.Lock()
+    app.state.capacity = (
+        RedisCallCapacity(settings.capacity_redis_url, settings.max_calls, {settings.runtime_provider: settings.runtime_max_calls},
+                          namespace=settings.capacity_namespace)
+        if settings.capacity_redis_url else CallCapacity(settings.max_calls, {settings.runtime_provider: settings.runtime_max_calls})
+    )
+    app.state.admission_lock = asyncio.Lock()
+    dispatcher = OutboundService(
+        app.state, settings.public_origin, settings.runtime_provider, settings.max_call_seconds,
+        OutboundDispatchModeRegistry.standard(scheduled_enabled=settings.scheduled_outbound_enabled),
+    )
+    app.state.outbound_dispatcher = dispatcher
+    if settings.service_role in {"all", "api"}:
+        await dispatcher.restore()
+    for record in await asyncio.to_thread(store.open_carrier_calls):
+        binding = directory.numbers.get(record.number_id)
+        if binding is None or binding.account.scope != record.provider:
+            raise ValueError("An active carrier call requires its original configured number")
+        await capacity_call(app.state.capacity, "restore", record.session_id, binding.route(settings.runtime_provider))
+    if settings.service_role in {"all", "api"}:
+        for record in await asyncio.to_thread(store.open_direct_calls):
+            await asyncio.to_thread(store.close_stream, record.session_id, record.stream_id, "server_restarted")
+            await asyncio.to_thread(
+                store.observe_hangup, record.provider, record.provider_call_id,
+                customer_id=record.customer_id, number_id=None, channel=record.channel, outcome="failed",
+            )
+            await finish_postcall_session(app.state, record.customer_id, record.session_id, "server_restarted")
+            await capacity_call(app.state.capacity, "release", record.session_id)
+            log_event("direct_session_recovered_after_restart", session_id=record.session_id)
+    workers = []
+    if settings.service_role in {"all", "api"}:
+        workers.extend([
+            asyncio.create_task(dispatcher.run()),
+            asyncio.create_task(expire_unconnected_direct_sessions(app.state)),
+        ])
+        if app.state.postcall_tasks:
+            workers.extend([
+                asyncio.create_task(postcall_task_dispatcher(app.state)),
+                asyncio.create_task(postcall_webhook_worker(postcall)),
+            ])
+        else:
+            workers.append(asyncio.create_task(postcall_worker(postcall)))
+    try:
+        yield
+    finally:
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+        if getattr(app.state.capacity, "blocking", False):
+            await asyncio.to_thread(app.state.capacity.close)
+        await app.state.live_events.close()
+        shutdown_telemetry()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+async def refresh_directory(state) -> Directory:
+    """Reload tenant provider accounts and phone routes from the shared database."""
+    async with state.directory_lock:
+        base: Directory = state.deployment_directory
+        directory = Directory(
+            list(base.customers.values()), list(base.accounts.values()), list(base.numbers.values()),
+        )
+        for workspace in await asyncio.to_thread(state.workspace_store.list):
+            if workspace["id"] in directory.customers:
+                raise ValueError("Console workspace conflicts with a configured workspace")
+            directory.customers[workspace["id"]] = Customer(workspace["id"], "unlimited")
+        accounts = await asyncio.to_thread(state.provider_profiles.customer_vobiz_accounts)
+        for stored_account in accounts:
+            customer = directory.customers.get(stored_account["customer_id"])
+            if customer is None:
+                continue
+            account = Account(
+                CarrierAccount(VOBIZ_PROVIDER, stored_account["account_id"], "unlimited"),
+                customer.customer_id, stored_account["auth_token"], stored_account["auth_id"],
+            )
+            directory.accounts[account.capacity.reference] = account
+        await asyncio.to_thread(state.number_settings.restore, directory)
+        state.directory = directory
+        return directory
+
+
+@app.middleware("http")
+async def refresh_shared_provider_directory(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/customers/") or path.startswith("/vobiz/"):
+        await refresh_directory(request.app.state)
+    return await call_next(request)
+
+
+class DeploymentRoleMiddleware:
+    """Expose HTTP routes on the API service and media sockets on the media service."""
+
+    def __init__(self, app):
+        self.app = app
+        self.role = os.getenv("VOICE_SERVICE_ROLE", "all").strip().lower()
+
+    async def __call__(self, scope, receive, send):
+        scope_type = scope.get("type")
+        path = scope.get("path", "")
+        if self.role == "api" and scope_type == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if self.role == "media":
+            if scope_type == "http" and path not in {"/healthz", "/readyz"}:
+                body = b"Not found"
+                await send({"type": "http.response.start", "status": 404,
+                            "headers": [(b"content-type", b"text/plain; charset=utf-8"),
+                                        (b"content-length", str(len(body)).encode())]})
+                await send({"type": "http.response.body", "body": body})
+                return
+            if scope_type == "websocket" and not (
+                path.startswith(MEDIA_PATH + "/")
+                or path.startswith(LEGACY_MEDIA_PATH + "/")
+                or path.startswith("/media/direct/")
+                or re.fullmatch(r"/customers/[^/]+/events", path)
+            ):
+                await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(DeploymentRoleMiddleware)
+configure_telemetry(app)
+app.add_middleware(SafeHTTPTracingMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        item.strip().rstrip("/") for item in os.getenv(
+            "VOICE_CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,https://voice.elvoryx.in",
+        ).split(",") if item.strip()
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+async def expire_unconnected_direct_sessions(state) -> None:
+    """Seal unused web/mobile tickets so they do not look like live sessions."""
+    while True:
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat(timespec="milliseconds")
+        try:
+            records = await asyncio.to_thread(state.store.unconnected_direct_calls, cutoff)
+            for record in records:
+                expired = await asyncio.to_thread(state.store.expire_direct_call, record.session_id)
+                if expired is None:
+                    continue
+                await finish_postcall_session(
+                    state, expired.customer_id, expired.session_id, "media_never_connected",
+                )
+                await capacity_call(state.capacity, "release", expired.session_id)
+                log_event("direct_session_expired", session_id=expired.session_id)
+        except Exception:
+            log_event("direct_session_expiry_worker_error")
+            count("voice.worker.errors", attributes={"voice.worker": "direct_session_expiry"})
+        await asyncio.sleep(5)
+
+
+async def finish_postcall_session(
+    state, customer_id: str, session_id: str, capture_error: str | None = None,
+) -> None:
+    """Persist a completed transcript, then hand any evaluation job to Cloud Tasks."""
+    job_id = await asyncio.to_thread(state.postcall.finish_session, customer_id, session_id, capture_error)
+    dispatcher: CloudTasksDispatcher | None = getattr(state, "postcall_tasks", None)
+    if not job_id or dispatcher is None:
+        return
+    try:
+        await asyncio.to_thread(dispatcher.enqueue_evaluation, job_id)
+        await asyncio.to_thread(state.postcall.mark_task_enqueued, job_id)
+    except Exception as exc:
+        # The durable queued job remains unmarked and the dispatcher loop will retry it.
+        log_event("postcall_task_enqueue_failed", job_id=job_id, error_type=type(exc).__name__)
+        count("voice.worker.errors", attributes={"voice.worker": "postcall_task_dispatch"})
+
+
+async def postcall_task_dispatcher(state) -> None:
+    """Recover enqueue failures and jobs created while the API was restarting."""
+    dispatcher: CloudTasksDispatcher = state.postcall_tasks
+    while True:
+        try:
+            job_ids = await asyncio.to_thread(state.postcall.pending_task_ids)
+            enqueued = 0
+            for job_id in job_ids:
+                try:
+                    await asyncio.to_thread(dispatcher.enqueue_evaluation, job_id)
+                    await asyncio.to_thread(state.postcall.mark_task_enqueued, job_id)
+                    enqueued += 1
+                except Exception as exc:
+                    log_event("postcall_task_enqueue_failed", job_id=job_id, error_type=type(exc).__name__)
+                    count("voice.worker.errors", attributes={"voice.worker": "postcall_task_dispatch"})
+                    break
+        except Exception:
+            enqueued = 0
+            log_event("postcall_task_dispatcher_error")
+            count("voice.worker.errors", attributes={"voice.worker": "postcall_task_dispatch"})
+        await asyncio.sleep(0.1 if enqueued else 1)
+
+
+@app.post("/internal/tasks/postcall/{job_id}")
+async def run_postcall_task(job_id: str, request: Request) -> dict[str, str]:
+    """Cloud Tasks callback; only a verified Cloud Tasks OIDC token may invoke it."""
+    dispatcher: CloudTasksDispatcher | None = getattr(request.app.state, "postcall_tasks", None)
+    if dispatcher is None:
+        raise HTTPException(404)
+    authorization = request.headers.get("authorization")
+    verified = await asyncio.to_thread(dispatcher.verify_token, authorization)
+    if not verified:
+        raise HTTPException(401, "A valid Cloud Tasks identity token is required")
+    engine = os.getenv("VOICE_POSTCALL_ENGINE", "langchain").strip().lower()
+    if engine not in {"langchain", "openai_compat"}:
+        raise HTTPException(503, "Post-call evaluation is not configured")
+    has_endpoint = bool(os.getenv("VOICE_POSTCALL_URL")) or any(
+        os.getenv(f"VOICE_POSTCALL_{provider}_URL") for provider in ("SARVAM", "GCP")
+    )
+    if not has_endpoint:
+        raise HTTPException(503, "Post-call evaluation is not configured")
+    try:
+        worked = await asyncio.to_thread(
+            run_one_job, request.app.state.postcall, ProviderAwareEvaluator(engine), 120, job_id,
+        )
+    except Exception:
+        log_event("postcall_task_execution_error", job_id=job_id)
+        count("voice.worker.errors", attributes={"voice.worker": "postcall_task"})
+        raise HTTPException(500, "Post-call task failed")
+    job = await asyncio.to_thread(request.app.state.postcall.get_job_by_id, job_id)
+    if job is None:
+        return {"status": "missing"}
+    return {"status": job.status if worked else "already_claimed_or_complete"}
+
+
+async def provider_form(request: Request, path: str, account: Account) -> dict[str, str]:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != (
+        "application/x-www-form-urlencoded"
+    ):
+        raise HTTPException(415)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_CALLBACK_BYTES:
+            raise HTTPException(413)
+        body.extend(chunk)
+    try:
+        pairs = parse_qsl(body.decode("utf-8"), keep_blank_values=True, max_num_fields=128, errors="strict")
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(400) from exc
+    form = dict(pairs)
+    settings: Settings = request.app.state.settings
+    adapter = inbound_adapter(account)
+    with span("voice.telephony.callback.verify", {"voice.provider": account.capacity.provider}):
+        verified = len(form) == len(pairs) and adapter.verify_callback(
+            settings.public_origin + path, request.headers, form,
+        )
+    if not verified:
+        log_event("telephony.webhook.rejected", callback=path, provider=account.capacity.provider)
+        count("voice.telephony.callbacks", attributes={
+            "voice.provider": account.capacity.provider, "voice.outcome": "rejected",
+        })
+        raise HTTPException(403)
+    count("voice.telephony.callbacks", attributes={
+        "voice.provider": account.capacity.provider, "voice.outcome": "verified",
+    })
+    return form
+
+
+def inbound_adapter(account: Account) -> InboundAdapter:
+    provider = get_telephony_provider(account.capacity.provider)
+    if provider is None or provider.inbound_factory is None:
+        raise HTTPException(501, "This telephony provider does not support inbound calls")
+    try:
+        return provider.inbound_factory(account)
+    except ValueError as exc:
+        raise HTTPException(422, "Provider account credentials are not configured") from exc
+
+
+def parse_provider_callback(
+    account: Account, form: dict[str, str], kind: InboundEventKind,
+) -> ProviderCallEvent:
+    try:
+        with span("voice.telephony.callback.normalize", {
+            "voice.provider": account.capacity.provider, "voice.telephony.event": kind,
+        }):
+            return inbound_adapter(account).parse_callback(form, kind)
+    except ProtocolError as exc:
+        raise HTTPException(422, "Invalid provider callback") from exc
+
+
+async def verified_provider_callback(
+    request: Request, account: Account, kind: InboundEventKind,
+) -> ProviderCallEvent:
+    form = await provider_form(request, request.url.path, account)
+    event = parse_provider_callback(account, form, kind)
+    count("voice.telephony.callbacks", attributes={
+        "voice.provider": account.capacity.provider, "voice.telephony.event": kind,
+        "voice.outcome": "normalized",
+    })
+    return event
+
+
+@app.get("/healthz")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+async def readiness(request: Request) -> JSONResponse:
+    """Report whether the service can reach its configured durable dependencies."""
+    settings: Settings = request.app.state.settings
+    checks = {"database": "ok", "capacity": "ok"}
+    try:
+        def check_database() -> None:
+            with closing(db_connect(settings.db_path, timeout=2)) as db:
+                db.execute("SELECT 1").fetchone()
+        await asyncio.to_thread(check_database)
+    except Exception:
+        checks["database"] = "unavailable"
+    capacity = request.app.state.capacity
+    if getattr(capacity, "blocking", False):
+        try:
+            await asyncio.to_thread(capacity.redis.ping)
+        except Exception:
+            checks["capacity"] = "unavailable"
+    status = "ready" if all(value == "ok" for value in checks.values()) else "not_ready"
+    return JSONResponse({"status": status, "checks": checks}, status_code=200 if status == "ready" else 503)
+
+
+def carrier_account(
+    request: Request, account_ref: str | None = None, provider_id: str = VOBIZ_PROVIDER,
+) -> Account:
+    directory: Directory = request.app.state.directory
+    account = (
+        directory.accounts.get(account_ref) if account_ref is not None
+        else next((item for item in directory.accounts.values() if item.legacy), None)
+    )
+    provider = get_telephony_provider(account.capacity.provider) if account else None
+    if (account is None or account.capacity.provider != provider_id
+            or provider is None or provider.inbound_factory is None):
+        raise HTTPException(404, "Carrier account unavailable")
+    return account
+
+
+def callback_binding(request: Request, account: Account, event: ProviderCallEvent) -> NumberBinding:
+    directory: Directory = request.app.state.directory
+    binding = directory.inbound(account, event.to_number or "")
+    if binding is None:
+        raise HTTPException(404, "Number unavailable")
+    return binding
+
+
+async def answer_call(
+    request: Request, account: Account, binding: NumberBinding, event: ProviderCallEvent,
+    job_id=None, recording_override: str | None = None,
+) -> Response:
+    with span("voice.call.answer_callback", {
+        "voice.provider": account.capacity.provider,
+        "voice.channel": "telephony",
+        "voice.direction": "outbound" if job_id else "inbound",
+    }):
+        return await _answer_call(request, account, binding, event, job_id, recording_override)
+
+
+async def _answer_call(
+    request: Request, account: Account, binding: NumberBinding, event: ProviderCallEvent,
+    job_id=None, recording_override: str | None = None,
+) -> Response:
+    settings: Settings = request.app.state.settings
+    adapter = inbound_adapter(account)
+    store: CallStore = request.app.state.store
+    capacity: CallCapacity = request.app.state.capacity
+    postcall: PostCallStore = request.app.state.postcall
+    if job_id is None and not request.app.state.feature_flags.is_enabled("inbound"):
+        # Reject newly arriving calls when inbound service is disabled, while
+        # allowing a provider retry for a call that was already admitted.
+        existing = await asyncio.to_thread(store.get_provider_call, account.scope, event.call_id)
+        if existing is None:
+            rejected = adapter.render_reject()
+            return Response(rejected.body, media_type=rejected.media_type)
+    if job_id is not None and recording_override is None:
+        recording_override = await asyncio.to_thread(
+            request.app.state.outbound.recording_mode_for_job, job_id,
+        )
+    async with request.app.state.admission_lock:
+        record = await asyncio.to_thread(
+            store.observe_answer, account.scope, event.call_id,
+            customer_id=binding.customer.customer_id, number_id=binding.number_id, outbound_job_id=job_id,
+            created_by_user_id=await asyncio.to_thread(request.app.state.outbound.creator_for_job, job_id) if job_id else None,
+        )
+        if record.customer_id != binding.customer.customer_id or record.number_id != binding.number_id or record.outbound_job_id != job_id:
+            raise HTTPException(409, "Call route mismatch")
+        log_event("answer_callback_received", session_id=record.session_id)
+        if record.state in {"ended", "media_closed", "rejected"}:
+            rejected = adapter.render_reject()
+            return Response(rejected.body, media_type=rejected.media_type)
+        if record.state == "answered":
+            if not ticket_valid(record.answered_observed_at):
+                rejected = adapter.render_reject()
+                return Response(rejected.body, media_type=rejected.media_type)
+            route = binding.route(settings.runtime_provider)
+            customer_mode = await asyncio.to_thread(store.get_customer_recording_mode, record.customer_id)
+            recording_mode = recording_override or customer_mode or binding.customer.recording_mode or settings.recording_mode
+            if job_id:
+                bound = await capacity_call(capacity, "bind", job_id, record.session_id, route)
+                blocked_by = None if bound else "outbound_reservation"
+            else:
+                blocked_by = await capacity_call(capacity, "reserve",
+                    record.session_id, route,
+                    reservation_seconds=45 if recording_mode != "off" else None,
+                )
+            if blocked_by is not None:
+                await asyncio.to_thread(store.reject_admission, record.session_id, blocked_by)
+                log_event("call_capacity_rejected", session_id=record.session_id, scope=blocked_by)
+                request.app.state.live_events.publish(record.customer_id, "call.rejected", record.session_id)
+                rejected = adapter.render_reject()
+                return Response(rejected.body, media_type=rejected.media_type)
+            recording = await asyncio.to_thread(store.configure_recording, record.session_id, recording_mode)
+            assigned_agent = None
+            if job_id:
+                agent_id = await asyncio.to_thread(request.app.state.outbound.agent_id_for_job, job_id)
+                if agent_id:
+                    assigned_agent = await asyncio.to_thread(request.app.state.agents.get, record.customer_id, agent_id)
+            else:
+                assigned_agent = await asyncio.to_thread(
+                    request.app.state.agents.get_inbound_for_number, record.customer_id, binding.number_id,
+                )
+            agent_config = await agent_post_call_config(request.app.state, record.customer_id, assigned_agent)
+            await asyncio.to_thread(
+                postcall.start_session, record.customer_id, record.session_id,
+                assigned_agent["id"] if assigned_agent else None, agent_config, assigned_agent,
+            )
+            request.app.state.live_events.publish(
+                record.customer_id, "call.answered" if job_id else "call.incoming", record.session_id,
+            )
+        else:
+            recording = await asyncio.to_thread(store.get_recording, record.session_id)
+    origin = settings.media_origin.removeprefix("https://")
+    url = f"wss://{origin}{MEDIA_PATH}/{account.capacity.provider}/{record.session_id}/{settings.ticket(record.session_id)}"
+    response = adapter.render_answer(InboundAnswerRequest(
+        media_url=url,
+        recording_notice=settings.recording_notice if record.state == "answered" and recording.mode != "off" else None,
+        recording_callback=(
+            settings.public_origin + adapter.recording_callback_path()
+            if record.state == "answered" and recording.mode == "provider" else None
+        ),
+        recording_limit_seconds=settings.max_call_seconds + 15,
+    ))
+    return Response(response.body, media_type=response.media_type)
+
+
+@app.post(ANSWER_PATH)
+@app.post("/vobiz/accounts/{account_ref}/answer")
+async def answer(request: Request, account_ref: str | None = None) -> Response:
+    account = carrier_account(request, account_ref)
+    event = await verified_provider_callback(request, account, "answer")
+    return await answer_call(request, account, callback_binding(request, account, event), event)
+
+
+def call_outcome(event: ProviderCallEvent, record: CallRecord | None) -> str | None:
+    if event.outcome in {"busy", "voicemail", "failed"}:
+        return event.outcome
+    if record and record.admission_rejected_reason:
+        return "failed"
+    if event.outcome == "completed" or (record and record.answered_observed_at and event.normal_clearing):
+        return "completed"
+    return None
+
+
+async def hangup_call(request: Request, account: Account, binding: NumberBinding, event: ProviderCallEvent, job_id=None) -> Response:
+    with span("voice.call.hangup_callback", {
+        "voice.provider": account.capacity.provider,
+        "voice.channel": "telephony",
+        "voice.direction": "outbound" if job_id else "inbound",
+    }):
+        return await _hangup_call(request, account, binding, event, job_id)
+
+
+async def _hangup_call(request: Request, account: Account, binding: NumberBinding, event: ProviderCallEvent, job_id=None) -> Response:
+    store: CallStore = request.app.state.store
+    postcall: PostCallStore = request.app.state.postcall
+    carrier_id = event.call_id
+    async with request.app.state.admission_lock:
+        existing = await asyncio.to_thread(store.get_provider_call, account.scope, carrier_id)
+        if existing and (existing.customer_id != binding.customer.customer_id or existing.number_id != binding.number_id):
+            raise HTTPException(409, "Call route mismatch")
+        record = await asyncio.to_thread(
+            store.observe_hangup, account.scope, carrier_id,
+            event.duration_seconds, event.billable_seconds,
+            customer_id=binding.customer.customer_id, number_id=binding.number_id, outbound_job_id=job_id,
+            outcome=call_outcome(event, existing),
+            created_by_user_id=await asyncio.to_thread(request.app.state.outbound.creator_for_job, job_id) if job_id else None,
+        )
+        capacity: CallCapacity = request.app.state.capacity
+        if job_id:
+            await capacity_call(capacity, "release", job_id)
+        await capacity_call(capacity, "release", record.session_id, pending_only=True)
+        if not record.stream_id:
+            await asyncio.to_thread(postcall.start_session, record.customer_id, record.session_id)
+            await finish_postcall_session(request.app.state, record.customer_id, record.session_id)
+        request.app.state.live_events.publish(record.customer_id, "call.ended", record.session_id)
+    log_event(
+        "hangup_callback_received",
+        session_id=record.session_id,
+        duration_seconds=record.duration_seconds,
+        bill_duration_seconds=record.bill_duration_seconds,
+    )
+    call_attributes = {
+        "voice.provider": account.capacity.provider,
+        "voice.direction": "outbound" if job_id else "inbound",
+        "voice.outcome": record.outcome if record.outcome in {"completed", "busy", "voicemail", "failed"} else "unknown",
+    }
+    if record.duration_seconds is not None:
+        observe("voice.call.reported.duration", record.duration_seconds, unit="s", attributes=call_attributes)
+    if record.bill_duration_seconds is not None:
+        observe("voice.call.billable.duration", record.bill_duration_seconds, unit="s", attributes=call_attributes)
+    count("voice.call.ended", attributes=call_attributes)
+    return Response(status_code=204)
+
+
+@app.post(HANGUP_PATH)
+@app.post("/vobiz/accounts/{account_ref}/hangup")
+async def hangup(request: Request, account_ref: str | None = None) -> Response:
+    account = carrier_account(request, account_ref)
+    event = await verified_provider_callback(request, account, "hangup")
+    existing = await asyncio.to_thread(request.app.state.store.get_provider_call, account.scope, event.call_id)
+    if existing:
+        binding = request.app.state.directory.numbers.get(existing.number_id)
+        if not binding or binding.account.scope != account.scope:
+            raise HTTPException(404, "Number unavailable")
+        if existing.outbound_job_id:
+            try:
+                await asyncio.to_thread(request.app.state.outbound.mark_callback, existing.outbound_job_id,
+                                        "ended", event.call_id)
+            except OutboundConflict as exc:
+                raise HTTPException(409, "Carrier call identity mismatch") from exc
+            return await hangup_call(request, account, binding, event, existing.outbound_job_id)
+    else:
+        binding = callback_binding(request, account, event)
+    return await hangup_call(request, account, binding, event)
+
+
+@app.post("/vobiz/outbound/{job_id}/{event}")
+async def outbound_callback(request: Request, job_id: UUID, event: str) -> Response:
+    if event not in {"ring", "answer", "hangup"}:
+        raise HTTPException(404)
+    store: OutboundStore = request.app.state.outbound
+    job = await asyncio.to_thread(store.get_job, str(job_id))
+    if job is None:
+        raise HTTPException(404, "Outbound request unavailable")
+    try:
+        binding = request.app.state.outbound_dispatcher.binding(job.customer_id, job.number_id)
+    except LookupError as exc:
+        raise HTTPException(404) from exc
+    event_kind: InboundEventKind = {"ring": "ring", "answer": "answer", "hangup": "hangup"}[event]
+    provider_event = await verified_provider_callback(request, binding.account, event_kind)
+    try:
+        updated = await asyncio.to_thread(
+            store.mark_callback, job.job_id, {"ring": "ringing", "answer": "answered", "hangup": "ended"}[event],
+            provider_event.call_id,
+        )
+    except OutboundConflict as exc:
+        raise HTTPException(409, "Carrier call identity mismatch") from exc
+    if event == "ring":
+        return Response(status_code=204)
+    if updated is None or (event == "answer" and updated.status == "ended"):
+        rejected = inbound_adapter(binding.account).render_reject()
+        return Response(rejected.body, media_type=rejected.media_type)
+    if event == "answer":
+        return await answer_call(request, binding.account, binding, provider_event, job.job_id)
+    return await hangup_call(request, binding.account, binding, provider_event, job.job_id)
+
+
+def require_operator(request: Request) -> None:
+    with span("voice.authz.operator"):
+        settings: Settings = request.app.state.settings
+        authorized = f"Bearer {settings.operator_token}".encode()
+        if not hmac.compare_digest(request.headers.get("authorization", "").encode(), authorized):
+            count("voice.authz.decisions", attributes={"voice.outcome": "denied", "http.status_code": 401})
+            raise HTTPException(401)
+        count("voice.authz.decisions", attributes={"voice.outcome": "allowed", "voice.role": "operator"})
+
+
+@app.post(RECORDING_PATH)
+@app.post("/vobiz/accounts/{account_ref}/recording-ready")
+async def recording_ready(request: Request, account_ref: str | None = None) -> Response:
+    account = carrier_account(request, account_ref)
+    with span("voice.recording.provider_callback", {"voice.provider": account.capacity.provider}):
+        return await _recording_ready(request, account)
+
+
+async def _recording_ready(request: Request, account: Account) -> Response:
+    event = await verified_provider_callback(request, account, "recording_ready")
+    if not event.recording_id or not event.recording_url:
+        raise HTTPException(422, "Missing or invalid recording reference")
+    store: CallStore = request.app.state.store
+    session_id = await asyncio.to_thread(
+        store.complete_provider_recording, account.scope, event.call_id, event.recording_id,
+        event.recording_url, event.recording_duration_ms,
+    )
+    if session_id is not None:
+        log_event("recording_ready", session_id=session_id, source=account.capacity.provider,
+                  duration_ms=event.recording_duration_ms)
+    return Response(status_code=204)
+
+
+@app.get("/capacity")
+async def get_capacity(request: Request) -> dict:
+    require_operator(request)
+    capacity: CallCapacity = request.app.state.capacity
+    directory: Directory = request.app.state.directory
+    if directory.numbers:
+        route = next(iter(directory.numbers.values())).route(request.app.state.settings.runtime_provider)
+    else:
+        route = directory.direct_route(next(iter(directory.customers)), "web", request.app.state.settings.runtime_provider)
+    return await capacity_call(capacity, "status", route)
+
+
+@app.get("/calls/{session_id}")
+async def get_call(session_id: UUID, request: Request) -> dict:
+    require_operator(request)
+    return await call_detail(session_id, request)
+
+
+async def call_detail(session_id: UUID, request: Request, customer_id: str | None = None) -> dict:
+    store: CallStore = request.app.state.store
+    record = await asyncio.to_thread(store.get, str(session_id))
+    if record is None or (customer_id is not None and record.customer_id != customer_id):
+        raise HTTPException(404)
+    media_span_ms = None
+    if record.media_connected_at and record.media_closed_at:
+        span = datetime.fromisoformat(record.media_closed_at) - datetime.fromisoformat(record.media_connected_at)
+        media_span_ms = max(0, round(span.total_seconds() * 1000))
+    recording = await asyncio.to_thread(store.get_recording, str(session_id))
+    postcall = await asyncio.to_thread(request.app.state.postcall.get_job, record.customer_id, str(session_id))
+    provider_name = record.provider.split("@", 1)[0] if record.channel == "telephony" else None
+    return {
+        **asdict(record), "state": record.state, "observed_media_span_ms": media_span_ms,
+        "direction": ("outbound" if record.outbound_job_id else "inbound") if record.channel == "telephony" else "direct",
+        "provider": provider_name,
+        "carrier_account": record.provider.split("@", 1)[1] if "@" in record.provider else None,
+        "postcall_status": postcall.status if postcall else None,
+        "recording": {
+            "mode": recording.mode,
+            "status": recording.status, "duration_ms": recording.duration_ms,
+            "failure_reason": recording.failure_reason,
+            "download_path": (
+                f"/customers/{customer_id}/calls/{session_id}/recording" if customer_id else f"/calls/{session_id}/recording"
+            ) if recording.status == "ready" else None,
+        },
+    }
+
+
+@app.get("/calls/{session_id}/recording")
+async def download_recording(session_id: UUID, request: Request) -> Response:
+    require_operator(request)
+    return await retrieve_recording(session_id, request)
+
+
+async def retrieve_recording(session_id: UUID, request: Request, customer_id: str | None = None) -> Response:
+    with span("voice.recording.download", {"voice.session.id": str(session_id)}):
+        return await _retrieve_recording(session_id, request, customer_id)
+
+
+async def _retrieve_recording(session_id: UUID, request: Request, customer_id: str | None = None) -> Response:
+    store: CallStore = request.app.state.store
+    call_record = await asyncio.to_thread(store.get, str(session_id))
+    if customer_id is not None:
+        if call_record is None or call_record.customer_id != customer_id:
+            raise HTTPException(404, "Recording unavailable")
+    recording = await asyncio.to_thread(store.get_recording, str(session_id))
+    if recording.status != "ready":
+        raise HTTPException(404, "Recording unavailable")
+    headers = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
+    binding = request.app.state.directory.numbers.get(call_record.number_id) if call_record else None
+    provider_url_allowed = bool(
+        binding and recording.provider_url
+        and inbound_adapter(binding.account).recording_url_allowed(recording.provider_url)
+    )
+    if recording.mode == "provider" and provider_url_allowed:
+        log_event("recording_accessed", session_id=str(session_id), source="provider")
+        return RedirectResponse(recording.provider_url, status_code=303, headers=headers)
+    if recording.mode == "platform":
+        if recording.storage_key:
+            storage = request.app.state.recording_storage
+            if storage is None:
+                raise HTTPException(503, "Recording storage is unavailable")
+            try:
+                url = await asyncio.to_thread(storage.download_url, recording.storage_key)
+            except Exception as exc:
+                log_event("recording_download_url_failed", session_id=str(session_id), error_type=type(exc).__name__)
+                raise HTTPException(503, "Recording storage is unavailable") from exc
+            log_event("recording_accessed", session_id=str(session_id), source="gcs")
+            return RedirectResponse(url, status_code=303, headers=headers)
+        settings: Settings = request.app.state.settings
+        path = recording_path(settings.recording_directory, str(session_id))
+        if await asyncio.to_thread(path.is_file):
+            log_event("recording_accessed", session_id=str(session_id), source="platform")
+            return FileResponse(path, media_type="audio/wav", filename=path.name, headers=headers)
+    raise HTTPException(404, "Recording unavailable")
+
+
+def ticket_valid(answered_at: str | None, max_age_seconds: int = 120) -> bool:
+    if answered_at is None:
+        return False
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(answered_at)
+    return age.total_seconds() <= max_age_seconds
+
+
+def require_customer(customer_id: str, request: Request | WebSocket) -> None:
+    method = "websocket" if isinstance(request, WebSocket) else request.method.upper()
+    with span("voice.authz.workspace", {"voice.auth.action": method}):
+        try:
+            _require_customer(customer_id, request)
+        except HTTPException as exc:
+            count("voice.authz.decisions", attributes={"voice.outcome": "denied", "http.status_code": exc.status_code})
+            raise
+        count("voice.authz.decisions", attributes={
+            "voice.outcome": "allowed", "voice.role": getattr(request.state, "workspace_role", "owner"),
+        })
+
+
+def _require_customer(customer_id: str, request: Request | WebSocket) -> None:
+    directory: Directory = request.app.state.directory
+    customer = directory.customers.get(customer_id)
+    if customer is None:
+        raise HTTPException(404, "Customer unavailable")
+    session_token = request.cookies.get("chiefvoice_session", "")
+    if session_token:
+        session = request.app.state.auth_provider.resolve_session(session_token)
+        if session is None:
+            raise HTTPException(401, "Sign in to continue")
+        role = request.app.state.workspace_access.role_for(session["user"]["id"], customer_id)
+        if role is None:
+            raise HTTPException(403, "You do not have access to this workspace")
+        request.state.auth_user = session["user"]
+        request.state.workspace_role = role
+        method = "GET" if isinstance(request, WebSocket) else request.method.upper()
+        if method not in {"GET", "HEAD", "OPTIONS"} and role == "viewer":
+            raise HTTPException(403, "Viewer role is read-only")
+        return
+    settings: Settings = request.app.state.settings
+    supplied = request.headers.get("authorization", "").encode()
+    credentials = [settings.operator_token]
+    if customer.token:
+        credentials.append(customer.token)
+    if not any(hmac.compare_digest(supplied, f"Bearer {token}".encode()) for token in credentials):
+        raise HTTPException(401)
+    # Legacy bearer credentials are privileged service credentials, not browser sessions.
+    request.state.workspace_role = "owner"
+
+
+AUTH_COOKIE = "chiefvoice_session"
+AUTH_MAX_AGE = 7 * 24 * 60 * 60
+
+
+def set_auth_cookie(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(AUTH_COOKIE, token, max_age=AUTH_MAX_AGE, httponly=True,
+                        secure=request.app.state.settings.auth_cookie_secure, samesite="lax", path="/",
+                        domain=request.app.state.settings.auth_cookie_domain)
+
+
+def clear_auth_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(AUTH_COOKIE, httponly=True, secure=request.app.state.settings.auth_cookie_secure,
+                           samesite="lax", path="/",
+                           domain=request.app.state.settings.auth_cookie_domain)
+
+
+class RegisterBody(BaseModel):
+    display_name: str = Field(min_length=1, max_length=100)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=12, max_length=128)
+    workspace_label: str = Field(min_length=1, max_length=80)
+
+
+class LoginBody(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AddWorkspaceMemberBody(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    role: str = "member"
+
+
+class UpdateWorkspaceMemberBody(BaseModel):
+    role: str
+
+
+def current_session(request: Request) -> dict:
+    token = request.cookies.get(AUTH_COOKIE, "")
+    session = request.app.state.auth_provider.resolve_session(token)
+    if session is None:
+        raise HTTPException(401, "Sign in to continue")
+    email = session["user"]["email"].strip().lower()
+    return {**session, "workspaces": request.app.state.workspace_access.memberships(session["user"]["id"]),
+            "is_super_admin": email in request.app.state.settings.super_admin_emails}
+
+
+def require_super_admin(request: Request) -> dict:
+    session = current_session(request)
+    if not session["is_super_admin"]:
+        raise HTTPException(403, "Super-admin access is required")
+    return session
+
+
+def require_feature(request: Request, feature_id: str) -> None:
+    if not request.app.state.feature_flags.is_enabled(feature_id):
+        raise HTTPException(404, "Feature unavailable")
+
+
+def require_any_feature(request: Request, *feature_ids: str) -> None:
+    if not any(request.app.state.feature_flags.is_enabled(feature_id) for feature_id in feature_ids):
+        raise HTTPException(404, "Feature unavailable")
+
+
+@app.post("/auth/register")
+async def register_account(body: RegisterBody, request: Request) -> JSONResponse:
+    auth: AuthProvider = request.app.state.auth_provider
+    access: WorkspaceAccessStore = request.app.state.workspace_access
+    first_account = access.is_empty()
+    try:
+        user = auth.register(body.display_name, body.email, body.password)
+        workspace = access.create_workspace(user["id"], body.workspace_label)
+        request.app.state.directory.customers[workspace["id"]] = Customer(workspace["id"], "unlimited")
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, "An account with this email already exists") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    workspaces = [workspace]
+    if first_account:
+        configured = {item["id"]: item["label"] for item in await asyncio.to_thread(request.app.state.workspace_store.list)}
+        for workspace_id in filter(None, (value.strip() for value in os.getenv("VOICE_AUTH_BOOTSTRAP_WORKSPACE_IDS", "").split(","))):
+            if workspace_id == workspace["id"] or workspace_id not in request.app.state.directory.customers:
+                continue
+            access.add_workspace(workspace_id, user["id"], "owner")
+            workspaces.append({"id": workspace_id, "label": configured.get(workspace_id, workspace_id), "role": "owner"})
+    token, expires_at = auth.create_session(user["id"])
+    response = JSONResponse({"user": user, "workspaces": workspaces, "expires_at": expires_at,
+                             "is_super_admin": user["email"].strip().lower() in request.app.state.settings.super_admin_emails})
+    set_auth_cookie(response, request, token)
+    return response
+
+
+@app.post("/auth/login")
+async def login_account(body: LoginBody, request: Request) -> JSONResponse:
+    auth: AuthProvider = request.app.state.auth_provider
+    user = auth.authenticate(body.email, body.password)
+    if user is None:
+        raise HTTPException(401, "Email or password is incorrect")
+    token, expires_at = auth.create_session(user["id"])
+    response = JSONResponse({"user": user, "workspaces": request.app.state.workspace_access.memberships(user["id"]), "expires_at": expires_at,
+                             "is_super_admin": user["email"].strip().lower() in request.app.state.settings.super_admin_emails})
+    set_auth_cookie(response, request, token)
+    return response
+
+
+@app.get("/auth/me")
+async def auth_me(request: Request) -> dict:
+    session = current_session(request)
+    return session
+
+
+@app.post("/auth/logout")
+async def logout_account(request: Request) -> JSONResponse:
+    request.app.state.auth_provider.revoke_session(request.cookies.get(AUTH_COOKIE, ""))
+    response = JSONResponse({"logged_out": True})
+    clear_auth_cookie(response, request)
+    return response
+
+
+def workspace_member_details(request: Request, customer_id: str) -> list[dict]:
+    access: WorkspaceAccessStore = request.app.state.workspace_access
+    identity: AuthProvider = request.app.state.auth_provider
+    details = []
+    for membership in access.members(customer_id):
+        user = identity.user_by_id(membership["user_id"])
+        if user is not None:
+            details.append({**user, "role": membership["role"]})
+    return details
+
+
+@app.get("/workspaces/{customer_id}/members")
+async def list_workspace_members(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    if request.state.workspace_role not in {"owner", "admin"}:
+        raise HTTPException(403, "Only workspace owners and admins can view the member list")
+    session = current_session(request)
+    return {"members": workspace_member_details(request, customer_id),
+            "current_user_id": session["user"]["id"], "current_role": request.state.workspace_role}
+
+
+@app.post("/workspaces/{customer_id}/members")
+async def add_workspace_member(customer_id: str, body: AddWorkspaceMemberBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    session = current_session(request)
+    actor_role: Role = request.state.workspace_role
+    target_role = body.role
+    if actor_role not in {"owner", "admin"}:
+        raise HTTPException(403, "Only workspace owners and admins can manage members")
+    if target_role not in ROLES[1:]:
+        raise HTTPException(422, "Choose admin, member, or viewer")
+    if actor_role == "admin" and target_role != "member" and target_role != "viewer":
+        raise HTTPException(403, "Admins can add members or viewers only")
+    user = request.app.state.auth_provider.user_by_email(body.email)
+    if user is None:
+        raise HTTPException(404, "No account exists for that email yet")
+    try:
+        request.app.state.workspace_access.add_member(customer_id, user["id"], target_role)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, "That user is already a workspace member") from exc
+    return {"member": {**user, "role": target_role}}
+
+
+@app.put("/workspaces/{customer_id}/members/{user_id}")
+async def update_workspace_member(customer_id: str, user_id: str, body: UpdateWorkspaceMemberBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    actor_role: Role = request.state.workspace_role
+    if actor_role not in {"owner", "admin"}:
+        raise HTTPException(403, "Only workspace owners and admins can manage members")
+    if body.role not in ROLES[1:]:
+        raise HTTPException(422, "Choose admin, member, or viewer")
+    existing = next((m for m in workspace_member_details(request, customer_id) if m["id"] == user_id), None)
+    if existing is None:
+        raise HTTPException(404, "Workspace member unavailable")
+    if existing["role"] == "owner":
+        raise HTTPException(403, "The workspace owner role cannot be changed")
+    if actor_role == "admin" and (existing["role"] == "admin" or body.role == "admin"):
+        raise HTTPException(403, "Only the owner can manage admin roles")
+    member = request.app.state.workspace_access.update_role(customer_id, user_id, body.role)
+    updated_user = request.app.state.auth_provider.user_by_id(user_id)
+    return {"member": {**updated_user, "role": member["role"]} if updated_user and member else None}
+
+
+@app.delete("/workspaces/{customer_id}/members/{user_id}")
+async def remove_workspace_member(customer_id: str, user_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    actor_role: Role = request.state.workspace_role
+    if actor_role not in {"owner", "admin"}:
+        raise HTTPException(403, "Only workspace owners and admins can manage members")
+    existing = next((m for m in workspace_member_details(request, customer_id) if m["id"] == user_id), None)
+    if existing is None:
+        raise HTTPException(404, "Workspace member unavailable")
+    if existing["role"] == "owner" or (actor_role == "admin" and existing["role"] == "admin"):
+        raise HTTPException(403, "You cannot remove this workspace member")
+    request.app.state.workspace_access.remove_member(customer_id, user_id)
+    return {"removed": True}
+
+
+@app.get("/workspaces")
+async def list_workspaces(request: Request) -> dict:
+    session_token = request.cookies.get(AUTH_COOKIE, "")
+    if session_token:
+        session = current_session(request)
+        return {"workspaces": request.app.state.workspace_access.memberships(session["user"]["id"])}
+    labels = {w["id"]: w["label"] for w in await asyncio.to_thread(request.app.state.workspace_store.list)}
+    workspaces = []
+    for customer_id in request.app.state.directory.customers:
+        try:
+            require_customer(customer_id, request)
+        except HTTPException:
+            continue
+        workspaces.append({"id": customer_id, "label": labels.get(customer_id, customer_id)})
+    return {"workspaces": workspaces}
+
+
+class WorkspaceBody(BaseModel):
+    label: str = Field(min_length=1, max_length=80)
+
+
+@app.post("/workspaces")
+async def create_workspace(body: WorkspaceBody, request: Request) -> dict:
+    label = body.label.strip()
+    if not label:
+        raise HTTPException(422, "Enter a workspace name")
+    token = request.cookies.get(AUTH_COOKIE, "")
+    if token:
+        session = current_session(request)
+        try:
+            workspace = request.app.state.workspace_access.create_workspace(session["user"]["id"], label)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    else:
+        require_operator(request)
+        workspace = await asyncio.to_thread(request.app.state.workspace_store.create, label)
+    request.app.state.directory.customers[workspace["id"]] = Customer(workspace["id"], "unlimited")
+    return workspace
+
+
+@app.websocket("/customers/{customer_id}/events")
+async def customer_events(socket: WebSocket, customer_id: str) -> None:
+    """Push call lifecycle changes to a connected customer console."""
+    await refresh_directory(socket.app.state)
+    try:
+        require_customer(customer_id, socket)
+    except HTTPException:
+        await socket.close(code=1008)
+        return
+    await stream_events(socket, socket.app.state.live_events, customer_id)
+
+
+class DirectSessionRequest(BaseModel):
+    channel: str
+    recording: str = "platform"
+    agent_id: str | None = None
+    websocket_connection_id: str | None = None
+
+
+@app.post("/customers/{customer_id}/direct-sessions")
+async def create_direct_session(customer_id: str, body: DirectSessionRequest, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "websocket")
+    if body.channel not in {"web", "mobile"} or body.recording not in {"off", "platform"}:
+        raise HTTPException(422, "Select web or mobile and off or platform recording")
+    state = request.app.state
+    profile = None
+    websocket_profile = None
+    if body.agent_id:
+        profile = await asyncio.to_thread(state.agents.get, customer_id, body.agent_id)
+        if profile is None:
+            raise HTTPException(404, "Agent not found")
+        if profile.get("connection_type", "websocket") != "websocket":
+            raise HTTPException(422, "This agent is configured for telephony and cannot start a direct WebSocket session")
+        if body.websocket_connection_id and body.websocket_connection_id != profile.get("websocket_connection_id"):
+            raise HTTPException(422, "Choose the WebSocket connection configured for this agent")
+    websocket_profile_id = (profile.get("websocket_connection_id") if profile else body.websocket_connection_id) or None
+    if websocket_profile_id:
+        websocket_profile = await asyncio.to_thread(state.provider_profiles.get, customer_id, websocket_profile_id)
+        if not websocket_profile or websocket_profile["kind"] != "web":
+            raise HTTPException(422, "Choose a WebSocket connection from this workspace")
+        rejection = websocket_security_rejection(websocket_profile, request)
+        if rejection:
+            log_event("websocket_security_rejected", profile_id=websocket_profile_id, reason=rejection)
+            count("voice.websocket.security.rejections", attributes={"voice.reason": rejection})
+            raise HTTPException(403, "This request is not allowed by the WebSocket connection security policy")
+    chosen_provider = state.settings.runtime_provider
+    route = state.directory.direct_route(customer_id, body.channel, chosen_provider)
+    async with state.admission_lock:
+        record = await asyncio.to_thread(
+            state.store.observe_answer, "direct", str(uuid4()),
+            customer_id=customer_id, number_id=None, channel=body.channel,
+            websocket_profile_id=websocket_profile_id,
+            created_by_user_id=getattr(request.state, "auth_user", {}).get("id"),
+        )
+        blocked = await capacity_call(state.capacity, "reserve", record.session_id, route, reservation_seconds=45)
+        if blocked:
+            await asyncio.to_thread(state.store.reject_admission, record.session_id, blocked)
+            raise HTTPException(409, {"reason": "capacity_unavailable", "scope": blocked})
+        await asyncio.to_thread(state.store.configure_recording, record.session_id, body.recording)
+        config = await agent_post_call_config(state, customer_id, profile)
+        await asyncio.to_thread(state.postcall.start_session, customer_id, record.session_id,
+                                profile["id"] if profile else None, config, profile)
+    settings: Settings = state.settings
+    origin = settings.media_origin.replace("https://", "wss://", 1)
+    return {
+        "session_id": record.session_id,
+        "websocket_url": f"{origin}/media/direct/{record.session_id}/{settings.ticket(record.session_id)}",
+        "expires_in_seconds": 45, "encoding": "pcm_s16le", "sample_rate": 24000, "channels": 1,
+    }
+
+
+@app.get("/customers/{customer_id}/capacity")
+async def customer_capacity(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "overview", "phone_numbers", "agents", "websocket", "inbound", "outbound")
+    state = request.app.state
+    routes = [state.directory.direct_route(customer_id, "web", state.settings.runtime_provider)]
+    routes.extend(binding.route(state.settings.runtime_provider) for binding in state.directory.numbers.values()
+                  if binding.customer.customer_id == customer_id)
+    result = []
+    for route in routes:
+        status = await capacity_call(state.capacity, "status", route)
+        result.append({
+            "channel": route.channel, "number_id": route.number_id,
+            "number": state.directory.numbers[route.number_id].number if route.number_id else None,
+            "direction": state.directory.numbers[route.number_id].direction if route.number_id else None,
+            "customer": status["scopes"]["customer"], "available": status["available"],
+        })
+    return {"customer_id": customer_id, "routes": result}
+
+
+class NumberSettingsBody(BaseModel):
+    account_id: str
+    number: str
+    concurrency: int | str
+    route_concurrency: int | str = "unlimited"
+    direction: str | None = None
+
+
+class ProviderNumberSetup(BaseModel):
+    number: str
+    direction: str = "both"
+    channels: int | str
+
+
+class TelephonySetup(BaseModel):
+    numbers: list[ProviderNumberSetup] = Field(min_length=1, max_length=100)
+
+
+class WebSocketSecurityBody(BaseModel):
+    allowed_domains: list[str] = Field(default_factory=list, max_length=100)
+    allowed_ips: list[str] = Field(default_factory=list, max_length=100)
+
+
+class ProviderProfileBody(BaseModel):
+    label: str = Field(min_length=1, max_length=100)
+    kind: str
+    provider: str
+    account_id: str | None = None
+    account_source: str | None = None
+    setup: TelephonySetup | None = None
+    security: WebSocketSecurityBody | None = None
+
+
+class VobizConnectionBody(BaseModel):
+    label: str = Field(default="Vobiz workspace connection", min_length=1, max_length=100)
+    auth_id: str = Field(min_length=1, max_length=256)
+    auth_token: str = Field(min_length=1, max_length=512)
+
+
+def validate_provider_profile(customer_id: str, body: ProviderProfileBody, request: Request) -> str:
+    label = body.label.strip()
+    if not label:
+        raise HTTPException(422, "Enter a provider name")
+    entry = next((p for p in provider_catalog() if p["kind"] == body.kind and p["id"] == body.provider), None)
+    if not entry:
+        raise HTTPException(422, "Unknown provider type")
+    if body.kind == "telephony" and body.account_source not in ("platform", "customer"):
+        raise HTTPException(422, "Choose a platform or customer account source")
+    if body.kind == "web" and body.account_source is not None:
+        raise HTTPException(422, "Web profiles do not use telephony accounts")
+    if body.kind == "web" and body.setup is not None:
+        raise HTTPException(422, "Web profiles do not use phone numbers")
+    if body.kind == "web" and body.security is not None:
+        try:
+            normalize_websocket_security(body.security.allowed_domains, body.security.allowed_ips)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    if body.kind == "telephony" and body.security is not None:
+        raise HTTPException(422, "Security allowlists are only available for WebSocket profiles")
+    if body.account_source == "platform" and body.setup is not None:
+        raise HTTPException(422, "Platform phone numbers are managed separately")
+    if body.setup:
+        seen = set()
+        for number in body.setup.numbers:
+            try:
+                normalized = phone_number(number.number)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            if normalized in seen:
+                raise HTTPException(422, "Phone numbers must be unique")
+            seen.add(normalized)
+            if number.direction not in ("inbound", "outbound", "both"):
+                raise HTTPException(422, "Choose a call direction")
+            if not (type(number.channels) is int and number.channels > 0) and not (
+                number.channels == "unlimited"
+            ):
+                raise HTTPException(422, "Enter a positive channel count or unlimited")
+    if body.account_id:
+        account = request.app.state.directory.accounts.get(body.account_id)
+        if (body.kind != "telephony" or not entry["available"] or not account
+                or account.owner_customer_id not in (None, customer_id)
+                or account.capacity.provider != body.provider):
+            raise HTTPException(422, "The selected provider account is unavailable")
+        source = "platform" if account.owner_customer_id is None else "customer"
+        if source != body.account_source:
+            raise HTTPException(422, "The selected account does not match the account source")
+    return label
+
+
+async def apply_provider_numbers(customer_id: str, body: ProviderProfileBody, request: Request) -> None:
+    if not body.account_id or not body.setup:
+        return
+    directory = request.app.state.directory
+    for number in body.setup.numbers:
+        normalized = phone_number(number.number)
+        existing = next((b for b in directory.numbers.values()
+                         if b.account.capacity.reference == body.account_id and b.number == normalized), None)
+        if existing and existing.customer.customer_id != customer_id:
+            raise HTTPException(422, "Phone number belongs to another workspace")
+        await save_telephony_number(customer_id, NumberSettingsBody(
+            account_id=body.account_id, number=normalized, concurrency=number.channels,
+            route_concurrency=existing.route_limit if existing else "unlimited", direction=number.direction,
+        ), request, existing.number_id if existing else None)
+
+
+@app.get("/customers/{customer_id}/provider-profiles")
+async def get_provider_profiles(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "phone_numbers", "websocket", "agents")
+    profiles = await asyncio.to_thread(request.app.state.provider_profiles.list, customer_id)
+    accounts = [{"id": a.capacity.reference, "provider": a.capacity.provider,
+                 "source": "platform" if a.owner_customer_id is None else "customer",
+                 "limit": a.capacity.limit,
+                 "numbers": [{"number": b.number, "direction": b.direction, "channels": b.limit,
+                              "route_limit": b.route_limit}
+                             for b in request.app.state.directory.numbers.values()
+                             if b.account == a and b.customer.customer_id == customer_id and b.number]}
+                for a in request.app.state.directory.accounts.values()
+                if a.owner_customer_id in (None, customer_id)]
+    for profile in profiles:
+        if profile["kind"] == "telephony" and profile["account_source"] is None:
+            account = request.app.state.directory.accounts.get(profile["account_id"])
+            profile["account_source"] = "customer" if account and account.owner_customer_id else "platform"
+    return {"catalog": provider_catalog(), "profiles": profiles, "accounts": accounts}
+
+
+@app.post("/customers/{customer_id}/provider-profiles/connect-vobiz")
+async def connect_vobiz_provider(customer_id: str, body: VobizConnectionBody, request: Request) -> dict:
+    """Verify a workspace Vobiz account, fetch its number inventory, and store credentials."""
+    require_customer(customer_id, request)
+    require_feature(request, "phone_numbers")
+    auth_id, auth_token, label = body.auth_id.strip(), body.auth_token.strip(), body.label.strip()
+    if not auth_id or not auth_token or not label:
+        raise HTTPException(422, "Enter the Vobiz Auth ID, Auth Token, and a connection name")
+    if any(ord(char) < 32 or ord(char) == 127 for char in auth_id + auth_token):
+        raise HTTPException(422, "Vobiz credentials cannot contain control characters")
+    store: ProviderProfiles = request.app.state.provider_profiles
+    if not store.credential_key:
+        raise HTTPException(503, "Provider credential encryption is not configured on this backend")
+    existing = await asyncio.to_thread(store.find_vobiz_connection, customer_id, auth_id, auth_token)
+    if existing:
+        raise HTTPException(409, f"This Vobiz account is already connected as ‘{existing['label']}’.")
+    provider = get_telephony_provider(VOBIZ_PROVIDER)
+    if not provider or not provider.details_factory:
+        raise HTTPException(501, "Vobiz account details are unavailable")
+    account_id = f"vobiz-{uuid4().hex}"
+    account = Account(CarrierAccount(VOBIZ_PROVIDER, account_id, "unlimited"), customer_id, auth_token, auth_id)
+    try:
+        details = provider.details_factory(account)
+        numbers = await details.fetch_numbers()
+        try:
+            account_snapshot = await details.fetch_account_snapshot(
+                next((number.currency for number in numbers if number.currency), None)
+            )
+        except ProviderDetailsError:
+            account_snapshot = None
+    except ValueError as exc:
+        raise HTTPException(422, "Check the Vobiz Auth ID and Auth Token") from exc
+    except ProviderDetailsError as exc:
+        if exc.code in {"vobiz_http_401", "vobiz_http_403"}:
+            raise HTTPException(422, "Check the Vobiz Auth ID and Auth Token") from exc
+        raise HTTPException(502, "Vobiz credentials could not be verified or its number inventory could not be fetched") from exc
+    profile = await asyncio.to_thread(
+        store.add_vobiz_connection, customer_id, label, account_id, auth_id, auth_token,
+    )
+    request.app.state.directory.accounts[account_id] = account
+    return {
+        "profile": profile,
+        "fetched_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "number_count": len(numbers),
+        "numbers": [asdict(number) for number in numbers],
+        "account_snapshot": asdict(account_snapshot) if account_snapshot else None,
+        "account_snapshot_visibility": "workspace",
+    }
+
+
+@app.post("/customers/{customer_id}/provider-profiles")
+async def add_provider_profile(customer_id: str, body: ProviderProfileBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "phone_numbers" if body.kind == "telephony" else "websocket")
+    label = validate_provider_profile(customer_id, body, request)
+    await apply_provider_numbers(customer_id, body, request)
+    return await asyncio.to_thread(request.app.state.provider_profiles.add, customer_id, label,
+                                   body.kind, body.provider, body.account_id, body.account_source,
+                                   body.setup.model_dump() if body.setup else None,
+                                   normalize_websocket_security(body.security.allowed_domains, body.security.allowed_ips)
+                                   if body.kind == "web" and body.security else None)
+
+
+@app.put("/customers/{customer_id}/provider-profiles/{profile_id}")
+async def update_provider_profile(customer_id: str, profile_id: str, body: ProviderProfileBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "phone_numbers" if body.kind == "telephony" else "websocket")
+    label = validate_provider_profile(customer_id, body, request)
+    store = request.app.state.provider_profiles
+    profiles = await asyncio.to_thread(store.list, customer_id)
+    existing = next((p for p in profiles if p["id"] == profile_id), None)
+    if not existing:
+        raise HTTPException(404, "Provider profile unavailable")
+    if (existing["kind"], existing["provider"]) != (body.kind, body.provider):
+        raise HTTPException(422, "Provider type cannot be changed")
+    await apply_provider_numbers(customer_id, body, request)
+    setup = body.setup.model_dump() if body.setup else None
+    if not await asyncio.to_thread(store.update, customer_id, profile_id, label, body.account_id, body.account_source, setup):
+        raise HTTPException(404, "Provider profile unavailable")
+    return {**existing, "label": label, "account_id": body.account_id, "account_source": body.account_source, "setup": setup}
+
+
+@app.patch("/customers/{customer_id}/provider-profiles/{profile_id}/security")
+async def update_websocket_security(
+    customer_id: str, profile_id: str, body: WebSocketSecurityBody, request: Request,
+) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "websocket")
+    store: ProviderProfiles = request.app.state.provider_profiles
+    profile = await asyncio.to_thread(store.get, customer_id, profile_id)
+    if not profile or profile["kind"] != "web":
+        raise HTTPException(404, "WebSocket connection unavailable")
+    try:
+        security = normalize_websocket_security(body.allowed_domains, body.allowed_ips)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    await asyncio.to_thread(store.update_security, customer_id, profile_id, security)
+    return {"profile_id": profile_id, "security": security}
+
+
+@app.delete("/customers/{customer_id}/provider-profiles/{profile_id}")
+async def delete_provider_profile(customer_id: str, profile_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    state = request.app.state
+    store: ProviderProfiles = state.provider_profiles
+    profiles = await asyncio.to_thread(store.list, customer_id)
+    profile = next((entry for entry in profiles if entry["id"] == profile_id), None)
+    if not profile:
+        raise HTTPException(404, "Provider profile unavailable")
+    require_feature(request, "phone_numbers" if profile["kind"] == "telephony" else "websocket")
+    account_id = profile.get("account_id")
+    account = state.directory.accounts.get(account_id or "")
+    shared_account = any(entry["id"] != profile_id and entry.get("account_id") == account_id
+                         for entry in profiles) if account_id else False
+    remove_workspace_account = bool(account and account.owner_customer_id == customer_id and not shared_account)
+    number_ids: list[str] = []
+    if remove_workspace_account:
+        number_ids = [binding.number_id for binding in state.directory.numbers.values()
+                      if binding.account == account and binding.customer.customer_id == customer_id]
+        if number_ids:
+            agents = await asyncio.to_thread(state.agents.list, customer_id)
+            if any(agent.get("inbound_number_id") in number_ids or agent.get("outbound_number_id") in number_ids
+                   for agent in agents):
+                raise HTTPException(409, "Reassign this connection’s phone numbers from agents before deleting it")
+    if not await asyncio.to_thread(store.delete, customer_id, profile_id):
+        raise HTTPException(404, "Provider profile unavailable")
+    if remove_workspace_account and account_id:
+        async with state.number_settings_lock:
+            number_ids = await asyncio.to_thread(state.number_settings.delete_account, customer_id, account_id)
+            for number_id in number_ids:
+                state.directory.numbers.pop(number_id, None)
+            await asyncio.to_thread(state.usage_pricing.delete_numbers, customer_id, number_ids)
+            state.directory.accounts.pop(account_id, None)
+    return {"deleted": True}
+
+
+async def provider_details_context(customer_id: str, profile_id: str, request: Request):
+    """Resolve a connected, workspace-visible provider account for read-only sync."""
+    profiles = await asyncio.to_thread(request.app.state.provider_profiles.list, customer_id)
+    profile = next((entry for entry in profiles if entry["id"] == profile_id), None)
+    if not profile or profile["kind"] != "telephony":
+        raise HTTPException(404, "Telephony connection not found")
+    if not profile.get("account_id"):
+        raise HTTPException(422, "Choose a configured provider account first")
+    account = request.app.state.directory.accounts.get(profile["account_id"])
+    if (not account or account.capacity.provider != profile["provider"]
+            or account.owner_customer_id not in (None, customer_id)):
+        raise HTTPException(404, "Telephony connection is unavailable")
+    provider = get_telephony_provider(profile["provider"])
+    if not provider or not provider.details_factory:
+        raise HTTPException(501, "This provider does not support account details yet")
+    try:
+        adapter = provider.details_factory(account)
+    except ValueError as exc:
+        raise HTTPException(422, "Provider account credentials are not configured") from exc
+    return profile, account, adapter
+
+
+def workspace_provider_numbers(customer_id: str, account: Account, request: Request) -> set[str]:
+    return {binding.number for binding in request.app.state.directory.numbers.values()
+            if binding.account == account and binding.customer.customer_id == customer_id and binding.number}
+
+
+@app.get("/customers/{customer_id}/provider-profiles/{profile_id}/numbers")
+async def fetch_provider_numbers(customer_id: str, profile_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "phone_numbers")
+    profile, account, adapter = await provider_details_context(customer_id, str(profile_id), request)
+    try:
+        numbers = await adapter.fetch_numbers()
+    except ProviderDetailsError as exc:
+        raise HTTPException(502, "Provider phone number lookup failed") from exc
+    # A platform-managed parent account may own numbers for several workspaces.
+    # Only expose numbers already assigned to this workspace in that case.
+    visible_numbers = None if account.owner_customer_id == customer_id else workspace_provider_numbers(
+        customer_id, account, request,
+    )
+    if visible_numbers is not None:
+        numbers = [number for number in numbers if number.number in visible_numbers]
+    account_snapshot = None
+    if account.owner_customer_id == customer_id:
+        try:
+            account_snapshot = await adapter.fetch_account_snapshot(
+                next((number.currency for number in numbers if number.currency), None)
+            )
+        except ProviderDetailsError:
+            # Number inventory remains useful when an optional account endpoint
+            # is temporarily unavailable. The provider adapter normally returns
+            # a partial snapshot with safe issue identifiers instead.
+            account_snapshot = None
+    return {
+        "profile_id": profile["id"], "provider": profile["provider"], "account_id": account.capacity.reference,
+        "fetched_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "numbers": [asdict(number) for number in numbers],
+        "account_snapshot": asdict(account_snapshot) if account_snapshot else None,
+        "account_snapshot_visibility": "workspace" if account.owner_customer_id == customer_id else "platform-managed",
+    }
+
+
+@app.get("/customers/{customer_id}/provider-profiles/{profile_id}/usage")
+async def fetch_provider_usage(customer_id: str, profile_id: UUID, request: Request,
+                               start_date: date, end_date: date) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "phone_numbers")
+    if end_date < start_date or (end_date - start_date).days > 90:
+        raise HTTPException(422, "Choose a date range of up to 90 days")
+    profile, account, adapter = await provider_details_context(customer_id, str(profile_id), request)
+    try:
+        records = await adapter.fetch_usage(start_date.isoformat(), end_date.isoformat())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ProviderDetailsError as exc:
+        raise HTTPException(502, "Provider usage lookup failed") from exc
+    visible_numbers = None if account.owner_customer_id == customer_id else workspace_provider_numbers(
+        customer_id, account, request,
+    )
+    if visible_numbers is not None:
+        records = [record for record in records
+                   if record.from_number in visible_numbers or record.to_number in visible_numbers]
+    duration_seconds = sum(record.duration_seconds or 0 for record in records)
+    billable_seconds = sum(record.billable_seconds or 0 for record in records)
+    costs: dict[str, float] = {}
+    for record in records:
+        if record.cost is not None:
+            currency = (record.currency or "UNKNOWN").upper()
+            costs[currency] = costs.get(currency, 0) + record.cost
+    return {
+        "profile_id": profile["id"], "provider": profile["provider"], "account_id": account.capacity.reference,
+        "start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
+        "fetched_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "summary": {"calls": len(records), "duration_seconds": duration_seconds,
+                    "billable_seconds": billable_seconds, "costs": costs},
+        "records": [asdict(record) for record in records],
+    }
+
+
+def number_settings_view(binding: NumberBinding) -> dict:
+    return {
+        "id": binding.number_id, "account_id": binding.account.capacity.reference,
+        "provider": binding.account.capacity.provider,
+        "provider_label": provider_label(binding.account.capacity.provider), "number": binding.number,
+        "concurrency": binding.limit, "route_concurrency": binding.route_limit,
+        "direction": binding.direction,
+    }
+
+
+@app.get("/customers/{customer_id}/telephony-config")
+async def get_telephony_config(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "phone_numbers", "agents")
+    directory = request.app.state.directory
+    accounts = [{"id": a.capacity.reference, "provider": a.capacity.provider,
+                 "provider_label": provider_label(a.capacity.provider), "limit": a.capacity.limit,
+                 "provider_recording": TELEPHONY_PROVIDERS[a.capacity.provider].provider_recording,
+                 "outbound": TELEPHONY_PROVIDERS[a.capacity.provider].outbound_factory is not None}
+                for a in directory.accounts.values() if a.owner_customer_id in (None, customer_id)
+                and get_telephony_provider(a.capacity.provider) is not None]
+    numbers = [number_settings_view(b) for b in directory.numbers.values()
+               if b.customer.customer_id == customer_id]
+    providers = [{"id": p.id, "label": p.label, "transports": p.transports,
+                  "provider_recording": p.provider_recording, "outbound": p.outbound_factory is not None}
+                 for p in TELEPHONY_PROVIDERS.values()]
+    return {"supported_providers": providers, "accounts": accounts, "numbers": numbers,
+            "customer_limit": directory.customers[customer_id].limit}
+
+
+async def save_telephony_number(customer_id: str, body: NumberSettingsBody, request: Request,
+                                number_id: str | None = None) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "phone_numbers", "agents")
+    state = request.app.state
+    async with state.number_settings_lock:
+        account = state.directory.accounts.get(body.account_id)
+        provider = get_telephony_provider(account.capacity.provider) if account else None
+        if provider and not provider.provider_recording:
+            mode = await asyncio.to_thread(state.store.get_customer_recording_mode, customer_id)
+            mode = mode or state.directory.customers[customer_id].recording_mode or state.settings.recording_mode
+            if mode == "provider":
+                raise HTTPException(422, "Choose platform recording or off before adding this provider")
+        try:
+            binding = await asyncio.to_thread(
+                state.number_settings.save, state.directory, customer_id, body.account_id,
+                body.number, body.concurrency, body.route_concurrency, number_id, body.direction,
+            )
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (ValueError, sqlite3.IntegrityError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        state.directory.numbers[binding.number_id] = binding
+    return number_settings_view(binding)
+
+
+@app.post("/customers/{customer_id}/telephony-config/numbers")
+async def add_telephony_number(customer_id: str, body: NumberSettingsBody, request: Request) -> dict:
+    return await save_telephony_number(customer_id, body, request)
+
+
+@app.put("/customers/{customer_id}/telephony-config/numbers/{number_id}")
+async def update_telephony_number(customer_id: str, number_id: str, body: NumberSettingsBody, request: Request) -> dict:
+    return await save_telephony_number(customer_id, body, request, number_id)
+
+
+class RecordingConfigBody(BaseModel):
+    mode: str
+
+
+@app.put("/customers/{customer_id}/recording-config")
+async def set_recording_config(customer_id: str, body: RecordingConfigBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "phone_numbers", "agents")
+    if body.mode == "provider":
+        bindings = [b for b in request.app.state.directory.numbers.values()
+                    if b.customer.customer_id == customer_id]
+        if any(not (p := get_telephony_provider(b.account.capacity.provider)) or not p.provider_recording
+               for b in bindings):
+            raise HTTPException(422, "A configured provider does not support provider recording")
+    try:
+        mode = await asyncio.to_thread(
+            request.app.state.store.set_customer_recording_mode, customer_id, body.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, "Recording mode must be off, provider, or platform") from exc
+    return {"customer_id": customer_id, "mode": mode}
+
+
+@app.get("/customers/{customer_id}/recording-config")
+async def get_recording_config(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "phone_numbers", "agents")
+    state = request.app.state
+    mode = await asyncio.to_thread(state.store.get_customer_recording_mode, customer_id)
+    if mode is not None:
+        source = "customer"
+    else:
+        mode = state.directory.customers[customer_id].recording_mode or state.settings.recording_mode
+        source = "customer_file" if state.directory.customers[customer_id].recording_mode else "deployment"
+    return {"customer_id": customer_id, "mode": mode, "source": source}
+
+
+class OutboundBody(BaseModel):
+    number_id: str
+    agent_id: str = Field(min_length=1, max_length=100)
+    destinations: list[str] = Field(min_length=1, max_length=MAX_BATCH_SIZE)
+    mode: str
+    scheduled_at: datetime | None = None
+    recording_mode: str | None = None
+
+
+@app.post("/customers/{customer_id}/outbound")
+async def create_outbound(customer_id: str, body: OutboundBody, request: Request) -> Response:
+    require_customer(customer_id, request)
+    require_feature(request, "outbound")
+    try:
+        if body.recording_mode == "provider":
+            binding = request.app.state.outbound_dispatcher.binding(customer_id, body.number_id)
+            provider = get_telephony_provider(binding.account.capacity.provider)
+            if not provider or not provider.provider_recording:
+                raise ValueError("This provider does not support provider recording")
+        agent = await asyncio.to_thread(request.app.state.agents.get, customer_id, body.agent_id)
+        if (not agent or agent.get("connection_type") != "telephony"
+                or agent.get("outbound_number_id") != body.number_id):
+            raise ValueError("Choose an agent configured for outbound calls from this phone number")
+        intent = OutboundRequest(
+            customer_id, body.number_id, tuple(body.destinations), body.mode,
+            body.scheduled_at, body.recording_mode, body.agent_id,
+        )
+        batch = await request.app.state.outbound_dispatcher.submit(
+            intent, request.headers.get("Idempotency-Key", ""),
+            getattr(request.state, "auth_user", {}).get("id"),
+        )
+    except IdempotencyConflict as exc:
+        raise HTTPException(409, "Idempotency key already used for different request") from exc
+    except LookupError as exc:
+        raise HTTPException(404, "Customer number unavailable") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    batch_data = asdict(batch)
+    batch_data.pop("traceparent", None)
+    batch_data.pop("tracestate", None)
+    return JSONResponse(
+        {**batch_data, "status": batch.status, "recording_mode": body.recording_mode},
+        status_code=409 if batch.status == "rejected" else 202,
+    )
+
+
+@app.get("/customers/{customer_id}/outbound/{batch_id}")
+async def get_outbound(customer_id: str, batch_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "outbound")
+    batch = await asyncio.to_thread(request.app.state.outbound.get_batch, str(batch_id))
+    if batch is None or batch.customer_id != customer_id:
+        raise HTTPException(404)
+    binding = request.app.state.outbound_dispatcher.binding(customer_id, batch.number_id)
+    jobs = []
+    for job in batch.jobs:
+        call = await asyncio.to_thread(request.app.state.store.get_provider_call, binding.account.scope,
+                                       job.provider_call_id) if job.provider_call_id else None
+        jobs.append({**asdict(job), "session_id": call.session_id if call else None})
+    recording_mode = await asyncio.to_thread(request.app.state.outbound.recording_mode_for_job, batch.jobs[0].job_id)
+    batch_data = asdict(batch)
+    batch_data.pop("traceparent", None)
+    batch_data.pop("tracestate", None)
+    return {**batch_data, "status": batch.status, "recording_mode": recording_mode, "jobs": jobs}
+
+
+class PostCallBody(BaseModel):
+    enabled: bool = True
+    prompt: str = Field(max_length=20000)
+    output_schema: dict
+    criteria: list[str] = Field(max_length=100)
+    post_call_webhook_url: str | None = Field(default=None, max_length=2048)
+    post_call_webhook_token_env: str | None = Field(default=None, max_length=128)
+    post_call_mcp_servers: list[dict] = Field(default_factory=list, max_length=10)
+
+
+class AgentBody(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    connection_type: str = Field(default="websocket", max_length=20)
+    call_direction: str = Field(default="both", max_length=20)
+    inbound_number_id: str | None = Field(default=None, max_length=100)
+    outbound_number_id: str | None = Field(default=None, max_length=100)
+    websocket_connection_id: str | None = Field(default=None, max_length=100)
+    stt_provider: str = Field(min_length=1, max_length=80)
+    tts_provider: str = Field(min_length=1, max_length=80)
+    llm_provider: str = Field(min_length=1, max_length=80)
+    stt_model: str = Field(default="", max_length=120)
+    tts_model: str = Field(default="", max_length=120)
+    llm_model: str = Field(default="", max_length=120)
+    languages: list[str] = Field(default_factory=list, max_length=30)
+    language: str | None = Field(default=None, max_length=80)
+    live_prompt: str = Field(min_length=1, max_length=20000)
+    post_call_enabled: bool = True
+    post_call_prompt: str = Field(max_length=20000)
+    post_call_provider: str = Field(default="sarvam", max_length=80)
+    post_call_model: str | None = Field(default=None, max_length=120)
+    post_call_webhook_url: str | None = Field(default=None, max_length=2048)
+    post_call_webhook_token_env: str | None = Field(default=None, max_length=128)
+    post_call_mcp_servers: list[dict] = Field(default_factory=list, max_length=10)
+    post_call_mcp_server_ids: list[str] = Field(default_factory=list, max_length=10)
+    knowledge_base_ids: list[str] = Field(default_factory=list, max_length=50)
+    post_call_knowledge_base_ids: list[str] = Field(default_factory=list, max_length=50)
+    criteria: list[str] = Field(max_length=100)
+    output_schema: dict
+
+
+class KnowledgeBaseBody(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=2000)
+
+
+class KnowledgeUrlBody(BaseModel):
+    label: str = Field(min_length=1, max_length=200)
+    url: str = Field(min_length=8, max_length=2048)
+
+
+class KnowledgeFileBody(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(default="application/octet-stream", max_length=150)
+    content_base64: str = Field(min_length=4, max_length=14_000_000)
+
+
+class MCPServerBody(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    transport: str = Field(default="http", max_length=20)
+    url: str = Field(min_length=8, max_length=2048)
+    token_env: str | None = Field(default=None, max_length=128)
+
+
+class TelephonyUsageRateBody(BaseModel):
+    number_id: str = Field(min_length=1, max_length=100)
+    inbound_per_minute: str | None = Field(default=None, max_length=50)
+    outbound_per_minute: str | None = Field(default=None, max_length=50)
+
+
+class UsagePricingBody(BaseModel):
+    currency: str = Field(min_length=3, max_length=3)
+    rates: list[TelephonyUsageRateBody] = Field(default_factory=list, max_length=500)
+
+
+class PlatformProviderRateBody(BaseModel):
+    category: str = Field(min_length=1, max_length=32)
+    provider_id: str = Field(min_length=1, max_length=80)
+    metric: str = Field(min_length=1, max_length=80)
+    provider_cost: str | None = Field(default=None, max_length=50)
+    customer_price: str | None = Field(default=None, max_length=50)
+
+
+class PlatformPricingBody(BaseModel):
+    currency: str = Field(min_length=3, max_length=3)
+    rates: list[PlatformProviderRateBody] = Field(default_factory=list, max_length=200)
+
+
+class PlatformModelBody(BaseModel):
+    model_id: str = Field(min_length=1, max_length=120)
+
+
+class PlatformModelRetireBody(BaseModel):
+    model_id: str = Field(min_length=1, max_length=120)
+    replacement_model_id: str = Field(min_length=1, max_length=120)
+
+
+class LangChainCapabilitiesBody(BaseModel):
+    mcp_tools: bool
+    knowledge_base_context: bool
+
+
+class FeatureFlagUpdate(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    enabled: bool
+
+
+class FeatureFlagsBody(BaseModel):
+    flags: list[FeatureFlagUpdate] = Field(default_factory=list, max_length=100)
+
+
+@app.get("/customers/{customer_id}/knowledge-bases")
+async def list_knowledge_bases(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "knowledge_base")
+    items = await asyncio.to_thread(request.app.state.knowledge_bases.list, customer_id)
+    return {"knowledge_bases": items}
+
+
+@app.post("/customers/{customer_id}/knowledge-bases")
+async def create_knowledge_base(customer_id: str, body: KnowledgeBaseBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "knowledge_base")
+    try:
+        return await asyncio.to_thread(request.app.state.knowledge_bases.save,
+                                       customer_id, body.name, body.description)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/customers/{customer_id}/knowledge-bases/{base_id}")
+async def get_knowledge_base(customer_id: str, base_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "knowledge_base")
+    item = await asyncio.to_thread(request.app.state.knowledge_bases.get, customer_id, str(base_id))
+    if item is None:
+        raise HTTPException(404, "Knowledge base not found")
+    return item
+
+
+@app.put("/customers/{customer_id}/knowledge-bases/{base_id}")
+async def update_knowledge_base(customer_id: str, base_id: UUID, body: KnowledgeBaseBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "knowledge_base")
+    try:
+        return await asyncio.to_thread(request.app.state.knowledge_bases.save,
+                                       customer_id, body.name, body.description, str(base_id))
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/customers/{customer_id}/knowledge-bases/{base_id}")
+async def delete_knowledge_base(customer_id: str, base_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "knowledge_base")
+    identifier = str(base_id)
+    linked = await asyncio.to_thread(request.app.state.agents.list, customer_id)
+    if any(identifier in agent.get("knowledge_base_ids", [])
+           or identifier in agent.get("post_call_knowledge_base_ids", []) for agent in linked):
+        raise HTTPException(409, "Remove this knowledge base from agents before deleting it")
+    deleted = await asyncio.to_thread(request.app.state.knowledge_bases.delete, customer_id, identifier)
+    if not deleted:
+        raise HTTPException(404, "Knowledge base not found")
+    return {"deleted": True}
+
+
+@app.post("/customers/{customer_id}/knowledge-bases/{base_id}/sources/urls")
+async def add_knowledge_url(customer_id: str, base_id: UUID, body: KnowledgeUrlBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "knowledge_base")
+    try:
+        return await asyncio.to_thread(request.app.state.knowledge_bases.add_url,
+                                       customer_id, str(base_id), body.label, body.url)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/customers/{customer_id}/knowledge-bases/{base_id}/sources/files")
+async def add_knowledge_file(customer_id: str, base_id: UUID, body: KnowledgeFileBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "knowledge_base")
+    try:
+        content = base64.b64decode(body.content_base64, validate=True)
+        return await asyncio.to_thread(request.app.state.knowledge_bases.add_file,
+                                       customer_id, str(base_id), body.name, body.content_type, content)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(422, str(exc) or "Invalid base64 file content") from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.delete("/customers/{customer_id}/knowledge-bases/{base_id}/sources/{source_id}")
+async def delete_knowledge_source(customer_id: str, base_id: UUID, source_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "knowledge_base")
+    deleted = await asyncio.to_thread(request.app.state.knowledge_bases.delete_source,
+                                      customer_id, str(base_id), str(source_id))
+    if not deleted:
+        raise HTTPException(404, "Knowledge source not found")
+    return {"deleted": True}
+
+
+@app.get("/customers/{customer_id}/mcp-servers")
+async def list_mcp_servers(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "mcp_servers")
+    items = await asyncio.to_thread(request.app.state.mcp_servers.list, customer_id)
+    return {"servers": items}
+
+
+@app.post("/customers/{customer_id}/mcp-servers")
+async def create_mcp_server(customer_id: str, body: MCPServerBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "mcp_servers")
+    try:
+        return await asyncio.to_thread(request.app.state.mcp_servers.save, customer_id,
+                                       body.name, body.transport, body.url, body.token_env)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.put("/customers/{customer_id}/mcp-servers/{server_id}")
+async def update_mcp_server(customer_id: str, server_id: UUID, body: MCPServerBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "mcp_servers")
+    try:
+        identifier = str(server_id)
+        agents = await asyncio.to_thread(request.app.state.agents.list, customer_id)
+        updated_server = {"name": body.name, "transport": body.transport,
+                          "url": body.url, "token_env": body.token_env}
+        for agent in agents:
+            if identifier in agent.get("post_call_mcp_server_ids", []):
+                normalize_mcp_servers([updated_server, *agent.get("post_call_mcp_servers", [])])
+        return await asyncio.to_thread(request.app.state.mcp_servers.save, customer_id,
+                                       body.name, body.transport, body.url, body.token_env, identifier)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/customers/{customer_id}/mcp-servers/{server_id}")
+async def delete_mcp_server(customer_id: str, server_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "mcp_servers")
+    identifier = str(server_id)
+    agents = await asyncio.to_thread(request.app.state.agents.list, customer_id)
+    if any(identifier in agent.get("post_call_mcp_server_ids", []) for agent in agents):
+        raise HTTPException(409, "Remove this MCP server from agents before deleting it")
+    deleted = await asyncio.to_thread(request.app.state.mcp_servers.delete, customer_id, identifier)
+    if not deleted:
+        raise HTTPException(404, "MCP server not found")
+    return {"deleted": True}
+
+
+@app.get("/customers/{customer_id}/usage-pricing")
+async def get_usage_pricing(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "usage")
+    return await asyncio.to_thread(request.app.state.usage_pricing.get, customer_id)
+
+
+@app.put("/customers/{customer_id}/usage-pricing")
+async def set_usage_pricing(customer_id: str, body: UsagePricingBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "usage")
+    directory: Directory = request.app.state.directory
+    number_ids = {binding.number_id for binding in directory.numbers.values()
+                  if binding.customer.customer_id == customer_id}
+    if any(rate.number_id not in number_ids for rate in body.rates):
+        raise HTTPException(422, "Rates can only be configured for phone numbers in this workspace")
+    try:
+        return await asyncio.to_thread(
+            request.app.state.usage_pricing.save, customer_id, body.currency,
+            [rate.model_dump() for rate in body.rates],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/platform-admin/pricing")
+async def get_platform_pricing(request: Request) -> dict:
+    require_super_admin(request)
+    require_feature(request, "platform_pricing")
+    return await asyncio.to_thread(request.app.state.platform_pricing.get)
+
+
+@app.get("/platform-admin/analytics")
+async def get_platform_analytics(request: Request) -> dict:
+    require_super_admin(request)
+    return await asyncio.to_thread(request.app.state.store.platform_analytics)
+
+
+@app.get("/platform-admin/catalog")
+async def get_platform_catalog(request: Request) -> dict:
+    require_super_admin(request)
+    stages = await asyncio.to_thread(request.app.state.platform_models.catalog)
+    langchain_capabilities = await asyncio.to_thread(request.app.state.platform_agent_capabilities.get)
+    return {
+        "agents": [
+            *[{"id": provider.id, "label": provider.label, "kind": "Voice runtime", "models": []}
+              for provider in PROVIDERS.values() if provider.kind == "core_engine"],
+            {"id": "langchain", "label": "LangChain", "kind": "Post-call agent orchestration", "models": [],
+             "capabilities": langchain_capabilities},
+        ],
+        "llm": stages["llm"],
+        "stt": stages["stt"],
+        "tts": stages["tts"],
+        "telephony": [{"id": provider.id, "label": provider.label,
+                       "transports": list(provider.transports),
+                       "inbound": provider.inbound_factory is not None,
+                       "outbound": provider.outbound_factory is not None,
+                       "account_details": provider.details_factory is not None,
+                       "provider_recording": provider.provider_recording}
+                      for provider in TELEPHONY_PROVIDERS.values()],
+    }
+
+
+@app.post("/platform-admin/catalog/{stage}/{provider_id}/models")
+async def add_platform_model(stage: str, provider_id: str, body: PlatformModelBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        stages = await asyncio.to_thread(request.app.state.platform_models.add, stage, provider_id, body.model_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"stage_providers": stages}
+
+
+@app.put("/platform-admin/catalog/{stage}/{provider_id}/models/default")
+async def set_platform_model_default(stage: str, provider_id: str, body: PlatformModelBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        stages = await asyncio.to_thread(request.app.state.platform_models.set_default, stage, provider_id, body.model_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"stage_providers": stages}
+
+
+@app.post("/platform-admin/catalog/{stage}/{provider_id}/models/retire")
+async def retire_platform_model(stage: str, provider_id: str, body: PlatformModelRetireBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        return await asyncio.to_thread(
+            request.app.state.platform_models.retire, stage, provider_id,
+            body.model_id, body.replacement_model_id,
+        )
+    except ValueError as exc:
+        status_code = 409 if "currently using" in str(exc) else 422
+        raise HTTPException(status_code, str(exc)) from exc
+
+
+@app.put("/platform-admin/catalog/agents/langchain/capabilities")
+async def set_langchain_capabilities(body: LangChainCapabilitiesBody, request: Request) -> dict:
+    require_super_admin(request)
+    capabilities = await asyncio.to_thread(
+        request.app.state.platform_agent_capabilities.save, body.model_dump(),
+    )
+    return {"capabilities": capabilities}
+
+
+@app.put("/platform-admin/pricing")
+async def set_platform_pricing(body: PlatformPricingBody, request: Request) -> dict:
+    require_super_admin(request)
+    require_feature(request, "platform_pricing")
+    try:
+        return await asyncio.to_thread(
+            request.app.state.platform_pricing.save,
+            body.currency,
+            [entry.model_dump() for entry in body.rates],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/feature-flags")
+async def get_feature_flags(request: Request) -> dict:
+    current_session(request)
+    return await asyncio.to_thread(request.app.state.feature_flags.get)
+
+
+@app.put("/platform-admin/feature-flags")
+async def set_feature_flags(body: FeatureFlagsBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        return await asyncio.to_thread(
+            request.app.state.feature_flags.save,
+            [item.model_dump() for item in body.flags],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/customers/{customer_id}/agents")
+async def list_agents(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    agents = await asyncio.to_thread(request.app.state.agents.list, customer_id)
+    stage_providers = await asyncio.to_thread(request.app.state.platform_models.catalog)
+    post_call_models_by_provider = {provider["id"]: provider["models"] for provider in stage_providers["llm"]}
+    return {"core_engine": {"id": "huggingface", "label": "Hugging Face Speech-to-Speech"},
+            "stage_providers": stage_providers, "post_call_models_by_provider": post_call_models_by_provider,
+            "agents": agents}
+
+
+async def validate_agent_stages(body: AgentBody, request: Request) -> AgentBody:
+    catalog = await asyncio.to_thread(request.app.state.platform_models.catalog)
+    updates: dict[str, str] = {}
+    for stage in STAGES:
+        provider_id = getattr(body, f"{stage}_provider")
+        provider = next((item for item in catalog[stage] if item["id"] == provider_id), None)
+        if provider is None:
+            raise HTTPException(422, f"Choose a supported {stage.upper()} provider")
+        model_field = f"{stage}_model"
+        model_id = getattr(body, model_field) or provider["default_model"]
+        if not model_id or model_id not in provider["models"]:
+            raise HTTPException(422, f"Choose an active registered {stage.upper()} model")
+        updates[model_field] = model_id
+
+    post_call_provider = next((item for item in catalog["llm"] if item["id"] == body.post_call_provider), None)
+    if post_call_provider is None:
+        raise HTTPException(422, "Choose a supported post-call provider")
+    post_call_model = body.post_call_model or post_call_provider["default_model"]
+    if post_call_model and post_call_model not in post_call_provider["models"]:
+        raise HTTPException(422, "Choose an active registered post-call model")
+    updates["post_call_model"] = post_call_model
+    return body.model_copy(update=updates)
+
+
+async def validate_agent_knowledge(customer_id: str, body: AgentBody, request: Request) -> None:
+    if body.post_call_knowledge_base_ids:
+        capabilities = await asyncio.to_thread(request.app.state.platform_agent_capabilities.get)
+        if not capabilities["knowledge_base_context"]:
+            raise HTTPException(409, "Post-call knowledge base context is disabled by the platform administrator")
+    if body.knowledge_base_ids or body.post_call_knowledge_base_ids:
+        require_feature(request, "knowledge_base")
+    store = request.app.state.knowledge_bases
+    live_valid, post_call_valid = await asyncio.gather(
+        asyncio.to_thread(store.has_ids, customer_id, body.knowledge_base_ids),
+        asyncio.to_thread(store.has_ids, customer_id, body.post_call_knowledge_base_ids),
+    )
+    if not live_valid or not post_call_valid:
+        raise HTTPException(422, "Choose knowledge bases from this workspace")
+
+
+async def validate_agent_mcp(customer_id: str, body: AgentBody, request: Request) -> None:
+    if body.post_call_mcp_server_ids or body.post_call_mcp_servers:
+        capabilities = await asyncio.to_thread(request.app.state.platform_agent_capabilities.get)
+        if not capabilities["mcp_tools"]:
+            raise HTTPException(409, "Post-call MCP tools are disabled by the platform administrator")
+    if body.post_call_mcp_server_ids or body.post_call_mcp_servers:
+        require_feature(request, "mcp_servers")
+    try:
+        registered = await asyncio.to_thread(request.app.state.mcp_servers.resolve,
+                                             customer_id, body.post_call_mcp_server_ids)
+        normalize_mcp_servers(registered + body.post_call_mcp_servers)
+    except LookupError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+async def validate_agent_connection(customer_id: str, body: AgentBody, request: Request) -> None:
+    if body.connection_type not in {"telephony", "websocket"}:
+        raise HTTPException(422, "Choose telephony or WebSocket as the agent connection")
+    if body.connection_type == "websocket":
+        require_feature(request, "websocket")
+        if body.inbound_number_id or body.outbound_number_id:
+            raise HTTPException(422, "WebSocket agents do not use phone numbers")
+        if body.websocket_connection_id:
+            profiles = await asyncio.to_thread(request.app.state.provider_profiles.list, customer_id)
+            if not any(profile["id"] == body.websocket_connection_id and profile["kind"] == "web" for profile in profiles):
+                raise HTTPException(422, "Choose a WebSocket connection from this workspace")
+        return
+    require_feature(request, "phone_numbers")
+    if body.call_direction not in {"inbound", "outbound", "both"}:
+        raise HTTPException(422, "Choose inbound, outbound, or both call directions")
+    if body.call_direction in {"inbound", "both"}:
+        require_feature(request, "inbound")
+    if body.call_direction in {"outbound", "both"}:
+        require_feature(request, "outbound")
+    if body.websocket_connection_id:
+        raise HTTPException(422, "Telephony agents do not use a WebSocket connection")
+    directory: Directory = request.app.state.directory
+    needs_inbound = body.call_direction in {"inbound", "both"}
+    needs_outbound = body.call_direction in {"outbound", "both"}
+    if needs_inbound and not body.inbound_number_id:
+        raise HTTPException(422, "Select a phone number for inbound calls")
+    if needs_outbound and not body.outbound_number_id:
+        raise HTTPException(422, "Select a phone number for outbound calls")
+    if not needs_inbound and body.inbound_number_id:
+        raise HTTPException(422, "An inbound number is only valid when inbound calls are enabled")
+    if not needs_outbound and body.outbound_number_id:
+        raise HTTPException(422, "An outbound number is only valid when outbound calls are enabled")
+    if needs_inbound:
+        binding = directory.numbers.get(body.inbound_number_id or "")
+        if not binding or binding.customer.customer_id != customer_id or binding.direction not in {"inbound", "both"}:
+            raise HTTPException(422, "Choose an inbound-capable phone number from this workspace")
+    if needs_outbound:
+        binding = directory.numbers.get(body.outbound_number_id or "")
+        provider = get_telephony_provider(binding.account.capacity.provider) if binding else None
+        if (not binding or binding.customer.customer_id != customer_id
+                or binding.direction not in {"outbound", "both"}
+                or not provider or provider.outbound_factory is None):
+            raise HTTPException(422, "Choose an outbound-capable phone number from this workspace")
+
+
+async def agent_post_call_config(state, customer_id: str, profile: dict | None) -> PostCallConfig | None:
+    if profile is None:
+        return None
+    capabilities = await asyncio.to_thread(state.platform_agent_capabilities.get)
+    mcp_server_ids = profile.get("post_call_mcp_server_ids", []) if capabilities["mcp_tools"] else []
+    registered = await asyncio.to_thread(state.mcp_servers.resolve, customer_id,
+                                         mcp_server_ids)
+    configured = normalize_mcp_servers(registered + (
+        profile.get("post_call_mcp_servers", []) if capabilities["mcp_tools"] else []
+    ))
+    knowledge_base_ids = (
+        profile.get("post_call_knowledge_base_ids", [])
+        if profile["post_call_enabled"] and capabilities["knowledge_base_context"] else []
+    )
+    post_call_model = profile.get("post_call_model") or await asyncio.to_thread(
+        state.platform_models.default_model, "llm", profile.get("post_call_provider") or "sarvam",
+    )
+    with span("voice.knowledge.postcall_snapshot", {
+        "voice.knowledge.base_count": len(knowledge_base_ids),
+    }):
+        knowledge_context = await asyncio.to_thread(
+            state.knowledge_bases.post_call_context, customer_id, knowledge_base_ids,
+        )
+    return PostCallConfig(
+        customer_id, 1, profile["post_call_enabled"], profile["post_call_prompt"],
+        profile["output_schema"], profile["criteria"], profile["updated_at"],
+        profile.get("post_call_webhook_url"), profile.get("post_call_webhook_token_env"), configured,
+        post_call_knowledge_base_ids=knowledge_base_ids, knowledge_context=knowledge_context,
+        model=post_call_model or None, provider=profile.get("post_call_provider") or None,
+    )
+
+
+@app.post("/customers/{customer_id}/agents")
+async def create_agent(customer_id: str, body: AgentBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    try:
+        body = await validate_agent_stages(body, request)
+        await validate_agent_connection(customer_id, body, request)
+        await validate_agent_knowledge(customer_id, body, request)
+        await validate_agent_mcp(customer_id, body, request)
+        return await asyncio.to_thread(request.app.state.agents.save, customer_id, body.model_dump())
+    except (ValueError, SchemaError, sqlite3.IntegrityError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.put("/customers/{customer_id}/agents/{agent_id}")
+async def update_agent(customer_id: str, agent_id: UUID, body: AgentBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    try:
+        body = await validate_agent_stages(body, request)
+        await validate_agent_connection(customer_id, body, request)
+        await validate_agent_knowledge(customer_id, body, request)
+        await validate_agent_mcp(customer_id, body, request)
+        return await asyncio.to_thread(request.app.state.agents.save, customer_id, body.model_dump(), str(agent_id))
+    except LookupError as exc:
+        raise HTTPException(404, "Agent not found") from exc
+    except (ValueError, SchemaError, sqlite3.IntegrityError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/customers/{customer_id}/agents/{agent_id}")
+async def delete_agent(customer_id: str, agent_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    deleted = await asyncio.to_thread(request.app.state.agents.delete, customer_id, str(agent_id))
+    if not deleted:
+        raise HTTPException(404, "Agent not found")
+    return {"deleted": True}
+
+
+@app.put("/customers/{customer_id}/postcall-config")
+async def configure_postcall(customer_id: str, body: PostCallBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    try:
+        config = await asyncio.to_thread(
+            request.app.state.postcall.configure_customer, customer_id, body.prompt,
+            body.output_schema, body.criteria, body.enabled, body.post_call_webhook_url,
+            body.post_call_webhook_token_env, body.post_call_mcp_servers,
+        )
+    except (ValueError, SchemaError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return asdict(config)
+
+
+@app.get("/customers/{customer_id}/postcall-config")
+async def get_postcall_config(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    config = await asyncio.to_thread(request.app.state.postcall.get_config, customer_id)
+    return asdict(config) if config else {"customer_id": customer_id, "enabled": False}
+
+
+@app.get("/customers/{customer_id}/calls/{session_id}")
+async def customer_call(customer_id: str, session_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "overview", "call_history", "usage", "inbound", "outbound")
+    return await call_detail(session_id, request, customer_id)
+
+
+@app.get("/customers/{customer_id}/calls")
+async def customer_calls(customer_id: str, request: Request, limit: int = Query(50, ge=1, le=100),
+                         offset: int = Query(0, ge=0), direction: str | None = Query(default=None)) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "overview", "call_history", "usage", "inbound", "outbound")
+    if direction not in {None, "inbound", "outbound", "direct"}:
+        raise HTTPException(422, "Direction must be inbound, outbound, or direct")
+    records = await asyncio.to_thread(
+        request.app.state.store.list_customer_calls, customer_id, limit, offset, direction,
+    )
+    return {"calls": [await call_detail(UUID(record.session_id), request, customer_id) for record in records]}
+
+
+@app.get("/customers/{customer_id}/calls/{session_id}/recording")
+async def customer_recording(customer_id: str, session_id: UUID, request: Request) -> Response:
+    require_customer(customer_id, request)
+    require_any_feature(request, "overview", "call_history", "usage", "inbound", "outbound")
+    return await retrieve_recording(session_id, request, customer_id)
+
+
+@app.get("/customers/{customer_id}/calls/{session_id}/transcript")
+async def customer_transcript(customer_id: str, session_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "call_history", "agents")
+    store: PostCallStore = request.app.state.postcall
+    session = await asyncio.to_thread(store.get_session, customer_id, str(session_id))
+    if session is None:
+        raise HTTPException(404)
+    entries = await asyncio.to_thread(store.get_transcript, customer_id, str(session_id))
+    return {"entries": [asdict(entry) for entry in entries], "finished_at": session.finished_at,
+            "capture_error": session.capture_error}
+
+
+@app.get("/customers/{customer_id}/calls/{session_id}/postcall")
+async def customer_postcall(customer_id: str, session_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_any_feature(request, "call_history", "agents")
+    store: PostCallStore = request.app.state.postcall
+    session = await asyncio.to_thread(store.get_session, customer_id, str(session_id))
+    if session is None:
+        raise HTTPException(404)
+    job = await asyncio.to_thread(store.get_job, customer_id, str(session_id))
+    if job is None:
+        if not session.config.post_call_webhook_url:
+            webhook_status = "not_configured"
+        elif not session.config.enabled:
+            webhook_status = "not_sent_analysis_disabled"
+        elif session.capture_error:
+            webhook_status = "not_sent_capture_error"
+        else:
+            webhook_status = "waiting_for_evaluation"
+        return {
+            "status": "disabled" if not session.config.enabled else "unavailable" if session.capture_error else "waiting",
+            "webhook": {"status": webhook_status, "attempts": 0, "error_code": None, "delivered_at": None},
+        }
+    webhook = await asyncio.to_thread(store.get_webhook_status, customer_id, str(session_id))
+    return {
+        "job_id": job.job_id, "status": job.status, "result": job.result,
+        "error_code": job.error_code, "config_version": job.config.version,
+        "webhook": webhook,
+    }
+
+
+async def media_record(socket: WebSocket, session_id: UUID, ticket: str, channel: str) -> CallRecord | None:
+    state = socket.app.state
+    sid = str(session_id)
+    if not hmac.compare_digest(ticket.encode(), state.settings.ticket(sid).encode()):
+        await socket.close(code=1008)
+        return None
+    record = await asyncio.to_thread(state.store.get, sid)
+    max_ticket_age = 45 if record is not None and record.channel in {"web", "mobile"} else 120
+    if (record is None or record.state != "answered"
+            or not ticket_valid(record.answered_observed_at, max_ticket_age)
+            or (record.channel == "telephony") != (channel == "telephony")):
+        await socket.close(code=1008)
+        return None
+    return record
+
+
+@app.websocket(MEDIA_PATH + "/{provider_id}/{session_id}/{ticket}")
+@app.websocket(LEGACY_MEDIA_PATH + "/{session_id}/{ticket}")
+async def call_media(
+    socket: WebSocket, session_id: UUID, ticket: str, provider_id: str = VOBIZ_PROVIDER,
+) -> None:
+    await refresh_directory(socket.app.state)
+    record = await media_record(socket, session_id, ticket, "telephony")
+    if record is None:
+        return
+    state = socket.app.state
+    binding = state.directory.numbers.get(record.number_id)
+    provider = get_telephony_provider(provider_id)
+    if (binding is None or binding.customer.customer_id != record.customer_id
+            or binding.account.scope != record.provider or binding.account.capacity.provider != provider_id
+            or provider is None or provider.inbound_factory is None):
+        await socket.close(code=1008)
+        return
+    adapter = inbound_adapter(binding.account)
+
+    async def attach() -> tuple[str, MediaAdapter]:
+        def report(event: str, **fields: object) -> None:
+            log_event(event, session_id=record.session_id, **fields)
+
+        with span("voice.telephony.media.negotiate", {"voice.provider": provider_id}):
+            connection = await adapter.connect_media(socket, on_event=report)
+        if not await asyncio.to_thread(
+            state.store.attach_stream, record.session_id, record.provider, connection.call_id, connection.stream_id,
+        ):
+            raise ProtocolError("carrier_stream_attachment_rejected")
+        log_event(
+            "carrier_media_connected", session_id=record.session_id,
+            codec=connection.encoding or "unknown", sample_rate=connection.sample_rate or 0,
+            provider=provider_id,
+        )
+        return connection.stream_id, connection.media
+
+    await run_media(socket, record, binding.route(state.settings.runtime_provider), attach)
+
+
+@app.websocket("/media/direct/{session_id}/{ticket}")
+async def direct_media(socket: WebSocket, session_id: UUID, ticket: str) -> None:
+    await refresh_directory(socket.app.state)
+    record = await media_record(socket, session_id, ticket, "direct")
+    if record is None:
+        return
+    state = socket.app.state
+    if record.websocket_profile_id:
+        websocket_profile = await asyncio.to_thread(
+            state.provider_profiles.get, record.customer_id, record.websocket_profile_id,
+        )
+        rejection = websocket_security_rejection(websocket_profile, socket) if websocket_profile else "profile_unavailable"
+        if rejection:
+            log_event("websocket_security_rejected", profile_id=record.websocket_profile_id, reason=rejection)
+            count("voice.websocket.security.rejections", attributes={"voice.reason": rejection})
+            await socket.close(code=1008, reason="WebSocket security policy denied this connection")
+            return
+    if record.customer_id not in state.directory.customers:
+        await socket.close(code=1008)
+        return
+    transcript_session = await asyncio.to_thread(state.postcall.get_session, record.customer_id, str(session_id))
+    profile = transcript_session.agent_snapshot if transcript_session else None
+    route = state.directory.direct_route(record.customer_id, record.channel, state.settings.runtime_provider)
+
+    async def attach() -> tuple[str, MediaAdapter]:
+        stream_id = str(uuid4())
+        if not await asyncio.to_thread(state.store.attach_stream, record.session_id, record.provider,
+                                       record.provider_call_id, stream_id):
+            raise ProtocolError("direct_stream_attachment_rejected")
+        log_event("direct_media_connected", session_id=record.session_id, channel=record.channel)
+        return stream_id, DirectMedia(socket)
+
+    instructions = None
+    if profile:
+        languages = profile.get("languages") or [profile["language"]]
+        language_instruction = (
+            f"Respond in {languages[0]} unless the caller requests another language."
+            if len(languages) == 1 else
+            f"Support these languages: {', '.join(languages)}. Match the caller's language when possible."
+        )
+        instructions = f"{language_instruction}\n\n{profile['live_prompt']}"
+    await run_media(socket, record, route, attach, instructions=instructions)
+
+
+async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, attach,
+                    instructions: str | None = None) -> None:
+    started = time.monotonic()
+    provider = route.account.provider if route.account else "direct"
+    attributes = {
+        "voice.session.id": record.session_id,
+        "voice.channel": record.channel,
+        "voice.provider": provider,
+        "voice.runtime": route.runtime,
+    }
+    try:
+        with span("voice.media.session", attributes):
+            await _run_media(socket, record, route, attach, instructions)
+    except BaseException as exc:
+        outcome = "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
+        count("voice.media.sessions", attributes={"voice.channel": record.channel,
+                                                    "voice.provider": provider, "voice.outcome": outcome})
+        observe("voice.media.duration", max(0, (time.monotonic() - started) * 1000),
+                attributes={"voice.channel": record.channel, "voice.provider": provider,
+                            "voice.outcome": outcome})
+        raise
+    else:
+        count("voice.media.sessions", attributes={"voice.channel": record.channel,
+                                                    "voice.provider": provider, "voice.outcome": "ended"})
+        observe("voice.media.duration", max(0, (time.monotonic() - started) * 1000),
+                attributes={"voice.channel": record.channel, "voice.provider": provider,
+                            "voice.outcome": "ended"})
+
+
+async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, attach,
+                     instructions: str | None = None) -> None:
+    state = socket.app.state
+    settings: Settings = state.settings
+    store: CallStore = state.store
+    postcall: PostCallStore = state.postcall
+    sid = record.session_id
+    recording = await asyncio.to_thread(store.get_recording, sid)
+    capacity: CallCapacity = state.capacity
+    if not await capacity_call(capacity, "activate", sid, route):
+        log_event("media_reservation_unavailable", session_id=sid)
+        await socket.close(code=1013)
+        return
+
+    accepted = False
+    stream_id = None
+    reason = "bridge_failed"
+    recorder: PlatformRecording | None = None
+    transcript: TranscriptCapture | None = None
+    normal_close = "carrier_media_closed" if record.channel == "telephony" else "client_media_closed"
+    try:
+        await socket.accept()
+        accepted = True
+        stream_id, media = await attach()
+        if isinstance(media, DirectMedia):
+            # Browser/mobile can provide an optional W3C trace context in the
+            # first control frame. It is used as a span link only.
+            await media.prepare_trace_context()
+        await asyncio.to_thread(postcall.start_session, record.customer_id, sid)
+
+        def report(event: str, **fields: object) -> None:
+            log_event(event, session_id=sid, **fields)
+            stage = (
+                "stt" if "transcription" in event or event == "input_audio_buffer.speech_stopped"
+                else "tts" if "output_audio" in event
+                else "session"
+            )
+            count("voice.runtime.stage.events", attributes={
+                "voice.stage": stage, "voice.runtime": route.runtime,
+                "voice.provider": route.account.provider if route.account else "direct",
+            })
+
+        with span("voice.runtime.connection", {
+            "voice.session.id": sid, "voice.runtime": route.runtime,
+            "voice.provider": route.account.provider if route.account else "direct",
+        }):
+            async with connect(
+                settings.runtime_url, open_timeout=4, close_timeout=1, max_size=512_000,
+                max_queue=8, ping_interval=15, ping_timeout=10, compression=None, proxy=None,
+            ) as upstream:
+                factory = runtime_provider(route.runtime).runtime_factory
+                runtime = factory(upstream, on_event=report)
+                configure_started = time.monotonic()
+                with span("voice.runtime.configure", {"voice.session.id": sid, "voice.runtime": route.runtime}):
+                    async with asyncio.timeout(4):
+                        await runtime.configure(instructions or settings.instructions)
+                observe("voice.runtime.configure.duration", max(0, (time.monotonic() - configure_started) * 1000),
+                        attributes={"voice.runtime": route.runtime})
+                log_event("agent_ready", session_id=sid)
+                state.live_events.publish(record.customer_id, "call.media_connected", sid)
+                transcript = TranscriptCapture(postcall, record.customer_id, sid)
+                if recording.mode == "platform":
+                    await asyncio.to_thread(store.platform_recording_status, sid, "recording")
+                    recorder = PlatformRecording(recording_path(settings.recording_directory, sid), settings.max_call_seconds)
+                try:
+                    async with asyncio.timeout(settings.max_call_seconds):
+                        reason = await Bridge(
+                            sid, media, runtime, capture=recorder.capture if recorder else None,
+                            transcript=transcript.capture,
+                            trace_links=[media.trace_link] if isinstance(media, DirectMedia) and media.trace_link else None,
+                            channel=record.channel,
+                            provider=route.account.provider if route.account else "direct",
+                        ).run()
+                        if reason == "media_closed":
+                            reason = normal_close
+                except TimeoutError:
+                    reason = "session_time_limit"
+    except (WebSocketDisconnect, MediaClosed):
+        reason = normal_close
+    except ProtocolError as exc:
+        reason = str(exc)
+    except (TimeoutError, OSError, WebSocketException):
+        reason = "connection_or_setup_failed"
+    except asyncio.CancelledError:
+        reason = "server_shutdown"
+        raise
+    finally:
+        try:
+            log_event("media_session_ended", session_id=sid, reason=reason)
+            if stream_id:
+                await asyncio.to_thread(store.close_stream, sid, stream_id, reason)
+                state.live_events.publish(record.customer_id, "call.media_closed", sid)
+            if record.channel != "telephony":
+                await asyncio.to_thread(
+                    store.observe_hangup, record.provider, record.provider_call_id, customer_id=record.customer_id,
+                    number_id=None, channel=record.channel,
+                    outcome="completed" if reason == normal_close else "failed",
+                )
+        finally:
+            try:
+                if accepted:
+                    try:
+                        async with asyncio.timeout(1):
+                            await socket.close(code=1000 if reason == normal_close else 1011)
+                    except (RuntimeError, WebSocketDisconnect, TimeoutError, OSError):
+                        pass
+            finally:
+                if record.channel == "telephony" and (stream_id or record.outbound_job_id):
+                    async with state.admission_lock:
+                        latest = await asyncio.to_thread(store.get, sid)
+                        if latest and not latest.hangup_observed_at:
+                            await capacity_call(capacity, "media_closed", sid)
+                        else:
+                            await capacity_call(capacity, "release", sid)
+                else:
+                    await capacity_call(capacity, "release", sid)
+                transcript_failure = await transcript.finish() if transcript else "runtime_unavailable"
+                if stream_id or record.channel != "telephony":
+                    await finish_postcall_session(state, record.customer_id, sid, transcript_failure)
+                    if transcript_failure:
+                        log_event("transcript_capture_failed", session_id=sid, reason=transcript_failure)
+                if recording.mode == "platform":
+                    with span("voice.recording.finalize", {"voice.session.id": sid, "voice.recording.mode": "platform"}):
+                        recording_started = time.monotonic()
+                        duration_ms, failure = await recorder.finish() if recorder else (None, "media_unavailable")
+                        storage_key = None
+                        if failure is None and state.recording_storage is not None:
+                            path = recording_path(settings.recording_directory, sid)
+                            try:
+                                with span("voice.recording.upload", {"voice.session.id": sid, "voice.storage": "gcs"}):
+                                    storage_key = await asyncio.to_thread(state.recording_storage.publish, sid, path)
+                            except Exception as exc:
+                                failure = "object_storage_error"
+                                log_event("platform_recording_upload_failed", session_id=sid,
+                                          error_type=type(exc).__name__)
+                        observe("voice.recording.finalize.duration", max(0, (time.monotonic() - recording_started) * 1000),
+                                attributes={"voice.recording.mode": "platform", "voice.outcome": "failed" if failure else "ready"})
+                    status = "failed" if failure else "ready"
+                    await asyncio.to_thread(
+                        store.platform_recording_status, sid, status, duration_ms, failure, storage_key,
+                    )
+                    if storage_key is not None:
+                        try:
+                            await asyncio.to_thread(recording_path(settings.recording_directory, sid).unlink,
+                                                    missing_ok=True)
+                        except OSError as exc:
+                            log_event("platform_recording_local_cleanup_failed", session_id=sid,
+                                      error_type=type(exc).__name__)
+                    log_event("platform_recording_finished", session_id=sid, status=status, failure=failure)

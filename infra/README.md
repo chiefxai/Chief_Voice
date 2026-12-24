@@ -1,0 +1,70 @@
+# ChiefVoice environments and deployment
+
+For the operator checklist covering credential sources, exact per-environment files, DNS, and Vercel variables, see [Deployment guide: dev and prod](DEPLOYMENT_GUIDE.md).
+
+ChiefVoice uses two independently deployed environments:
+
+| Environment | Frontend | API Gateway / REST API | WebSocket endpoint |
+| --- | --- | --- | --- |
+| Dev | `https://dev.voice.elvoryx.in` | `https://api.dev.voice.elvoryx.in` | `https://media.dev.voice.elvoryx.in` |
+| Prod | `https://voice.elvoryx.in` | `https://api.voice.elvoryx.in` | `https://media.voice.elvoryx.in` |
+
+Each GCP environment gets its own project, network, two Cloud Run services, Cloud Tasks queue, Postgres/Redis VM, recording bucket, secrets, and Terraform state. The default region is Mumbai (`asia-south1`); the database VM defaults to `asia-south1-a`, 2 vCPU, 4 GB RAM, and a 50 GB disk. The dev environment has its own cookie domain (`.dev.voice.elvoryx.in`) and Redis namespace.
+
+## Runtime topology
+
+- **REST API Cloud Run service** serves browser HTTP requests and telephony callbacks. The API Gateway and HTTPS load balancer route the `api.*` host to this service. The service also exposes the authenticated internal Cloud Tasks handler.
+- **Media Cloud Run service** accepts Vobiz and direct-call WebSockets, plus the customer live-event WebSocket. The `media.*` host maps directly to this service because API Gateway does not proxy WebSocket upgrades.
+- **Cloud Tasks** invokes the REST API task handler with a Cloud Run OIDC identity to evaluate completed post-call sessions. The durable job table is the source of truth; the API dispatcher recovers task enqueue failures.
+- **Postgres and Redis** share the private VM. Both Cloud Run services use the same database and Redis secrets. Redis backs call capacity and cross-service live-event fanout.
+
+Both Cloud Run services use the same image with `VOICE_SERVICE_ROLE=api` or `media`. The role gate restricts API instances to HTTP and media instances to health checks and the approved WebSocket paths. A PostgreSQL advisory lock serializes store initialization while either service runs schema migrations.
+
+The existing Vercel project `chief-voice` owns the production hostname `voice.elvoryx.in`. Create a second Vercel project for dev, rooted at `frontend`, and assign `dev.voice.elvoryx.in` to it. The project names do not have to match the GCP project IDs.
+
+## One-time setup
+
+1. Create separate GCP projects for dev and prod, enable billing, and authenticate `gcloud` as an identity that can deploy the stack.
+2. Create a protected, versioned GCS Terraform state bucket for each environment. Set `TF_STATE_BUCKET_DEV` and `TF_STATE_BUCKET_PROD` to those bucket names when deploying. Keep the buckets in a controlled project and grant state access only to the deployment identities that need each environment. Terraform state contains generated database, Redis, provider-encryption, and recording HMAC credentials.
+3. Create DNS records for `voice.elvoryx.in` and `dev.voice.elvoryx.in` to the respective Vercel projects. Terraform outputs the API Gateway load balancer address and the Cloud Run media domain records; add the corresponding `api.*` and `media.*` DNS records after the GCP apply.
+4. Copy `infra/environments/dev.tfvars.example` to `infra/environments/dev.tfvars` and `prod.tfvars.example` to `prod.tfvars`. Fill in the project IDs, globally unique recording bucket names, speech runtime URLs, and admin emails. Actual tfvars files are ignored by Git.
+
+Use a different GCP project and state bucket per environment. This also prevents a dev apply from sharing state or production credentials. `infra/deploy.sh` only accepts `dev` or `prod` and uses a distinct state prefix (`chiefvoice/dev` or `chiefvoice/prod`) in the selected bucket.
+
+## Deploy the backend
+
+From the repository root, set the state bucket variables and deploy one environment at a time:
+
+```sh
+export TF_STATE_BUCKET_DEV=your-dev-state-bucket
+export TF_STATE_BUCKET_PROD=your-prod-state-bucket
+./infra/deploy.sh dev
+```
+
+Inspect and approve both Terraform plans. After dev is ready, deploy prod with `./infra/deploy.sh prod`. The script initializes the matching remote state, creates required Google APIs and Artifact Registry, builds the backend image, and applies the Cloud Run, VM, private networking, Secret Manager, recording storage, API Gateway, load balancer, and media domain mapping resources.
+
+Cloud Run can scale the API and media roles independently. PostgreSQL and Redis share a single VM as requested. They are not a highly available database tier; configure encrypted off-VM backups and validate restore before storing customer data.
+
+## Deploy the frontend
+
+Set these Vercel build environment variables for each environment. Values must match the environment endpoints exactly; the Vercel build fails if they are missing or cross-wired.
+
+| Variable | Dev value | Prod value |
+| --- | --- | --- |
+| `VITE_DEPLOY_ENV` | `dev` | `prod` |
+| `VITE_API_BASE_URL` | `https://api.dev.voice.elvoryx.in` | `https://api.voice.elvoryx.in` |
+| `VITE_WEBSOCKET_BASE_URL` | `https://media.dev.voice.elvoryx.in` | `https://media.voice.elvoryx.in` |
+
+Deploy dev from its Vercel project and verify login, API access, WebSocket calls, recordings, and provider callbacks before promoting a release to prod. The frontend calls the configured API origin directly, so API CORS must allow the exact frontend origin set in the matching tfvars file. Do not use the old production-only `/api` rewrite for dev traffic.
+
+## Authentication rollout boundary
+
+The only implemented backend auth provider is local email/password auth. It is suitable for a private development environment but is not a customer-ready production identity integration. Keycloak/Cognito adapters, verified/invited registration, account recovery, and login/registration rate limiting are not implemented. Keep the prod frontend private and do not onboard customers until the production identity provider and onboarding policy are in place. The Terraform currently sets `VOICE_AUTH_PROVIDER=local` for both environments.
+
+## Storage and operations
+
+- Recordings use private Google Cloud Storage with uniform bucket-level access, public access prevention, and versioning. Set a lifecycle/retention policy that matches the recording policy before customer calls.
+- GCS HMAC credentials are created for the app's S3-compatible recording adapter and stored in Secret Manager. State snapshots and backups must be protected like credentials.
+- Workspace-owned Vobiz credentials are encrypted with a stable provider-credential key in Secret Manager. Keep that key and Terraform state protected; changing the key without re-encrypting stored credentials makes them unreadable.
+- The media Cloud Run service is publicly invokable for browser WebSocket sessions. App sessions still enforce user and workspace permissions; API Gateway is an HTTP routing layer, not an authentication perimeter. The REST service is also currently public-invoker so API Gateway can reach it; application authentication remains required for customer routes.
+- PostgreSQL and Redis are on the same private VM. Terraform does not configure automated database backups, point-in-time recovery, or HA.

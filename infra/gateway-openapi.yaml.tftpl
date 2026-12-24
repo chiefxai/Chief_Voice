@@ -1,0 +1,24 @@
+swagger: "2.0"
+info:
+  title: ChiefVoice HTTP API
+  description: HTTP API routed through API Gateway to the ChiefVoice Cloud Run service.
+  version: "1.0.0"
+host: ${api_domain}
+schemes:
+  - https
+x-google-allow: all
+x-google-endpoints:
+  - name: ${api_domain}
+    allowCors: true
+x-google-backend:
+  address: ${backend_url}
+  disable_auth: true
+  deadline: 600
+  path_translation: APPEND_PATH_TO_ADDRESS
+paths:
+  /:
+    get:
+      operationId: healthRoot
+      responses:
+        "200":
+          description: Backend health response.

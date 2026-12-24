@@ -1,0 +1,187 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Activity, AudioLines, Cable, Mic, Phone, Radio, Sparkles } from 'lucide-react';
+import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material';
+import { addPlatformModel, errorMessage, getPlatformCatalog, retirePlatformModel, saveLangChainCapabilities,
+  setPlatformModelDefault, type PlatformAgentCapabilities, type PlatformCatalog, type PlatformCatalogAgent,
+  type PlatformStage, type PlatformStageProvider, type PlatformTelephonyProvider } from './api';
+import { LoadingState } from './LoadingState';
+import { useToast } from './ToastProvider';
+
+export type PlatformCatalogCategory = 'Agents' | 'LLM' | 'STT' | 'TTS' | 'Telephony';
+
+const descriptions: Record<PlatformCatalogCategory, string> = {
+  Agents: 'Voice runtimes and post-call agent engines registered with the platform.',
+  LLM: 'Language model providers and IDs. Set defaults and migrate agents before retiring a model.',
+  STT: 'Speech recognition providers and IDs. Set defaults and migrate agents before retiring a model.',
+  TTS: 'Speech synthesis providers and IDs. Set defaults and migrate agents before retiring a model.',
+  Telephony: 'Carrier integrations and supported calling capabilities.',
+};
+const icons = { Agents: Sparkles, LLM: Activity, STT: Mic, TTS: AudioLines, Telephony: Phone };
+
+export default function PlatformCatalogPage({ category }: { category: PlatformCatalogCategory }) {
+  const client = useQueryClient();
+  const notify = useToast();
+  const query = useQuery({ queryKey: ['platform-catalog'], queryFn: getPlatformCatalog });
+  const updateCapabilities = useMutation({
+    mutationFn: saveLangChainCapabilities,
+    onSuccess: capabilities => {
+      client.setQueryData<PlatformCatalog>(['platform-catalog'], current => current ? {
+        ...current,
+        agents: current.agents.map(agent => agent.id === 'langchain' ? { ...agent, capabilities } : agent),
+      } : current);
+      notify('LangChain capabilities updated.', 'success');
+    },
+    onError: error => notify(errorMessage(error), 'error'),
+  });
+  const Icon = icons[category];
+  const entries = category === 'Agents' ? query.data?.agents : query.data?.[category.toLowerCase() as 'llm' | 'stt' | 'tts' | 'telephony'];
+
+  return <div className="platform-admin-page platform-catalog-page">
+    <div className="platform-admin-page-heading">
+      <div><span className="eyebrow">Platform catalog</span>
+        <Typography component="h1">{category}</Typography>
+        <Typography variant="body2" color="text.secondary">{descriptions[category]}</Typography>
+      </div>
+      <span className="platform-admin-heading-icon"><Icon size={20} /></span>
+    </div>
+    {query.isError && <Alert severity="error">Could not load the platform catalog. {errorMessage(query.error)}</Alert>}
+    {query.isPending ? <LoadingState label={`Loading ${category.toLowerCase()} catalog…`} variant="page" /> : <>
+      <div className="platform-catalog-grid">
+        {(entries || []).map(entry => category === 'Telephony'
+          ? <TelephonyCard key={entry.id} provider={entry as PlatformTelephonyProvider} />
+          : <StageCard key={entry.id} provider={entry as PlatformCatalogAgent & PlatformStageProvider} category={category}
+              capabilitiesUpdating={updateCapabilities.isPending}
+              onCapabilitiesChange={next => updateCapabilities.mutate(next)} />)}
+      </div>
+      {!entries?.length && <Paper className="platform-admin-panel platform-catalog-empty" elevation={0}>
+        <Cable size={22} /><strong>No {category.toLowerCase()} integrations registered</strong>
+        <span>Register an integration in the backend provider catalog to make it available here.</span>
+      </Paper>}
+      <div className="platform-catalog-note"><Radio size={15} /> Provider integrations are registered by the backend. Pricing is configured separately under Pricing.</div>
+    </>}
+  </div>;
+}
+
+function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesChange }: {
+  provider: PlatformCatalogAgent & PlatformStageProvider;
+  category: PlatformCatalogCategory;
+  capabilitiesUpdating: boolean;
+  onCapabilitiesChange?: (capabilities: PlatformAgentCapabilities) => void;
+}) {
+  const client = useQueryClient();
+  const notify = useToast();
+  const stage: PlatformStage | null = category === 'STT' || category === 'TTS' || category === 'LLM'
+    ? category.toLowerCase() as PlatformStage : null;
+  const [newModelId, setNewModelId] = useState('');
+  const [retiringModel, setRetiringModel] = useState('');
+  const [replacementModelId, setReplacementModelId] = useState('');
+  const invalidate = () => client.invalidateQueries({ queryKey: ['platform-catalog'] });
+  const addModel = useMutation({
+    mutationFn: (modelId: string) => addPlatformModel(stage!, provider.id, modelId),
+    onSuccess: async () => { setNewModelId(''); await invalidate(); notify('Model registered.', 'success'); },
+    onError: error => notify(errorMessage(error), 'error'),
+  });
+  const setDefault = useMutation({
+    mutationFn: (modelId: string) => setPlatformModelDefault(stage!, provider.id, modelId),
+    onSuccess: async () => { await invalidate(); notify('Default model updated.', 'success'); },
+    onError: error => notify(errorMessage(error), 'error'),
+  });
+  const retire = useMutation({
+    mutationFn: () => retirePlatformModel(stage!, provider.id, retiringModel, replacementModelId),
+    onSuccess: async result => {
+      setRetiringModel(''); setReplacementModelId(''); await invalidate();
+      notify(`Model retired. Updated ${result.migrated_agents} agents and ${result.migrated_queued_evaluations} queued evaluations.`, 'success');
+    },
+    onError: error => notify(errorMessage(error), 'error'),
+  });
+  const capabilities = provider.capabilities || { mcp_tools: true, knowledge_base_context: true };
+  const isLangChain = category === 'Agents' && provider.id === 'langchain';
+  const modelDetails = provider.model_details || [];
+  const activeReplacementOptions = provider.models.filter(model => model !== retiringModel);
+  return <Paper className="platform-catalog-card" elevation={0}>
+    <div className="platform-catalog-card-top"><span className="platform-catalog-provider-icon">{category === 'Agents' ? <Sparkles size={18} /> : <Activity size={18} />}</span>
+      <Chip size="small" label={provider.kind || category} /></div>
+    <Typography component="h2">{provider.label}</Typography>
+    <span className="platform-catalog-id">{provider.id}</span>
+    {stage && <div className="platform-model-admin">
+      <div className="platform-model-admin-heading"><small>Models</small><span>{provider.models.length} active</span></div>
+      <div className="platform-model-admin-list">
+        {modelDetails.filter(model => model.active).map(model => <div className="platform-model-row" key={model.id}>
+          <div className="platform-model-name"><strong>{model.id}</strong>
+            <span>{model.usage_count} agent {model.usage_count === 1 ? 'assignment' : 'assignments'}</span></div>
+          <div className="platform-model-actions">
+            {model.default ? <Chip size="small" label="Default" /> : <Button size="small" onClick={() => setDefault.mutate(model.id)}
+              disabled={setDefault.isPending || retire.isPending}>Make default</Button>}
+            <Button size="small" color="inherit" onClick={() => { setRetiringModel(model.id); setReplacementModelId(activeReplacementOptions[0] || ''); }}
+              disabled={provider.models.length <= 1 || addModel.isPending || setDefault.isPending || retire.isPending}>Retire</Button>
+          </div>
+        </div>)}
+      </div>
+      <div className="platform-model-add-row">
+        <TextField size="small" label="New model ID" value={newModelId}
+          onChange={event => setNewModelId(event.target.value)} onKeyDown={event => {
+            if (event.key === 'Enter' && newModelId.trim()) { event.preventDefault(); addModel.mutate(newModelId.trim()); }
+          }} />
+        <Button variant="outlined" size="small" onClick={() => addModel.mutate(newModelId.trim())}
+          disabled={!newModelId.trim() || addModel.isPending}>Add model</Button>
+      </div>
+      {modelDetails.some(model => !model.active) && <div className="platform-model-retired-list">
+        <small>Retired models</small>{modelDetails.filter(model => !model.active).map(model =>
+          <div key={model.id}><span>{model.id}</span><span>Replaced by {model.replacement_model_id || 'another model'} · {model.migrated_count || 0} references moved</span></div>)}
+      </div>}
+      <div className="platform-model-note">Defaults affect new configurations. Retiring a model first moves saved agents and queued evaluations to an active replacement.</div>
+      <Dialog open={Boolean(retiringModel)} onClose={() => !retire.isPending && setRetiringModel('')} fullWidth maxWidth="xs">
+        <DialogTitle>Swap and retire model</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Existing agent assignments will move to the replacement before {retiringModel} is hidden from new configurations.
+          </Typography>
+          <TextField select fullWidth label="Replacement model" value={replacementModelId}
+            onChange={event => setReplacementModelId(event.target.value)}>
+            {activeReplacementOptions.map(model => <MenuItem key={model} value={model}>{model}{model === provider.default_model ? ' · default' : ''}</MenuItem>)}
+          </TextField>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+            {modelDetails.find(model => model.id === retiringModel)?.usage_count || 0} saved agent assignments will be migrated. Queued post-call evaluations are migrated too.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRetiringModel('')} disabled={retire.isPending}>Cancel</Button>
+          <Button variant="contained" color="primary" onClick={() => retire.mutate()}
+            disabled={!replacementModelId || retire.isPending}>Swap and retire</Button>
+        </DialogActions>
+      </Dialog>
+    </div>}
+    {!stage && provider.models?.length > 0 && <div className="platform-catalog-models">
+      <small>Models</small><div>{provider.models.map(model => <Chip key={model} size="small" variant="outlined" label={model} />)}</div>
+    </div>}
+    {isLangChain && onCapabilitiesChange && <div className="platform-agent-capabilities">
+      <small>Post-call capabilities</small>
+      <div className="platform-agent-capability-row">
+        <div><strong>MCP tools</strong><span>Allow LangChain agents to call configured MCP servers.</span></div>
+        <Switch size="small" checked={capabilities.mcp_tools} disabled={capabilitiesUpdating}
+          onChange={(_, enabled) => onCapabilitiesChange({ ...capabilities, mcp_tools: enabled })}
+          inputProps={{ 'aria-label': `${capabilities.mcp_tools ? 'Disable' : 'Enable'} LangChain MCP tools` }} />
+      </div>
+      <div className="platform-agent-capability-row">
+        <div><strong>Knowledge base context</strong><span>Include selected knowledge bases in post-call evaluation.</span></div>
+        <Switch size="small" checked={capabilities.knowledge_base_context} disabled={capabilitiesUpdating}
+          onChange={(_, enabled) => onCapabilitiesChange({ ...capabilities, knowledge_base_context: enabled })}
+          inputProps={{ 'aria-label': `${capabilities.knowledge_base_context ? 'Disable' : 'Enable'} LangChain knowledge base context` }} />
+      </div>
+    </div>}
+  </Paper>;
+}
+
+function TelephonyCard({ provider }: { provider: PlatformTelephonyProvider }) {
+  const capabilities = [provider.inbound && 'Inbound', provider.outbound && 'Outbound',
+    provider.account_details && 'Account details', provider.provider_recording && 'Provider recording']
+    .filter((item): item is string => Boolean(item));
+  return <Paper className="platform-catalog-card" elevation={0}>
+    <div className="platform-catalog-card-top"><span className="platform-catalog-provider-icon"><Phone size={18} /></span>
+      <Chip size="small" label={provider.transports.join(', ') || 'Telephony'} /></div>
+    <Typography component="h2">{provider.label}</Typography>
+    <span className="platform-catalog-id">{provider.id}</span>
+    <div className="platform-catalog-models"><small>Capabilities</small><div>{capabilities.map(item => <Chip key={item} size="small" variant="outlined" label={item} />)}</div></div>
+  </Paper>;
+}

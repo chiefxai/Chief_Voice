@@ -1,0 +1,2 @@
+# Use infra/environments/dev.tfvars.example or prod.tfvars.example instead.
+# Keep each actual *.tfvars file out of source control.
