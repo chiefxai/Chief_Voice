@@ -1,5 +1,7 @@
 """Persistent workspace names created from the console."""
 
+from __future__ import annotations
+
 from contextlib import closing
 import sqlite3
 from .database import connect as db_connect, database_location, ensure_database_parent

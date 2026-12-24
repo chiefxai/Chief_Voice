@@ -1,5 +1,7 @@
 """Workspace-scoped knowledge collections and their uploaded source records."""
 
+from __future__ import annotations
+
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import http.client

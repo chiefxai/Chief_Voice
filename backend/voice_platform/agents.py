@@ -1,5 +1,7 @@
 """Workspace-scoped agent profiles used by live sessions and post-call analysis."""
 
+from __future__ import annotations
+
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import json

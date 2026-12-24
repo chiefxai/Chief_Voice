@@ -1,5 +1,7 @@
 """Workspace-scoped reusable MCP server registry."""
 
+from __future__ import annotations
+
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
