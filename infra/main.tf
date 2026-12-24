@@ -102,7 +102,9 @@ resource "random_password" "provider_credentials" {
 resource "google_secret_manager_secret" "database_password" {
   project   = var.project_id
   secret_id = "${local.name_prefix}-database-password"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
@@ -114,7 +116,9 @@ resource "google_secret_manager_secret_version" "database_password" {
 resource "google_secret_manager_secret" "redis_password" {
   project   = var.project_id
   secret_id = "${local.name_prefix}-redis-password"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
@@ -126,7 +130,9 @@ resource "google_secret_manager_secret_version" "redis_password" {
 resource "google_secret_manager_secret" "database_url" {
   project   = var.project_id
   secret_id = "${local.name_prefix}-database-url"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
@@ -139,7 +145,9 @@ resource "google_secret_manager_secret_version" "database_url" {
 resource "google_secret_manager_secret" "redis_url" {
   project   = var.project_id
   secret_id = "${local.name_prefix}-redis-url"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
@@ -152,7 +160,9 @@ resource "google_secret_manager_secret_version" "redis_url" {
 resource "google_secret_manager_secret" "media_secret" {
   project   = var.project_id
   secret_id = "${local.name_prefix}-media-secret"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
@@ -164,7 +174,9 @@ resource "google_secret_manager_secret_version" "media_secret" {
 resource "google_secret_manager_secret" "operator_token" {
   project   = var.project_id
   secret_id = "${local.name_prefix}-operator-token"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
@@ -176,7 +188,9 @@ resource "google_secret_manager_secret_version" "operator_token" {
 resource "google_secret_manager_secret" "provider_credential_key" {
   project   = var.project_id
   secret_id = "${local.name_prefix}-provider-credential-key"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
@@ -222,7 +236,9 @@ resource "google_storage_hmac_key" "recordings" {
 resource "google_secret_manager_secret" "gcs_hmac_access_id" {
   project   = var.project_id
   secret_id = "${local.name_prefix}-gcs-hmac-access-id"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
@@ -234,7 +250,9 @@ resource "google_secret_manager_secret_version" "gcs_hmac_access_id" {
 resource "google_secret_manager_secret" "gcs_hmac_secret" {
   project   = var.project_id
   secret_id = "${local.name_prefix}-gcs-hmac-secret"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
@@ -247,7 +265,9 @@ resource "google_secret_manager_secret" "vobiz_auth_token" {
   count     = var.vobiz_auth_token == "" ? 0 : 1
   project   = var.project_id
   secret_id = "${local.name_prefix}-vobiz-auth-token"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
