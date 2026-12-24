@@ -846,7 +846,6 @@ resource "google_compute_backend_service" "media" {
   name                  = "${local.name_prefix}-media-backend"
   protocol              = "HTTPS"
   load_balancing_scheme = "EXTERNAL_MANAGED"
-  timeout_sec           = 3600
   backend {
     group = google_compute_region_network_endpoint_group.media.id
   }
