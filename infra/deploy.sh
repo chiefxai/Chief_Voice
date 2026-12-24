@@ -107,26 +107,31 @@ gcloud builds submit "$ROOT_DIR/backend" \
   --tag "$IMAGE"
 
 # A failed Cloud Run create leaves an existing service marked tainted in the
-# GCS-backed Terraform state. Clear only that recovery marker before applying
-# the new image; otherwise Terraform tries to destroy a deletion-protected
-# service instead of updating it in place.
-for service_key in api media; do
-  service_address="google_cloud_run_v2_service.services[\"$service_key\"]"
-  if terraform -chdir="$TF_DIR" state list | grep -Fqx "$service_address"; then
-    set +e
-    untaint_output="$(terraform -chdir="$TF_DIR" untaint "$service_address" 2>&1)"
-    untaint_status=$?
-    set -e
-    if (( untaint_status == 0 )); then
-      printf '%s\n' "$untaint_output"
-    elif [[ "$untaint_output" == *"not tainted"* ]]; then
-      echo "$service_address is not tainted; continuing."
-    else
-      printf '%s\n' "$untaint_output" >&2
-      exit "$untaint_status"
-    fi
-  fi
-done
+# GCS-backed Terraform state. Read only the taint metadata, then clear those
+# recovery markers so Terraform updates the services in place. This preserves
+# deletion protection and avoids exposing state values in the workflow log.
+TAINTED_SERVICES="$(terraform -chdir="$TF_DIR" state pull | python3 -c '
+import json
+import sys
+
+state = json.load(sys.stdin)
+for resource in state.get("resources", []):
+    if resource.get("mode") != "managed" or resource.get("type") != "google_cloud_run_v2_service" or resource.get("name") != "services":
+        continue
+    for instance in resource.get("instances", []):
+        if instance.get("status") != "tainted":
+            continue
+        key = instance.get("index_key")
+        if isinstance(key, str) and key in {"api", "media"}:
+            print(f"google_cloud_run_v2_service.services[{json.dumps(key)}]")
+')"
+if [[ -n "$TAINTED_SERVICES" ]]; then
+  while IFS= read -r service_address; do
+    [[ -n "$service_address" ]] || continue
+    echo "Clearing failed-create recovery marker for $service_address."
+    terraform -chdir="$TF_DIR" untaint "$service_address"
+  done <<< "$TAINTED_SERVICES"
+fi
 
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
 
