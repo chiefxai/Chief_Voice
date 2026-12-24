@@ -127,6 +127,7 @@ jobs:
               "environment": "prod",
               "project_id": os.environ["GCP_PROJECT_ID"],
               "recording_gcs_bucket": os.environ["RECORDING_GCS_BUCKET"],
+              "terraform_deployer_email": os.environ["GCP_DEPLOY_SERVICE_ACCOUNT"],
               "super_admin_emails": emails,
               "frontend_origin": "https://voice.elvoryx.in",
               "api_domain": "api.voice.elvoryx.in",

@@ -116,6 +116,20 @@ resource "google_project_iam_member" "cloud_build_image_writer" {
   member  = "serviceAccount:${local.cloud_build_service_account}"
 }
 
+resource "google_project_iam_member" "terraform_deployer_secret_admin" {
+  count   = var.terraform_deployer_email != "" ? 1 : 0
+  project = var.project_id
+  role    = "roles/secretmanager.admin"
+  member  = "serviceAccount:${var.terraform_deployer_email}"
+}
+
+resource "google_project_iam_member" "terraform_deployer_artifactregistry_admin" {
+  count   = var.terraform_deployer_email != "" ? 1 : 0
+  project = var.project_id
+  role    = "roles/artifactregistry.admin"
+  member  = "serviceAccount:${var.terraform_deployer_email}"
+}
+
 resource "random_password" "database" {
   length  = 40
   special = false
@@ -241,12 +255,6 @@ resource "google_secret_manager_secret_version" "provider_credential_key" {
   secret_data = random_password.provider_credentials.result
 }
 
-resource "google_service_account" "recording_storage" {
-  project      = var.project_id
-  account_id   = "${local.name_prefix}-recordings"
-  display_name = "ChiefVoice recording object access"
-}
-
 resource "google_storage_bucket" "recordings" {
   count                       = var.create_recording_gcs_bucket ? 1 : 0
   project                     = var.project_id
@@ -265,42 +273,8 @@ resource "google_storage_bucket" "recordings" {
 resource "google_storage_bucket_iam_member" "recording_object_user" {
   bucket = local.recording_bucket
   role   = "roles/storage.objectUser"
-  member = "serviceAccount:${google_service_account.recording_storage.email}"
+  member = "serviceAccount:${google_service_account.api.email}"
   depends_on = [google_project_service.required]
-}
-
-resource "google_storage_hmac_key" "recordings" {
-  project               = var.project_id
-  service_account_email = google_service_account.recording_storage.email
-  depends_on            = [google_project_service.required]
-}
-
-resource "google_secret_manager_secret" "gcs_hmac_access_id" {
-  project   = var.project_id
-  secret_id = "${local.name_prefix}-gcs-hmac-access-id"
-  replication {
-    auto {}
-  }
-  depends_on = [google_project_service.required]
-}
-
-resource "google_secret_manager_secret_version" "gcs_hmac_access_id" {
-  secret      = google_secret_manager_secret.gcs_hmac_access_id.id
-  secret_data = google_storage_hmac_key.recordings.access_id
-}
-
-resource "google_secret_manager_secret" "gcs_hmac_secret" {
-  project   = var.project_id
-  secret_id = "${local.name_prefix}-gcs-hmac-secret"
-  replication {
-    auto {}
-  }
-  depends_on = [google_project_service.required]
-}
-
-resource "google_secret_manager_secret_version" "gcs_hmac_secret" {
-  secret      = google_secret_manager_secret.gcs_hmac_secret.id
-  secret_data = google_storage_hmac_key.recordings.secret
 }
 
 resource "google_secret_manager_secret" "vobiz_auth_token" {
@@ -389,8 +363,6 @@ resource "google_secret_manager_secret_iam_member" "api_secrets" {
     google_secret_manager_secret.media_secret.secret_id,
     google_secret_manager_secret.operator_token.secret_id,
     google_secret_manager_secret.provider_credential_key.secret_id,
-    google_secret_manager_secret.gcs_hmac_access_id.secret_id,
-    google_secret_manager_secret.gcs_hmac_secret.secret_id,
   ], local.vobiz_auth_token_configured ? [google_secret_manager_secret.vobiz_auth_token[0].secret_id] : []))
   project   = var.project_id
   secret_id = each.value
@@ -699,24 +671,6 @@ resource "google_cloud_run_v2_service" "services" {
         }
       }
       env {
-        name = "GCS_HMAC_ACCESS_ID"
-        value_source {
-          secret_key_ref {
-            secret  = google_secret_manager_secret.gcs_hmac_access_id.secret_id
-            version = "latest"
-          }
-        }
-      }
-      env {
-        name = "GCS_HMAC_SECRET"
-        value_source {
-          secret_key_ref {
-            secret  = google_secret_manager_secret.gcs_hmac_secret.secret_id
-            version = "latest"
-          }
-        }
-      }
-      env {
         name  = "VOICE_AUTH_COOKIE_DOMAIN"
         value = var.auth_cookie_domain
       }
@@ -828,8 +782,6 @@ resource "google_cloud_run_v2_service" "services" {
     google_secret_manager_secret_version.media_secret,
     google_secret_manager_secret_version.operator_token,
     google_secret_manager_secret_version.provider_credential_key,
-    google_secret_manager_secret_version.gcs_hmac_access_id,
-    google_secret_manager_secret_version.gcs_hmac_secret,
     google_compute_instance.database,
     google_storage_bucket_iam_member.recording_object_user,
   ]

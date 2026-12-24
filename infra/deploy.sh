@@ -58,6 +58,7 @@ if [[ -n "$OTHER_BUCKET" && "$OTHER_BUCKET" == "$STATE_BUCKET" ]]; then
 fi
 REGION="$(sed -n 's/^[[:space:]]*region[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$TFVARS" | head -n 1)"
 REGION="${REGION:-asia-south1}"
+TERRAFORM_DEPLOYER_EMAIL="$(sed -n 's/^[[:space:]]*terraform_deployer_email[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$TFVARS" | head -n 1)"
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
 if [[ -z "$PROJECT_NUMBER" ]]; then
   echo "Could not determine the project number for $PROJECT_ID." >&2
@@ -82,13 +83,21 @@ terraform -chdir="$TF_DIR" init -reconfigure \
   -backend-config="prefix=chiefvoice/$ENVIRONMENT"
 
 # Bootstrap APIs and the environment-specific image repository before building.
-terraform_apply -var-file="$TFVARS" \
+BOOTSTRAP_TARGETS=(
   -target=google_project_service.required \
   -target=google_artifact_registry_repository.backend \
   -target=google_storage_bucket.cloud_build_source \
   -target=google_storage_bucket_iam_member.cloud_build_source_reader \
   -target=google_project_iam_member.cloud_build_log_writer \
   -target=google_project_iam_member.cloud_build_image_writer
+)
+if [[ -n "$TERRAFORM_DEPLOYER_EMAIL" ]]; then
+  BOOTSTRAP_TARGETS+=(
+    -target=google_project_iam_member.terraform_deployer_secret_admin
+    -target=google_project_iam_member.terraform_deployer_artifactregistry_admin
+  )
+fi
+terraform_apply -var-file="$TFVARS" "${BOOTSTRAP_TARGETS[@]}"
 
 IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/voice-platform:$ENVIRONMENT-$(date -u +%Y%m%d%H%M%S)"
 gcloud builds submit "$ROOT_DIR/backend" \

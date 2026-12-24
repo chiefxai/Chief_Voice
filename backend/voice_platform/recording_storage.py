@@ -1,67 +1,71 @@
-"""Private object storage for platform-generated recordings."""
+"""Private Cloud Storage for platform-generated recordings."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import quote
 from uuid import UUID
 
 
 class GCSRecordingStorage:
-    """Upload closed WAV files and issue short-lived private download links.
+    """Store and stream private recordings using the workload's ADC identity."""
 
-    Uses Cloud Storage's S3-compatible XML API with HMAC credentials. The bucket
-    should remain private and have a lifecycle policy matching product retention.
-    Uploads use one PutObject request, whose maximum supported object size is 5 GiB.
-    """
-
-    MAX_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024
-
-    def __init__(self, bucket: str, access_id: str, secret: str,
-                 prefix: str = "voice-recordings") -> None:
+    def __init__(self, bucket: str, prefix: str = "voice-recordings") -> None:
         if not bucket or bucket.startswith("-") or "/" in bucket:
             raise ValueError("Set a valid recording bucket name")
-        if not access_id or not secret:
-            raise ValueError("Set Cloud Storage HMAC access credentials for recordings")
         try:
-            import boto3
-            from botocore.config import Config
+            from google.auth import default
+            from google.auth.transport.requests import AuthorizedSession
         except ImportError as exc:  # pragma: no cover - only used when configured
-            raise RuntimeError("Install boto3 to use Cloud Storage recording storage") from exc
-        self.bucket = bucket
+            raise RuntimeError("Install google-auth to use recording storage") from exc
+        self.bucket_name = bucket
         self.prefix = prefix.strip("/")
-        self.client = boto3.session.Session().client(
-            "s3",
-            endpoint_url="https://storage.googleapis.com",
-            region_name="auto",
-            aws_access_key_id=access_id,
-            aws_secret_access_key=secret,
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
-        )
+        credentials, _ = default(scopes=["https://www.googleapis.com/auth/devstorage.read_write"])
+        self.session = AuthorizedSession(credentials)
 
     def key_for(self, session_id: str) -> str:
         safe_id = str(UUID(session_id))
         return f"{self.prefix}/{safe_id}.wav" if self.prefix else f"{safe_id}.wav"
 
+    def _validate_key(self, key: str) -> None:
+        if not key or (self.prefix and not key.startswith(f"{self.prefix}/")):
+            raise ValueError("Recording object is outside the configured prefix")
+
     def publish(self, session_id: str, path: Path) -> str:
         key = self.key_for(session_id)
-        size = path.stat().st_size
-        if size > self.MAX_SINGLE_PUT_BYTES:
-            raise ValueError("Recording exceeds the 5 GiB Cloud Storage single-upload limit")
+        url = (
+            "https://storage.googleapis.com/upload/storage/v1/b/"
+            f"{quote(self.bucket_name, safe='')}/o"
+        )
         with path.open("rb") as body:
-            self.client.put_object(
-                Bucket=self.bucket,
-                Key=key,
-                Body=body,
-                ContentLength=size,
-                ContentType="audio/wav",
-            )
+            with self.session.post(
+                url,
+                params={"uploadType": "media", "name": key},
+                data=body,
+                headers={
+                    "Content-Type": "audio/wav",
+                    "Content-Length": str(path.stat().st_size),
+                },
+                timeout=120,
+            ) as response:
+                response.raise_for_status()
         return key
 
-    def download_url(self, key: str, expires_seconds: int = 60) -> str:
-        if not key.startswith(f"{self.prefix}/") and self.prefix:
-            raise ValueError("Recording object is outside the configured prefix")
-        return self.client.generate_presigned_url(
-            "get_object", Params={"Bucket": self.bucket, "Key": key,
-                                  "ResponseContentType": "audio/wav"},
-            ExpiresIn=expires_seconds,
+    def open_download(self, key: str):
+        self._validate_key(key)
+        url = (
+            "https://storage.googleapis.com/storage/v1/b/"
+            f"{quote(self.bucket_name, safe='')}/o/{quote(key, safe='')}"
         )
+        response = self.session.get(url, params={"alt": "media"}, stream=True, timeout=(10, 120))
+        response.raise_for_status()
+        return response
+
+    @staticmethod
+    def download_chunks(response):
+        try:
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if chunk:
+                    yield chunk
+        finally:
+            response.close()

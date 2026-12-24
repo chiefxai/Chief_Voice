@@ -26,7 +26,7 @@ The existing Vercel project `chief-voice` owns the production hostname `voice.el
 ## One-time setup
 
 1. Production uses the existing GCP project `chiefvoice-service`; a separate GCP project is still needed for dev. Enable billing and authenticate `gcloud` as an identity that can deploy the stack.
-2. Create a new protected, versioned GCS Terraform state bucket for prod named `chiefvoice-service-prod-tfstate-577933119654`. Keep dev state in a different bucket. Grant state access only to the deployment identity for that environment. Terraform state contains generated database, Redis, provider-encryption, and recording HMAC credentials.
+2. Create a new protected, versioned GCS Terraform state bucket for prod named `chiefvoice-service-prod-tfstate-577933119654`. Keep dev state in a different bucket. Grant state access only to the deployment identity for that environment. Terraform state contains generated database, Redis, operator, media-signing, and provider-encryption credentials.
 3. Create DNS records for `voice.elvoryx.in` and `dev.voice.elvoryx.in` to the respective Vercel projects. Terraform outputs the API Gateway load balancer address and the Cloud Run media domain records; add the corresponding `api.*` and `media.*` DNS records after the GCP apply.
 4. Copy `infra/environments/dev.tfvars.example` to `infra/environments/dev.tfvars` and `prod.tfvars.example` to `prod.tfvars`. Fill in the project IDs, globally unique recording bucket names, and admin emails. Actual tfvars files are ignored by Git.
 
@@ -67,7 +67,7 @@ The only implemented backend auth provider is local email/password auth. It is s
 ## Storage and operations
 
 - Recordings use private Google Cloud Storage with uniform bucket-level access, public access prevention, and versioning. Set a lifecycle/retention policy that matches the recording policy before customer calls.
-- GCS HMAC credentials are created for the app's S3-compatible recording adapter and stored in Secret Manager. State snapshots and backups must be protected like credentials.
+- Cloud Run accesses the private recording bucket with its attached service account through Application Default Credentials. No storage service-account or HMAC key is created. State snapshots and backups must be protected like credentials.
 - Workspace-owned Vobiz credentials are encrypted with a stable provider-credential key in Secret Manager. Keep that key and Terraform state protected; changing the key without re-encrypting stored credentials makes them unreadable.
 - The media Cloud Run service is publicly invokable for browser WebSocket sessions. App sessions still enforce user and workspace permissions; API Gateway is an HTTP routing layer, not an authentication perimeter. The REST service is also currently public-invoker so API Gateway can reach it; application authentication remains required for customer routes.
 - PostgreSQL and Redis are on the same private VM. Terraform does not configure automated database backups, point-in-time recovery, or HA.

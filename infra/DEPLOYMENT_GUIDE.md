@@ -13,11 +13,11 @@ This guide separates the values you provide from the credentials Terraform creat
 | Vercel project access | Vercel dashboard access to the existing `chief-voice` production project and permission to create a dev project. | Set the three `VITE_*` variables in each Vercel project as described below |
 | Vobiz account credentials | Vobiz dashboard → account Auth ID and Auth Token for the account that owns the numbers. | Enter them in ChiefVoice → Phone numbers → Add connection after the app is running. They are stored encrypted by the app; do not put them in Git, Vercel, or the tfvars files. |
 
-The API, media, Cloud Tasks, database, Redis, recording HMAC, operator, media-signing, and provider-encryption credentials are created by Terraform and stored in Secret Manager. Terraform state also contains sensitive generated values, so keep the state buckets private and versioned. Do not download a service-account JSON key for local Terraform; use Google Application Default Credentials (ADC).
+The API, media, Cloud Tasks, database, Redis, operator, media-signing, and provider-encryption credentials are created by Terraform and stored in Secret Manager. Cloud Run accesses the private recording bucket with its attached service account through Application Default Credentials. Terraform state also contains sensitive generated values, so keep the state buckets private and versioned. Do not download a service-account JSON key for local Terraform; use Google Application Default Credentials (ADC).
 
 ## GitHub Actions deployment with Workload Identity Federation
 
-The repository has manual, main-only workflows for dev and production. Each requires the `confirm_deploy` checkbox, creates an ignored environment tfvars file on the runner, builds the backend image, and applies the Terraform stack with short-lived Google credentials. Configure a required reviewer on the GitHub environment before dispatch if you want an approval gate. Neither workflow uses a service-account JSON key.
+Production deploys automatically when a push to `main` changes `backend/**`, `infra/**`, or `.github/workflows/deploy-prod.yml`. It can also be dispatched manually with the `confirm_deploy` checkbox. The dev workflow is manual and requires the same checkbox. Both create an ignored environment tfvars file on the runner, build the backend image, and apply Terraform with short-lived Google credentials. Configure a required reviewer on the GitHub environment if you want an approval gate. Neither workflow uses a service-account JSON key.
 
 The confirmed production target is GCP project `chiefvoice-service` (`577933119654`) in `asia-south1`. Its production workflow is `.github/workflows/deploy-prod.yml`; set up its WIF provider with the repository and `prod` environment restricted to `chiefxai/Chief_Voice`, `prod`, and `main`:
 
@@ -58,7 +58,9 @@ for ROLE in \
   roles/resourcemanager.projectIamAdmin \
   roles/serviceusage.serviceUsageAdmin \
   roles/storage.admin \
-  roles/cloudbuild.builds.editor; do
+  roles/cloudbuild.builds.editor \
+  roles/secretmanager.admin \
+  roles/artifactregistry.admin; do
   gcloud projects add-iam-policy-binding chiefvoice-service \
     --member="serviceAccount:$DEPLOYER" \
     --role="$ROLE"
@@ -93,7 +95,7 @@ Add these values to **Settings → Environments → prod → Environment variabl
 | `RECORDING_GCS_BUCKET` | `chiefvoice-service-prod-recordings-577933119654` (verify this globally unique name is available during the first apply) |
 | `SUPER_ADMIN_EMAILS` | Comma-separated platform-admin emails. Add the production sign-in email only to the private GitHub `prod` environment variables. |
 
-The dev workflow uses the separate GitHub environment `dev` and must point to a separate dev GCP project and state bucket. Do not set its project to `chiefvoice-service`; that project is the production target. Do not put Vobiz credentials, database/Redis passwords, recording HMAC keys, or service-account keys in GitHub variables. Customer provider credentials belong in the app, and generated infrastructure credentials belong in Secret Manager/state.
+The dev workflow uses the separate GitHub environment `dev` and must point to a separate dev GCP project and state bucket. Do not set its project to `chiefvoice-service`; that project is the production target. Do not put Vobiz credentials, database/Redis passwords, or service-account keys in GitHub variables. Customer provider credentials belong in the app, and generated infrastructure credentials belong in Secret Manager/state.
 
 ## 1. Prepare Google Cloud
 

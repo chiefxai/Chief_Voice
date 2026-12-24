@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2.id_token import fetch_id_token
 from pydantic import BaseModel, Field
@@ -103,8 +103,6 @@ class Settings:
     capacity_redis_url: str | None
     recording_gcs_bucket: str | None
     recording_gcs_prefix: str
-    gcs_hmac_access_id: str | None
-    gcs_hmac_secret: str | None
     capacity_namespace: str
     scheduled_outbound_enabled: bool
     auth_provider: str
@@ -189,7 +187,6 @@ class Settings:
             os.getenv("VOICE_CAPACITY_REDIS_URL"),
             os.getenv("VOICE_RECORDING_GCS_BUCKET"),
             os.getenv("VOICE_RECORDING_GCS_PREFIX", "voice-recordings"),
-            os.getenv("GCS_HMAC_ACCESS_ID"), os.getenv("GCS_HMAC_SECRET"),
             os.getenv("VOICE_CAPACITY_NAMESPACE", "voice-platform"),
             scheduled_enabled_raw == "true",
             os.getenv("VOICE_AUTH_PROVIDER", "local").strip().lower(), cookie_secure_raw == "true",
@@ -264,12 +261,9 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(schema_lock.close)
     object_storage = (
         GCSRecordingStorage(
-            settings.recording_gcs_bucket, settings.gcs_hmac_access_id or "",
-            settings.gcs_hmac_secret or "", settings.recording_gcs_prefix,
+            settings.recording_gcs_bucket, settings.recording_gcs_prefix,
         ) if settings.recording_gcs_bucket else None
     )
-    if (settings.gcs_hmac_access_id or settings.gcs_hmac_secret) and not settings.recording_gcs_bucket:
-        raise ValueError("GCS_HMAC_ACCESS_ID and GCS_HMAC_SECRET require VOICE_RECORDING_GCS_BUCKET")
     app.state.settings = settings
     app.state.store = store
     app.state.directory = directory
@@ -981,12 +975,16 @@ async def _retrieve_recording(session_id: UUID, request: Request, customer_id: s
             if storage is None:
                 raise HTTPException(503, "Recording storage is unavailable")
             try:
-                url = await asyncio.to_thread(storage.download_url, recording.storage_key)
+                response = await asyncio.to_thread(storage.open_download, recording.storage_key)
             except Exception as exc:
-                log_event("recording_download_url_failed", session_id=str(session_id), error_type=type(exc).__name__)
+                log_event("recording_download_failed", session_id=str(session_id), error_type=type(exc).__name__)
                 raise HTTPException(503, "Recording storage is unavailable") from exc
             log_event("recording_accessed", session_id=str(session_id), source="gcs")
-            return RedirectResponse(url, status_code=303, headers=headers)
+            return StreamingResponse(
+                storage.download_chunks(response),
+                media_type="audio/wav",
+                headers=headers,
+            )
         settings: Settings = request.app.state.settings
         path = recording_path(settings.recording_directory, str(session_id))
         if await asyncio.to_thread(path.is_file):

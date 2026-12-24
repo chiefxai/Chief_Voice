@@ -150,6 +150,12 @@ variable "super_admin_emails" {
   default     = []
 }
 
+variable "terraform_deployer_email" {
+  description = "Dedicated deployment service account email that needs scoped Secret Manager and Artifact Registry administration."
+  type        = string
+  default     = ""
+}
+
 variable "recording_gcs_bucket" {
   description = "Globally unique Google Cloud Storage bucket name for private recording objects."
   type        = string
