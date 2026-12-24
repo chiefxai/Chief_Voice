@@ -87,6 +87,9 @@ persist_available_origins() {
   api_gateway_url="$(terraform -chdir="$TF_DIR" output -raw api_gateway_url 2>/dev/null || true)"
   api_service_url="$(terraform -chdir="$TF_DIR" output -raw api_service_url 2>/dev/null || true)"
   media_url="$(terraform -chdir="$TF_DIR" output -raw media_service_url 2>/dev/null || true)"
+  [[ "$api_gateway_url" == https://*.gateway.dev ]] || api_gateway_url=""
+  [[ "$api_service_url" == https://*.run.app ]] || api_service_url=""
+  [[ "$media_url" == https://*.run.app ]] || media_url=""
   API_GATEWAY_URL="$api_gateway_url" \
     API_SERVICE_URL="$api_service_url" \
     MEDIA_ORIGIN="$media_url" \
