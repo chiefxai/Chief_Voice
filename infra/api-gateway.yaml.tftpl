@@ -11,39 +11,9 @@ x-google-backend:
   path_translation: APPEND_PATH_TO_ADDRESS
   disable_auth: true
 paths:
-  /{path=**}:
-    parameters:
-      - name: path
-        in: path
-        required: true
-        type: string
+  /healthz:
     get:
-      operationId: proxyGet
+      operationId: healthCheck
       responses:
         "200":
-          description: Response from the ChiefVoice API.
-    post:
-      operationId: proxyPost
-      responses:
-        "200":
-          description: Response from the ChiefVoice API.
-    put:
-      operationId: proxyPut
-      responses:
-        "200":
-          description: Response from the ChiefVoice API.
-    patch:
-      operationId: proxyPatch
-      responses:
-        "200":
-          description: Response from the ChiefVoice API.
-    delete:
-      operationId: proxyDelete
-      responses:
-        "200":
-          description: Response from the ChiefVoice API.
-    options:
-      operationId: proxyOptions
-      responses:
-        "200":
-          description: Response from the ChiefVoice API.
+          description: Backend health response.
