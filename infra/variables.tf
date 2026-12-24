@@ -46,7 +46,13 @@ variable "media_domain" {
 }
 
 variable "public_api_origin" {
-  description = "Generated API Gateway origin used for telephony callbacks and Cloud Tasks. The deploy script fills this after gateway creation."
+  description = "Generated API Gateway origin used for telephony callbacks. The deploy script fills this after gateway creation."
+  type        = string
+  default     = ""
+}
+
+variable "cloud_tasks_api_url" {
+  description = "Direct Cloud Run API URL used by Cloud Tasks OIDC callbacks. The deploy script fills this after the API service exists."
   type        = string
   default     = ""
 }

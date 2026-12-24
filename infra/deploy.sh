@@ -82,6 +82,45 @@ terraform -chdir="$TF_DIR" init -reconfigure \
   -backend-config="bucket=$STATE_BUCKET" \
   -backend-config="prefix=chiefvoice/$ENVIRONMENT"
 
+persist_available_origins() {
+  local api_gateway_url api_service_url media_url
+  api_gateway_url="$(terraform -chdir="$TF_DIR" output -raw api_gateway_url 2>/dev/null || true)"
+  api_service_url="$(terraform -chdir="$TF_DIR" output -raw api_service_url 2>/dev/null || true)"
+  media_url="$(terraform -chdir="$TF_DIR" output -raw media_service_url 2>/dev/null || true)"
+  API_GATEWAY_URL="$api_gateway_url" \
+    API_SERVICE_URL="$api_service_url" \
+    MEDIA_ORIGIN="$media_url" \
+    python3 - "$TFVARS" <<'PY'
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+values = {
+    "public_api_origin": os.environ.get("API_GATEWAY_URL", "").rstrip("/"),
+    "cloud_tasks_api_url": os.environ.get("API_SERVICE_URL", "").rstrip("/"),
+    "media_origin": os.environ.get("MEDIA_ORIGIN", "").rstrip("/"),
+}
+values = {key: value for key, value in values.items() if value}
+if not values:
+    raise SystemExit(0)
+existing = path.read_text(encoding="utf-8") if path.exists() else ""
+for key in values:
+    existing = re.sub(rf"(?m)^\s*{re.escape(key)}\s*=.*(?:\n|$)", "", existing)
+existing = existing.rstrip() + "\n\n" + "\n".join(
+    f"{key} = {json.dumps(value)}" for key, value in values.items()
+) + "\n"
+path.write_text(existing, encoding="utf-8")
+PY
+}
+
+# On an established stack, reuse provider-generated service URLs from state
+# before updating Cloud Run. A new stack gets these URLs after the first
+# targeted service apply below.
+persist_available_origins
+
 # Bootstrap APIs and the environment-specific image repository before building.
 BOOTSTRAP_TARGETS=(
   -target=google_project_service.required \
@@ -138,6 +177,7 @@ fi
 # state before the API Gateway and legacy load balancer are configured.
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -target=google_cloud_run_v2_service.services
+persist_available_origins
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
 
 API_GATEWAY_URL="$(terraform -chdir="$TF_DIR" output -raw api_gateway_url)"
@@ -147,29 +187,7 @@ if [[ "$API_GATEWAY_URL" != https://*.gateway.dev || "$MEDIA_URL" != https://*.r
   exit 1
 fi
 
-# The REST gateway and media service URLs are provider-generated. Persist them
-# in the ignored environment file so Cloud Tasks and carrier callbacks use the
-# gateway, while browser WebSockets go straight to the media Cloud Run service.
-PUBLIC_API_ORIGIN="$API_GATEWAY_URL" MEDIA_ORIGIN="$MEDIA_URL" python3 - "$TFVARS" <<'PY'
-import json
-import os
-import re
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-values = {
-    "public_api_origin": os.environ["PUBLIC_API_ORIGIN"],
-    "media_origin": os.environ["MEDIA_ORIGIN"],
-}
-existing = path.read_text(encoding="utf-8") if path.exists() else ""
-for key in values:
-    existing = re.sub(rf"(?m)^\s*{re.escape(key)}\s*=.*(?:\n|$)", "", existing)
-existing = existing.rstrip() + "\n\n" + "\n".join(
-    f"{key} = {json.dumps(value)}" for key, value in values.items()
-) + "\n"
-path.write_text(existing, encoding="utf-8")
-PY
+persist_available_origins
 
 # Reconcile the generated origins into both Cloud Run roles after API Gateway
 # exists. The old HTTPS frontend remains managed during the Vercel cutover.

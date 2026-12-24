@@ -6,6 +6,7 @@ locals {
   backend_image               = var.backend_image != "" ? var.backend_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/voice-platform:latest"
   cloud_build_service_account = "${data.google_project.current.number}-compute@developer.gserviceaccount.com"
   cloud_build_source_bucket   = "${var.project_id}-build-source-${data.google_project.current.number}"
+  cloud_tasks_api_origin      = var.cloud_tasks_api_url != "" ? trimsuffix(var.cloud_tasks_api_url, "/") : "https://api-service-not-ready.invalid"
   public_api_origin           = var.public_api_origin != "" ? trimsuffix(var.public_api_origin, "/") : "https://${var.api_domain}"
   media_origin                = var.media_origin != "" ? trimsuffix(var.media_origin, "/") : "https://${var.media_domain}"
   # Terraform can use only non-sensitive values to decide resource shape. This
@@ -620,11 +621,11 @@ resource "google_cloud_run_v2_service" "services" {
       }
       env {
         name  = "VOICE_CLOUD_TASKS_TARGET_URL"
-        value = google_cloud_run_v2_service.services["api"].uri
+        value = local.cloud_tasks_api_origin
       }
       env {
         name  = "VOICE_CLOUD_TASKS_AUDIENCE"
-        value = google_cloud_run_v2_service.services["api"].uri
+        value = local.cloud_tasks_api_origin
       }
       env {
         name  = "VOICE_CLOUD_TASKS_INVOKER_EMAIL"
