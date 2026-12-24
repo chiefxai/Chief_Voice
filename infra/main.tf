@@ -104,14 +104,6 @@ resource "google_storage_bucket_iam_member" "cloud_build_source_reader" {
   member = "serviceAccount:${local.cloud_build_service_account}"
 }
 
-resource "google_artifact_registry_repository_iam_member" "cloud_build_image_writer" {
-  project    = var.project_id
-  location   = var.region
-  repository = google_artifact_registry_repository.backend.repository_id
-  role       = "roles/artifactregistry.writer"
-  member     = "serviceAccount:${local.cloud_build_service_account}"
-}
-
 resource "google_project_iam_member" "cloud_build_log_writer" {
   project = var.project_id
   role    = "roles/logging.logWriter"
