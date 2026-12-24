@@ -4,6 +4,4 @@ recording_gcs_bucket = "chiefvoice-service-prod-recordings-577933119654"
 super_admin_emails   = [] # Set this in the private environment configuration.
 
 frontend_origin    = "https://voice.elvoryx.in"
-api_domain         = "api.voice.elvoryx.in"
-media_domain       = "media.voice.elvoryx.in"
 auth_cookie_domain = ".voice.elvoryx.in"

@@ -35,16 +35,6 @@ variable "frontend_origin" {
   type        = string
 }
 
-variable "api_domain" {
-  description = "Legacy REST API custom hostname kept during the zero-downtime migration away from the external load balancer."
-  type        = string
-}
-
-variable "media_domain" {
-  description = "Legacy media hostname kept during the zero-downtime migration away from the external load balancer."
-  type        = string
-}
-
 variable "public_api_origin" {
   description = "Generated API Gateway origin used for telephony callbacks. The deploy script fills this after gateway creation."
   type        = string

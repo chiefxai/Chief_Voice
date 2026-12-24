@@ -11,7 +11,7 @@ ChiefVoice uses two independently deployed environments:
 
 Each GCP environment gets its own project, network, REST API and media Cloud Run services, API Gateway, Cloud Tasks queue, Postgres/Redis VM, recording bucket, secrets, and Terraform state. Cloud Run and data resources run in Mumbai (`asia-south1`); API Gateway uses Tokyo (`asia-northeast1`) because API Gateway is not offered in Mumbai. The database VM defaults to `asia-south1-a`, 2 vCPU, 4 GB RAM, and a 50 GB disk. The browser calls the generated API Gateway hostname through a same-origin Vercel `/api` proxy so auth cookies remain first-party. Media WebSockets connect directly to the media service's `run.app` URL. The dev environment has its own cookie domain (`.dev.voice.elvoryx.in`) and Redis namespace.
 
-The external HTTPS load balancer is retained temporarily during the first API Gateway rollout so the Vercel environment can be switched and verified. The follow-up Terraform apply removes its forwarding rule, certificates, address, URL map, backends, and serverless NEGs. Backend API custom hostnames are not used after the cutover.
+The REST API uses the generated API Gateway hostname, and the media service uses its direct Cloud Run hostname. No external HTTPS load balancer or custom backend DNS records are created. Vercel proxies browser `/api/*` requests to API Gateway.
 
 ## Runtime topology
 
@@ -24,7 +24,7 @@ The external HTTPS load balancer is retained temporarily during the first API Ga
 
 The REST API and media services use the same image with `VOICE_SERVICE_ROLE=api` or `media`. The role gate restricts API instances to HTTP and media instances to health checks and the approved WebSocket paths. A PostgreSQL advisory lock serializes store initialization while either service runs schema migrations.
 
-The existing Vercel project `chief-voice` owns the production hostname `voice.elvoryx.in`, but it is linked to `chiefxai/chief-voice`, not this repository (`chiefxai/Chief_Voice`). A separate Vercel project named `chiefvoice-prod` is already linked to this repository, rooted at `frontend`, and has a successful deployment on its generated `vercel.app` hostname. Keep `voice.elvoryx.in` on the existing project until the new GCP API and media services are healthy. A separate dev Vercel project can use `dev.voice.elvoryx.in` after a dev GCP project is available.
+The production Vercel project `chiefvoice-prod` is linked to `chiefxai/Chief_Voice`, rooted at `frontend`, and serves `voice.elvoryx.in`. A separate dev Vercel project can use `dev.voice.elvoryx.in` after a dev GCP project is available.
 
 ## One-time setup
 
@@ -45,7 +45,7 @@ export TF_STATE_BUCKET_PROD=your-prod-state-bucket
 ./infra/deploy.sh dev
 ```
 
-Inspect and approve both Terraform plans. After dev is ready, deploy prod with `./infra/deploy.sh prod`. The script initializes the matching remote state, enables required APIs, builds the backend image, and applies the API/media Cloud Run services, API Gateway, VM, private networking, Secret Manager, recording storage, and legacy HTTPS frontend during the cutover. It then records the generated Gateway and media URLs and reapplies Cloud Run with those origins. After updating and verifying Vercel, remove the legacy HTTPS frontend in a follow-up Terraform change.
+Inspect and approve both Terraform plans. After dev is ready, deploy prod with `./infra/deploy.sh prod`. The script initializes the matching remote state, enables required APIs, builds the backend image, and applies the API/media Cloud Run services, API Gateway, VM, private networking, Secret Manager, and recording storage. It then records the generated Gateway and media URLs and reapplies Cloud Run with those origins.
 
 No hosted speech runtime is included. Live voice sessions remain disabled by the default runtime capacity of zero until an external speech WebSocket endpoint is available and configured.
 

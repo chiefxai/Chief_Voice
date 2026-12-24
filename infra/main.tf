@@ -7,8 +7,8 @@ locals {
   cloud_build_service_account = "${data.google_project.current.number}-compute@developer.gserviceaccount.com"
   cloud_build_source_bucket   = "${var.project_id}-build-source-${data.google_project.current.number}"
   cloud_tasks_api_origin      = var.cloud_tasks_api_url != "" ? trimsuffix(var.cloud_tasks_api_url, "/") : "https://api-service-not-ready.invalid"
-  public_api_origin           = var.public_api_origin != "" ? trimsuffix(var.public_api_origin, "/") : "https://${var.api_domain}"
-  media_origin                = var.media_origin != "" ? trimsuffix(var.media_origin, "/") : "https://${var.media_domain}"
+  public_api_origin           = var.public_api_origin != "" ? trimsuffix(var.public_api_origin, "/") : "https://api-gateway-not-ready.invalid"
+  media_origin                = var.media_origin != "" ? trimsuffix(var.media_origin, "/") : "https://media-service-not-ready.invalid"
   # Terraform can use only non-sensitive values to decide resource shape. This
   # exposes whether the optional token exists, never the token value itself.
   vobiz_auth_token_configured = nonsensitive(var.vobiz_auth_token != "")
@@ -812,116 +812,6 @@ resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
   name     = google_cloud_run_v2_service.services["api"].name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.task_invoker.email}"
-}
-
-resource "google_compute_region_network_endpoint_group" "api_gateway" {
-  provider              = google-beta
-  project               = var.project_id
-  name                  = "${local.name_prefix}-api-gateway-neg"
-  region                = var.region
-  network_endpoint_type = "SERVERLESS"
-  cloud_run {
-    service = google_cloud_run_v2_service.services["api"].name
-  }
-}
-
-resource "google_compute_backend_service" "api_gateway" {
-  project               = var.project_id
-  name                  = "${local.name_prefix}-api-gateway-backend"
-  protocol              = "HTTPS"
-  load_balancing_scheme = "EXTERNAL_MANAGED"
-  timeout_sec           = 30
-  backend {
-    group = google_compute_region_network_endpoint_group.api_gateway.id
-  }
-}
-
-resource "google_compute_region_network_endpoint_group" "media" {
-  provider              = google-beta
-  project               = var.project_id
-  name                  = "${local.name_prefix}-media-neg"
-  region                = var.region
-  network_endpoint_type = "SERVERLESS"
-  cloud_run {
-    service = google_cloud_run_v2_service.services["media"].name
-  }
-}
-
-resource "google_compute_backend_service" "media" {
-  project               = var.project_id
-  name                  = "${local.name_prefix}-media-backend"
-  protocol              = "HTTPS"
-  load_balancing_scheme = "EXTERNAL_MANAGED"
-  backend {
-    group = google_compute_region_network_endpoint_group.media.id
-  }
-}
-
-resource "google_compute_url_map" "api_gateway" {
-  project         = var.project_id
-  name            = "${local.name_prefix}-api-gateway-map"
-  default_service = google_compute_backend_service.api_gateway.id
-
-  host_rule {
-    hosts        = [var.api_domain]
-    path_matcher = "api"
-  }
-
-  host_rule {
-    hosts        = [var.media_domain]
-    path_matcher = "media"
-  }
-
-  path_matcher {
-    name            = "api"
-    default_service = google_compute_backend_service.api_gateway.id
-  }
-
-  path_matcher {
-    name            = "media"
-    default_service = google_compute_backend_service.media.id
-  }
-}
-
-resource "google_compute_managed_ssl_certificate" "api_gateway" {
-  project = var.project_id
-  name    = "${local.name_prefix}-api-domain-cert"
-  managed {
-    domains = [var.api_domain]
-  }
-}
-
-resource "google_compute_managed_ssl_certificate" "media" {
-  project = var.project_id
-  name    = "${local.name_prefix}-media-domain-cert"
-  managed {
-    domains = [var.media_domain]
-  }
-}
-
-resource "google_compute_target_https_proxy" "api_gateway" {
-  project          = var.project_id
-  name             = "${local.name_prefix}-api-gateway-https"
-  url_map          = google_compute_url_map.api_gateway.id
-  ssl_certificates = [
-    google_compute_managed_ssl_certificate.api_gateway.id,
-    google_compute_managed_ssl_certificate.media.id,
-  ]
-}
-
-resource "google_compute_global_address" "api_gateway" {
-  project = var.project_id
-  name    = "${local.name_prefix}-api-gateway-ip"
-}
-
-resource "google_compute_global_forwarding_rule" "api_gateway_https" {
-  project               = var.project_id
-  name                  = "${local.name_prefix}-api-gateway-https"
-  target                = google_compute_target_https_proxy.api_gateway.id
-  ip_address            = google_compute_global_address.api_gateway.id
-  port_range            = "443"
-  load_balancing_scheme = "EXTERNAL_MANAGED"
-  network_tier          = "PREMIUM"
 }
 
 locals {

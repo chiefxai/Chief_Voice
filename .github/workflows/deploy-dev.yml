@@ -98,8 +98,6 @@ jobs:
               "recording_gcs_bucket": os.environ["RECORDING_GCS_BUCKET"],
               "super_admin_emails": emails,
               "frontend_origin": "https://dev.voice.elvoryx.in",
-              "api_domain": "api.dev.voice.elvoryx.in",
-              "media_domain": "media.dev.voice.elvoryx.in",
               "auth_cookie_domain": ".dev.voice.elvoryx.in",
           }
 

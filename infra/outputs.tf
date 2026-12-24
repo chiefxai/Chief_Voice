@@ -13,21 +13,6 @@ output "api_gateway_url" {
   description = "Generated API Gateway URL. Set this as API_GATEWAY_URL in the matching Vercel project."
 }
 
-output "api_domain" {
-  value       = var.api_domain
-  description = "Legacy REST hostname retained only during the API Gateway cutover."
-}
-
-output "api_load_balancer_ip" {
-  value       = google_compute_global_address.api_gateway.address
-  description = "Legacy HTTPS load balancer IP retained only during the API Gateway cutover."
-}
-
-output "media_domain" {
-  value       = var.media_domain
-  description = "Legacy media hostname retained only during the API Gateway cutover."
-}
-
 output "postcall_queue_name" {
   value       = google_cloud_tasks_queue.postcall.name
   description = "Cloud Tasks queue used to schedule post-call evaluation jobs."

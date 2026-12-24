@@ -130,8 +130,6 @@ jobs:
               "terraform_deployer_email": os.environ["GCP_DEPLOY_SERVICE_ACCOUNT"],
               "super_admin_emails": emails,
               "frontend_origin": "https://voice.elvoryx.in",
-              "api_domain": "api.voice.elvoryx.in",
-              "media_domain": "media.voice.elvoryx.in",
               "auth_cookie_domain": ".voice.elvoryx.in",
           }
 

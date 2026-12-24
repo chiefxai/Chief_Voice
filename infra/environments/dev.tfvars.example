@@ -4,6 +4,4 @@ recording_gcs_bucket = "replace-with-globally-unique-dev-recordings-bucket"
 super_admin_emails   = [] # Set this in the private environment configuration.
 
 frontend_origin    = "https://dev.voice.elvoryx.in"
-api_domain         = "api.dev.voice.elvoryx.in"
-media_domain       = "media.dev.voice.elvoryx.in"
 auth_cookie_domain = ".dev.voice.elvoryx.in"

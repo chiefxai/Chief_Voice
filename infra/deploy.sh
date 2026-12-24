@@ -177,7 +177,7 @@ if [[ -n "$TAINTED_SERVICES" ]]; then
 fi
 
 # Apply the services first so their provider-generated URLs are persisted in
-# state before the API Gateway and legacy load balancer are configured.
+# state before the API Gateway is configured.
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -target=google_cloud_run_v2_service.services
 persist_available_origins
@@ -193,7 +193,7 @@ fi
 persist_available_origins
 
 # Reconcile the generated origins into both Cloud Run roles after API Gateway
-# exists. The old HTTPS frontend remains managed during the Vercel cutover.
+# exists.
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
 
 echo "API Gateway and media service deployed to $ENVIRONMENT."
@@ -201,4 +201,3 @@ echo "Set these values in the matching Vercel project and redeploy:"
 echo "API_GATEWAY_URL=$API_GATEWAY_URL"
 echo "VITE_API_BASE_URL=/api"
 echo "VITE_WEBSOCKET_BASE_URL=$MEDIA_URL"
-echo "The previous load balancer is retained until the Vercel cutover is verified."
