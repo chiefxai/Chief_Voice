@@ -5,7 +5,7 @@ import {
   FormControlLabel, IconButton, MenuItem, Paper, Stack, Switch, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import { ArrowLeft, AudioLines, BookOpen, Mic, Pencil, Plus, Square, Trash2, Wifi, Phone, Volume2 } from 'lucide-react';
-import { AgentProfile, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile } from './api';
+import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile } from './api';
 import { VoiceSession } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -18,6 +18,19 @@ type AgentDraft = Omit<AgentProfile, 'id' | 'created_at' | 'updated_at' | 'core_
 };
 const COMMON_LANGUAGES = ['English', 'Hindi', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Bengali', 'Marathi', 'Gujarati',
   'Punjabi', 'Urdu', 'Arabic', 'Spanish', 'French', 'German', 'Portuguese', 'Japanese', 'Korean', 'Chinese'];
+const LANGUAGE_BASES: Record<string, string> = {
+  english: 'en', hindi: 'hi', tamil: 'ta', telugu: 'te', kannada: 'kn', malayalam: 'ml', bengali: 'bn',
+  marathi: 'mr', gujarati: 'gu', punjabi: 'pa', urdu: 'ur', arabic: 'ar', spanish: 'es', french: 'fr',
+  german: 'de', portuguese: 'pt', japanese: 'ja', korean: 'ko', chinese: 'zh',
+};
+const SARVAM_PREVIEW_LANGUAGES = ['en-IN', 'hi-IN', 'bn-IN', 'ta-IN', 'te-IN', 'kn-IN', 'ml-IN', 'mr-IN', 'gu-IN', 'pa-IN', 'od-IN'];
+const ENGLISH_TTS_SAMPLE = 'Hello! I’m ready to help. How can I assist you today?';
+const TAMIL_TTS_SAMPLE = 'வணக்கம்! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?';
+const supportedLocale = (language: string, supported: string[]) => {
+  const normalized = language.trim().toLowerCase();
+  const base = LANGUAGE_BASES[normalized] || normalized.split('-')[0];
+  return supported.find(locale => locale.toLowerCase().split('-')[0] === base);
+};
 const languagesOf = (agent: AgentProfile) => agent.languages?.length ? agent.languages : [agent.language].filter(Boolean);
 const providerName = (provider: string) => provider === 'gcp' ? 'Google Cloud' : provider === 'sarvam' ? 'Sarvam' : provider;
 const defaultModels = {
@@ -28,6 +41,7 @@ const defaultModels = {
 const blankAgent = (): AgentDraft => ({ name: '', connection_type: 'websocket', call_direction: 'both', inbound_number_id: null,
   outbound_number_id: null, websocket_connection_id: null, stt_provider: 'sarvam', tts_provider: 'sarvam', llm_provider: 'sarvam',
   stt_model: defaultModels.stt.sarvam, tts_model: defaultModels.tts.sarvam,
+  tts_voice: 'shubh_enhi_ads',
   llm_model: defaultModels.llm.sarvam, language: 'English', languages: ['English'],
   knowledge_base_ids: [], post_call_knowledge_base_ids: [],
   live_prompt: 'You are a helpful voice assistant. Answer clearly and concisely.',
@@ -135,14 +149,20 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const [schemaText, setSchemaText] = useState('');
   const [activeStudio, setActiveStudio] = useState<AgentProfile | null>(null);
   const [previewingAgentId, setPreviewingAgentId] = useState<string | null>(null);
+  const [ttsPreviewText, setTtsPreviewText] = useState(ENGLISH_TTS_SAMPLE);
+  const [ttsPreviewLanguage, setTtsPreviewLanguage] = useState('');
+  const [previewedTtsVoiceKey, setPreviewedTtsVoiceKey] = useState('');
   const previewAudio = useRef<HTMLAudioElement | null>(null);
   const previewObjectUrl = useRef<string | null>(null);
   const previewGeneration = useRef(0);
+  const previewRequest = useRef<AbortController | null>(null);
   const [remove, setRemove] = useState<AgentProfile | null>(null);
   const [schemaError, setSchemaError] = useState('');
 
   function stopVoicePreview() {
     previewGeneration.current++;
+    previewRequest.current?.abort();
+    previewRequest.current = null;
     if (previewAudio.current) {
       previewAudio.current.onended = null;
       previewAudio.current.onerror = null;
@@ -161,28 +181,30 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     if (previewObjectUrl.current) URL.revokeObjectURL(previewObjectUrl.current);
   }, []);
 
-  async function previewVoice(event: MouseEvent<HTMLElement>, agent: AgentProfile) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (previewingAgentId === agent.id) {
+  async function previewVoice(key: string, payload: Record<string, unknown>) {
+    if (previewingAgentId === key) {
       stopVoicePreview();
       return;
     }
     stopVoicePreview();
     const generation = ++previewGeneration.current;
-    setPreviewingAgentId(agent.id);
+    const controller = new AbortController();
+    previewRequest.current = controller;
+    setPreviewingAgentId(key);
     try {
       const response = await api.post<Blob>(
-        `${customerPath}/agents/${encodeURIComponent(agent.id)}/voice-preview`, {},
-        { responseType: 'blob', timeout: 60000 },
+        `${customerPath}/tts/preview`, payload,
+        { responseType: 'blob', timeout: 60000, signal: controller.signal },
       );
       if (generation !== previewGeneration.current) return;
+      setPreviewedTtsVoiceKey(`${String(payload.provider_id || '')}/${String(payload.model_id || '')}/${String(payload.voice_id || '')}`);
       const objectUrl = URL.createObjectURL(response.data);
       const audio = new Audio(objectUrl);
       previewObjectUrl.current = objectUrl;
       previewAudio.current = audio;
       const finish = () => {
         if (generation !== previewGeneration.current) return;
+        previewRequest.current = null;
         previewAudio.current = null;
         if (previewObjectUrl.current) URL.revokeObjectURL(previewObjectUrl.current);
         previewObjectUrl.current = null;
@@ -195,7 +217,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       };
       await audio.play();
     } catch (error) {
-      if (generation !== previewGeneration.current) return;
+      if (generation !== previewGeneration.current || controller.signal.aborted) return;
       let message = errorMessage(error);
       const responseData = (error as { response?: { data?: unknown } }).response?.data;
       if (responseData instanceof Blob) {
@@ -209,6 +231,17 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     }
   }
 
+  function previewSavedAgent(event: MouseEvent<HTMLElement>, agent: AgentProfile) {
+    event.preventDefault();
+    event.stopPropagation();
+    void previewVoice(agent.id, {
+      provider_id: agent.tts_provider,
+      model_id: agent.tts_model,
+      voice_id: agent.tts_voice,
+      languages: languagesOf(agent),
+    });
+  }
+
   function openEditor(agent?: AgentProfile) {
     setEditing(agent || null);
     const initial = blankAgent();
@@ -217,6 +250,9 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     const next: AgentDraft = agent ? { ...agent, languages: languagesOf(agent),
       stt_model: agent.stt_model || defaultModels.stt[agent.stt_provider as keyof typeof defaultModels.stt] || '',
       tts_model: agent.tts_model || defaultModels.tts[agent.tts_provider as keyof typeof defaultModels.tts] || '',
+      tts_voice: agent.tts_voice || query.data?.tts_voices_by_model[agent.tts_provider]?.[
+        agent.tts_model || defaultModels.tts[agent.tts_provider as keyof typeof defaultModels.tts] || ''
+      ]?.[0]?.id || '',
       llm_model: agent.llm_model || defaultModels.llm[agent.llm_provider as keyof typeof defaultModels.llm] || '',
       post_call_provider: agent.post_call_provider || 'sarvam',
       post_call_model: agent.post_call_model || '',
@@ -233,6 +269,9 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       post_call_model: defaultFor('llm', initial.post_call_provider) || initial.post_call_model,
     };
     setForm(next);
+    setTtsPreviewText(next.languages[0]?.toLowerCase() === 'tamil' ? TAMIL_TTS_SAMPLE : ENGLISH_TTS_SAMPLE);
+    setTtsPreviewLanguage('');
+    stopVoicePreview();
     setCriteriaText(next.criteria.join('\n'));
     setSchemaText(JSON.stringify(next.output_schema, null, 2));
     setSection('connection'); setSchemaError('');
@@ -264,6 +303,23 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     onError: error => notify(errorMessage(error), 'error') });
   const agents = query.data?.agents || [];
   const selectedAgent = agentId ? agents.find(agent => agent.id === agentId) || null : null;
+  const activeTtsVoices: AgentTTSVoice[] = query.data?.tts_voices_by_model[form.tts_provider]?.[form.tts_model] || [];
+  const activeTtsVoice: AgentTTSVoice | string | undefined = activeTtsVoices.find(voice => voice.id === form.tts_voice)
+    || (form.tts_voice || activeTtsVoices[0]);
+  const activeTtsVoiceLanguages = typeof activeTtsVoice === 'string'
+    ? form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash' ? SARVAM_PREVIEW_LANGUAGES : []
+    : activeTtsVoice?.languages || [];
+  const ttsPreviewLanguages = form.languages.map(language => ({
+    label: language,
+    code: activeTtsVoice ? supportedLocale(language, activeTtsVoiceLanguages) : undefined,
+  })).filter((item): item is { label: string; code: string } => !!item.code);
+  const activePreviewLanguage = ttsPreviewLanguages.find(item => item.code === ttsPreviewLanguage)?.code
+    || ttsPreviewLanguages[0]?.code || '';
+  const ttsVoiceKey = `${form.tts_provider}/${form.tts_model}/${form.tts_voice}`;
+  const customTtsVoiceNeedsPreview = !!form.tts_voice && !activeTtsVoices.some(voice => voice.id === form.tts_voice)
+    && previewedTtsVoiceKey !== ttsVoiceKey;
+  const displayVoiceName = (agent: AgentProfile) => query.data?.tts_voices_by_model[agent.tts_provider]?.[agent.tts_model]
+    ?.find(voice => voice.id === agent.tts_voice)?.label || agent.tts_voice || agent.tts_model;
   useEffect(() => {
     if (pageMode === 'create') openEditor();
     else if (pageMode === 'edit' && selectedAgent) openEditor(selectedAgent);
@@ -273,14 +329,27 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     const initial = blankAgent();
     const defaultFor = (stage: 'stt' | 'tts' | 'llm', provider: string) =>
       query.data.stage_providers[stage].find(item => item.id === provider)?.default_model || '';
-    setForm(current => ({ ...current,
+    setForm(current => {
+      const ttsModel = current.tts_model === initial.tts_model
+        ? defaultFor('tts', current.tts_provider) || current.tts_model : current.tts_model;
+      const ttsVoices = query.data.tts_voices_by_model[current.tts_provider]?.[ttsModel] || [];
+      const ttsVoice = ttsModel === current.tts_model && ttsVoices.some(voice => voice.id === current.tts_voice)
+        ? current.tts_voice : ttsVoices[0]?.id || '';
+      return { ...current,
       stt_model: current.stt_model === initial.stt_model ? defaultFor('stt', current.stt_provider) || current.stt_model : current.stt_model,
-      tts_model: current.tts_model === initial.tts_model ? defaultFor('tts', current.tts_provider) || current.tts_model : current.tts_model,
+      tts_model: ttsModel, tts_voice: ttsVoice,
       llm_model: current.llm_model === initial.llm_model ? defaultFor('llm', current.llm_provider) || current.llm_model : current.llm_model,
       post_call_model: current.post_call_model === initial.post_call_model
         ? defaultFor('llm', current.post_call_provider) || current.post_call_model : current.post_call_model,
-    }));
+      };
+    });
   }, [pageMode, editing, query.data]);
+  useEffect(() => {
+    if (ttsPreviewLanguage !== activePreviewLanguage) setTtsPreviewLanguage(activePreviewLanguage);
+  }, [ttsPreviewLanguage, activePreviewLanguage]);
+  useEffect(() => {
+    if (previewingAgentId === 'draft') stopVoicePreview();
+  }, [form.tts_provider, form.tts_model, form.tts_voice, form.languages, ttsPreviewText]);
   const numberLabel = (id: string | null | undefined) => {
     const number = telephony.data?.numbers.find(item => item.id === id);
     return number ? `${number.provider_label} · ${number.number || 'Unassigned number'}` : 'No number selected';
@@ -304,12 +373,14 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     const model = provider?.default_model || provider?.models?.[0]
       || defaultModels[stage][providerId as keyof typeof defaultModels[typeof stage]] || '';
     setForm(current => stage === 'stt' ? { ...current, stt_provider: providerId, stt_model: model }
-      : stage === 'tts' ? { ...current, tts_provider: providerId, tts_model: model }
+      : stage === 'tts' ? { ...current, tts_provider: providerId, tts_model: model,
+        tts_voice: query.data?.tts_voices_by_model[providerId]?.[model]?.[0]?.id || '' }
         : { ...current, llm_provider: providerId, llm_model: model });
   }
   function updateStageModel(stage: 'stt' | 'tts' | 'llm', model: string) {
     setForm(current => stage === 'stt' ? { ...current, stt_model: model }
-      : stage === 'tts' ? { ...current, tts_model: model }
+      : stage === 'tts' ? { ...current, tts_model: model,
+        tts_voice: query.data?.tts_voices_by_model[current.tts_provider]?.[model]?.[0]?.id || '' }
         : { ...current, llm_model: model });
   }
   function updatePostCallProvider(provider: string) {
@@ -367,7 +438,8 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
             <div><small>Speech-to-text (STT)</small><strong>{providerName(selectedAgent.stt_provider)}</strong></div>
             <div><small>STT model</small><strong title={selectedAgent.stt_model}>{stageModelLabel(selectedAgent.stt_provider, selectedAgent.stt_model)}</strong></div>
             <div><small>Text-to-speech (TTS)</small><strong>{providerName(selectedAgent.tts_provider)}</strong></div>
-            <div><small>TTS model</small><strong>{selectedAgent.tts_model}</strong></div>
+            <div><small>TTS model</small><strong>{stageModelLabel(selectedAgent.tts_provider, selectedAgent.tts_model)}</strong></div>
+            <div><small>Selected voice</small><strong>{displayVoiceName(selectedAgent)}</strong></div>
             <div><small>Language model (LLM)</small><strong>{providerName(selectedAgent.llm_provider)}</strong></div>
             <div><small>LLM model</small><strong>{selectedAgent.llm_model}</strong></div>
           </div>
@@ -448,17 +520,17 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
             <Chip className={`agent-post-call-chip ${agent.post_call_enabled ? 'is-enabled' : ''}`} size="small"
               label={agent.post_call_enabled ? 'Post-call on' : 'Post-call off'} />
           </div>
-          <div className="agent-card-voice" aria-label={`Voice: ${providerName(agent.tts_provider)}, ${agent.tts_model}`}>
+          <div className="agent-card-voice" aria-label={`Voice: ${providerName(agent.tts_provider)}, ${displayVoiceName(agent)}`}>
             <span className="agent-card-voice-icon"><AudioLines size={18} /></span>
             <div className="agent-card-voice-copy">
-              <small>Selected voice · {providerName(agent.tts_provider)}</small>
-              <strong title={agent.tts_model}>{stageModelLabel(agent.tts_provider, agent.tts_model)}</strong>
-              <span>{agent.tts_model}</span>
+              <small>{providerName(agent.tts_provider)} · {stageModelLabel(agent.tts_provider, agent.tts_model)}</small>
+              <strong title={displayVoiceName(agent)}>{displayVoiceName(agent)}</strong>
+              <span>{agent.tts_voice || 'Provider default voice'}</span>
             </div>
             <Button className="agent-card-preview-button" size="small" variant="outlined"
               aria-label={`${previewingAgentId === agent.id ? 'Stop' : 'Preview'} ${agent.name} voice`}
               disabled={previewingAgentId !== null && previewingAgentId !== agent.id}
-              onClick={event => void previewVoice(event, agent)}>
+              onClick={event => previewSavedAgent(event, agent)}>
               {previewingAgentId === agent.id
                 ? <><CircularProgress size={14} thickness={5} /><span>Stop</span></>
                 : <><Volume2 size={15} /><span>Preview voice</span></>}
@@ -599,6 +671,70 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                       : 'Models registered by the platform administrator.'} />} />
               </Stack>;
             })}
+            <Paper className="agent-tts-playground" variant="outlined" elevation={0} sx={{ p: { xs: 1.75, md: 2.25 }, borderRadius: 2.5 }}>
+              <Stack spacing={1.5}>
+                <div>
+                  <Typography variant="h6" fontWeight={700}>TTS voice playground</Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Choose a voice supported by this TTS model, enter sample text, and listen before saving the agent.
+                  </Typography>
+                </div>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                  <Autocomplete<AgentTTSVoice, false, false, boolean>
+                    freeSolo={form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash'} sx={{ flex: 1 }}
+                    options={activeTtsVoices} value={activeTtsVoice || null}
+                    getOptionLabel={voice => typeof voice === 'string' ? voice : voice.label}
+                    isOptionEqualToValue={(option, value) => typeof value !== 'string' && option.id === value.id}
+                    onChange={(_, voice) => setForm(current => ({ ...current,
+                      tts_voice: typeof voice === 'string' ? voice : voice?.id || '' }))}
+                    onInputChange={(_, value, reason) => {
+                      if (reason === 'input' && form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash') {
+                        setForm(current => ({ ...current, tts_voice: value }));
+                      }
+                    }}
+                    disabled={!activeTtsVoices.length}
+                    renderInput={params => <TextField {...params} label="Voice" helperText={activeTtsVoices.length
+                      ? `${activeTtsVoices.length} suggested voices. Search by name/style or enter an exact provider voice ID.`
+                      : 'No voices are registered for this model.'} />} />
+                  <TextField select sx={{ flex: 0.7 }} label="Preview language" value={activePreviewLanguage}
+                    onChange={event => {
+                      const language = event.target.value;
+                      setTtsPreviewLanguage(language);
+                      if (ttsPreviewText === ENGLISH_TTS_SAMPLE || ttsPreviewText === TAMIL_TTS_SAMPLE) {
+                        setTtsPreviewText(language === 'ta-IN' ? TAMIL_TTS_SAMPLE : ENGLISH_TTS_SAMPLE);
+                      }
+                    }} disabled={!ttsPreviewLanguages.length}
+                    helperText={ttsPreviewLanguages.length ? 'Only languages supported by the selected voice are shown.' : 'Add a language supported by this voice above.'}>
+                    {ttsPreviewLanguages.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
+                  </TextField>
+                </Stack>
+                <TextField label="Preview text" multiline minRows={3} maxRows={6} value={ttsPreviewText}
+                  onChange={event => setTtsPreviewText(event.target.value)} inputProps={{ maxLength: 2500 }}
+                  helperText={`${ttsPreviewText.length}/2,500 characters`} />
+                <div className="agent-tts-playground-actions">
+                  <Button variant="contained" startIcon={previewingAgentId === 'draft'
+                    ? <Square size={15} /> : <Volume2 size={16} />}
+                    disabled={previewingAgentId !== null && previewingAgentId !== 'draft'
+                      || !form.tts_model || !activeTtsVoice || !activePreviewLanguage || !ttsPreviewText.trim()}
+                    onClick={() => void previewVoice('draft', {
+                      provider_id: form.tts_provider,
+                      model_id: form.tts_model,
+                      voice_id: typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice?.id || form.tts_voice,
+                      languages: form.languages,
+                      language_code: activePreviewLanguage,
+                      text: ttsPreviewText,
+                    })}>
+                    {previewingAgentId === 'draft' ? 'Stop preview' : 'Play preview'}
+                  </Button>
+                  <Typography variant="caption" color="text.secondary">
+                    Preview uses the draft settings above. Your provider credentials stay on the server.
+                  </Typography>
+                </div>
+                {customTtsVoiceNeedsPreview && <Typography variant="caption" color="warning.main">
+                  Preview this custom voice ID successfully before saving; the provider must confirm that it exists.
+                </Typography>}
+              </Stack>
+            </Paper>
             <Autocomplete multiple freeSolo options={COMMON_LANGUAGES} value={form.languages}
               onChange={(_, languages) => setForm({ ...form, languages, language: languages[0] || '' })}
               renderInput={params => <TextField {...params} label="Supported languages"
@@ -682,7 +818,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       </Stack>
       <div className="agent-editor-page-actions">
         <Button onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>Cancel</Button>
-        <Button variant="contained" disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || save.isPending}
+        <Button variant="contained" disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || customTtsVoiceNeedsPreview || save.isPending}
           onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>
       </div>
     </Paper>}

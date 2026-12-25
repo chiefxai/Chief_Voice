@@ -40,7 +40,7 @@ from .number_settings import NumberSettings
 from .provider_profiles import ProviderProfiles, provider_catalog
 from .websocket_security import normalize_websocket_security, websocket_security_rejection
 from .providers import PROVIDERS, provider_label, runtime_provider
-from .stage_providers import STAGES
+from .stage_providers import STAGES, default_tts_voice, tts_voice_languages, tts_voice_options, valid_tts_voice_id
 from .agents import AgentStore
 from .knowledge_bases import KnowledgeBaseStore
 from .mcp_servers import MCPServerStore
@@ -49,7 +49,9 @@ from .platform_pricing import PlatformPricingStore
 from .platform_capabilities import PlatformAgentCapabilitiesStore
 from .platform_models import PlatformModelCatalogStore
 from .platform_credentials import PlatformProviderCredentialStore, PROVIDER_CREDENTIAL_FIELDS
-from .tts_preview import VoicePreviewError, synthesize_voice_preview
+from .tts_preview import (
+    VoicePreviewError, normalize_preview_language, sample_tts_text, synthesize_voice_preview,
+)
 from .stage_runtime import StageAwareRuntime
 from .feature_flags import FeatureFlagStore
 from .auth import AuthProvider, Role, ROLES, SQLiteWorkspaceAccessStore, WorkspaceAccessStore, create_auth_provider
@@ -1943,6 +1945,7 @@ class AgentBody(BaseModel):
     llm_provider: str = Field(min_length=1, max_length=80)
     stt_model: str = Field(default="", max_length=120)
     tts_model: str = Field(default="", max_length=120)
+    tts_voice: str = Field(default="", max_length=160)
     llm_model: str = Field(default="", max_length=120)
     languages: list[str] = Field(default_factory=list, max_length=30)
     language: str | None = Field(default=None, max_length=80)
@@ -1959,6 +1962,15 @@ class AgentBody(BaseModel):
     post_call_knowledge_base_ids: list[str] = Field(default_factory=list, max_length=50)
     criteria: list[str] = Field(max_length=100)
     output_schema: dict
+
+
+class TTSPreviewBody(BaseModel):
+    provider_id: str = Field(min_length=1, max_length=80)
+    model_id: str = Field(min_length=1, max_length=120)
+    voice_id: str = Field(min_length=1, max_length=160)
+    languages: list[str] = Field(default_factory=list, max_length=30)
+    language_code: str | None = Field(default=None, max_length=20)
+    text: str | None = Field(default=None, max_length=2500)
 
 
 class KnowledgeBaseBody(BaseModel):
@@ -2359,9 +2371,72 @@ async def list_agents(customer_id: str, request: Request) -> dict:
     agents = await asyncio.to_thread(request.app.state.agents.list, customer_id)
     stage_providers = await asyncio.to_thread(request.app.state.platform_models.catalog)
     post_call_models_by_provider = {provider["id"]: provider["models"] for provider in stage_providers["llm"]}
+    tts_voices_by_model = {
+        provider["id"]: {model_id: tts_voice_options(provider["id"], model_id) for model_id in provider["models"]}
+        for provider in stage_providers["tts"]
+    }
     return {"core_engine": {"id": "huggingface", "label": "Hugging Face Speech-to-Speech"},
             "stage_providers": stage_providers, "post_call_models_by_provider": post_call_models_by_provider,
-            "agents": agents}
+            "tts_voices_by_model": tts_voices_by_model, "agents": agents}
+
+
+async def _synthesize_customer_voice_preview(
+    request: Request, provider_id: str, model_id: str, voice_id: str,
+    language_code: str | None, text: str | None, languages: list[str],
+):
+    catalog = await asyncio.to_thread(request.app.state.platform_models.catalog)
+    provider = next((item for item in catalog["tts"] if item["id"] == provider_id), None)
+    if provider is None or model_id not in provider["models"]:
+        raise VoicePreviewError(409, "This TTS provider or model is no longer active.")
+    options = tts_voice_options(provider_id, model_id)
+    voice_id = voice_id or default_tts_voice(provider_id, model_id)
+    voice = next((item for item in options if item["id"] == voice_id), None)
+    if voice is None and valid_tts_voice_id(provider_id, model_id, voice_id):
+        voice = {"id": voice_id, "label": voice_id, "languages": tts_voice_languages(provider_id, model_id, voice_id)}
+    if voice is None:
+        raise VoicePreviewError(422, "Choose a voice supported by the selected TTS model.")
+    if text is None or not text.strip():
+        text, sample_language = sample_tts_text(provider_id, model_id, languages)
+        language_code = language_code or sample_language
+    try:
+        language_code = normalize_preview_language(language_code or "English")
+    except VoicePreviewError:
+        raise
+    if language_code not in voice["languages"]:
+        raise VoicePreviewError(422, "Choose a language supported by the selected voice.")
+
+    credentials: dict[str, str] = {}
+    if provider_id in {"sarvam", "gcp"}:
+        credentials = await asyncio.to_thread(
+            request.app.state.platform_credentials.get_secret_values, "tts", provider_id,
+        )
+    with span("voice.agent.voice_preview", {
+        "voice.tts.provider": provider_id, "voice.tts.model": model_id, "voice.tts.voice": voice_id,
+    }):
+        return await asyncio.to_thread(
+            synthesize_voice_preview, provider_id, model_id, voice_id, text, language_code,
+            request.app.state.settings.speech_tts_url, credentials,
+        )
+
+
+def _voice_preview_response(audio) -> Response:
+    return Response(audio.content, media_type=audio.media_type, headers={
+        "Cache-Control": "private, no-store", "Content-Disposition": 'inline; filename="voice-preview.wav"',
+    })
+
+
+@app.post("/customers/{customer_id}/tts/preview")
+async def preview_tts(customer_id: str, body: TTSPreviewBody, request: Request) -> Response:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    try:
+        audio = await _synthesize_customer_voice_preview(
+            request, body.provider_id, body.model_id, body.voice_id,
+            body.language_code, body.text, body.languages,
+        )
+    except VoicePreviewError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return _voice_preview_response(audio)
 
 
 @app.post("/customers/{customer_id}/agents/{agent_id}/voice-preview")
@@ -2372,32 +2447,15 @@ async def preview_agent_voice(customer_id: str, agent_id: str, request: Request)
     if agent is None:
         raise HTTPException(404, "Agent not found")
 
-    provider_id = str(agent.get("tts_provider") or "")
-    model_id = str(agent.get("tts_model") or "")
-    catalog = await asyncio.to_thread(request.app.state.platform_models.catalog)
-    provider = next((item for item in catalog["tts"] if item["id"] == provider_id), None)
-    if provider is None or model_id not in provider["models"]:
-        raise HTTPException(409, "This agent’s selected TTS provider or model is no longer active.")
-
-    credentials: dict[str, str] = {}
-    if provider_id in {"sarvam", "gcp"}:
-        credentials = await asyncio.to_thread(
-            request.app.state.platform_credentials.get_secret_values, "tts", provider_id,
-        )
     try:
-        with span("voice.agent.voice_preview", {
-            "voice.tts.provider": provider_id, "voice.tts.model": model_id,
-        }):
-            audio = await asyncio.to_thread(
-                synthesize_voice_preview, provider_id, model_id,
-                list(agent.get("languages") or [agent.get("language") or "English"]),
-                request.app.state.settings.speech_tts_url, credentials,
-            )
+        audio = await _synthesize_customer_voice_preview(
+            request, str(agent.get("tts_provider") or ""), str(agent.get("tts_model") or ""),
+            str(agent.get("tts_voice") or ""), None, None,
+            list(agent.get("languages") or [agent.get("language") or "English"]),
+        )
     except VoicePreviewError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
-    return Response(audio.content, media_type=audio.media_type, headers={
-        "Cache-Control": "private, no-store", "Content-Disposition": 'inline; filename="voice-preview.wav"',
-    })
+    return _voice_preview_response(audio)
 
 
 async def validate_agent_stages(body: AgentBody, request: Request) -> AgentBody:
@@ -2413,6 +2471,11 @@ async def validate_agent_stages(body: AgentBody, request: Request) -> AgentBody:
         if not model_id or model_id not in provider["models"]:
             raise HTTPException(422, f"Choose an active registered {stage.upper()} model")
         updates[model_field] = model_id
+
+    selected_tts_voice = body.tts_voice.strip() or default_tts_voice(body.tts_provider, updates["tts_model"])
+    if not valid_tts_voice_id(body.tts_provider, updates["tts_model"], selected_tts_voice):
+        raise HTTPException(422, "Choose a voice supported by the selected TTS model")
+    updates["tts_voice"] = selected_tts_voice
 
     post_call_provider = next((item for item in catalog["llm"] if item["id"] == body.post_call_provider), None)
     if post_call_provider is None:
@@ -2869,6 +2932,7 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                         tts_url=settings.speech_tts_url,
                         stt_model=(agent_profile or {}).get("stt_model") or "indicconformer-ta-ctc-int8",
                         tts_model=(agent_profile or {}).get("tts_model") or "chiefvoice-indic-onnx-v1",
+                        tts_voice=(agent_profile or {}).get("tts_voice") or "female",
                         language=(agent_profile or {}).get("languages")
                         or (agent_profile or {}).get("language") or "en",
                         use_sherpa=use_sherpa,

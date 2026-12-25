@@ -1,5 +1,7 @@
 """Provider catalog for independently configurable agent pipeline stages."""
 
+import re
+
 STAGES = ("stt", "tts", "llm")
 
 STAGE_PROVIDERS: dict[str, tuple[dict, ...]] = {
@@ -31,6 +33,115 @@ DEFAULT_MODELS = {
             "chiefvoice": "chiefvoice-indic-onnx-v1"},
     "llm": {"sarvam": "sarvam-105b-conversations", "gcp": "gemini-3.8-flash"},
 }
+
+SARVAM_LANGUAGES = ["en-IN", "hi-IN", "bn-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN", "gu-IN", "pa-IN", "od-IN"]
+SARVAM_V4_LANGUAGE_TAGS = {"en", "enhi", "hi", "bn", "gu", "kn", "ml", "mr", "or", "pa", "ta", "te"}
+SARVAM_V3_VOICES = (
+    ("shubh", "Shubh · Male"), ("aditya", "Aditya · Male"), ("rahul", "Rahul · Male"),
+    ("rohan", "Rohan · Male"), ("amit", "Amit · Male"), ("dev", "Dev · Male"),
+    ("ratan", "Ratan · Male"), ("varun", "Varun · Male · Dramatic"), ("manan", "Manan · Male"),
+    ("sumit", "Sumit · Male"), ("kabir", "Kabir · Male"), ("aayan", "Aayan · Male"),
+    ("ashutosh", "Ashutosh · Male"), ("advait", "Advait · Male"), ("anand", "Anand · Male"),
+    ("tarun", "Tarun · Male"), ("sunny", "Sunny · Male"), ("mani", "Mani · Male"),
+    ("gokul", "Gokul · Male"), ("vijay", "Vijay · Male"), ("mohit", "Mohit · Male"),
+    ("rehan", "Rehan · Male"), ("soham", "Soham · Male"), ("ritu", "Ritu · Female"),
+    ("priya", "Priya · Female"), ("neha", "Neha · Female"), ("pooja", "Pooja · Female"),
+    ("simran", "Simran · Female"), ("kavya", "Kavya · Female"), ("ishita", "Ishita · Female"),
+    ("shreya", "Shreya · Female"), ("roopa", "Roopa · Female"), ("tanya", "Tanya · Female"),
+    ("shruti", "Shruti · Female"), ("suhani", "Suhani · Female"), ("kavitha", "Kavitha · Female"),
+    ("rupali", "Rupali · Female"),
+)
+SARVAM_V4_VOICES = (
+    ("shubh_enhi_ads", "Shubh · English/Hindi · Ads"),
+    ("shubh_enhi_companion", "Shubh · English/Hindi · Companion"),
+    ("shubh_enhi_banking", "Shubh · English/Hindi · Banking"),
+    ("shubh_hi_customer", "Shubh · Hindi · Customer support"),
+    ("shubh_hi_ecomm", "Shubh · Hindi · E-commerce"),
+    ("shubh_en_recovery", "Shubh · English · Recovery"),
+    ("simran_enhi_customer", "Simran · English/Hindi · Customer"),
+    ("simran_en_customer", "Simran · English · Customer"),
+    ("simran_en_sales", "Simran · English · Sales"),
+    ("simran_hi_recovery", "Simran · Hindi · Recovery"),
+    ("ishita_enhi_customer", "Ishita · English/Hindi · Customer"),
+    ("ishita_enhi_companion", "Ishita · English/Hindi · Companion"),
+    ("ishita_hi_banking", "Ishita · Hindi · Banking"),
+    ("ishita_hi_edtech", "Ishita · Hindi · Learning"),
+    ("ratan_hi_latenight", "Ratan · Hindi · Late night"),
+    ("ratan_hi_customer_expressive", "Ratan · Hindi · Customer"),
+    ("ratan_hi_documentary", "Ratan · Hindi · Documentary"),
+    ("rohan_en_recovery", "Rohan · English · Recovery"),
+    ("dev_en_recovery", "Dev · English · Recovery"),
+    ("dev_en_conversational", "Dev · English · Conversational"),
+    ("sunny_enhi_customer", "Sunny · English/Hindi · Customer"),
+    ("sunny_en_social", "Sunny · English · Social"),
+    ("aparna_hi_customer", "Aparna · Hindi · Customer support"),
+    ("aparna_en_edtech", "Aparna · English · Learning"),
+    ("shalini_enhi_companion", "Shalini · English/Hindi · Companion"),
+    ("sanchita_en_companion", "Sanchita · English · Companion"),
+    ("roopa_hi_narration", "Roopa · Hindi · Narration"),
+    ("roopa_hi_companion", "Roopa · Hindi · Companion"),
+    ("ashok_hi_news", "Ashok · Hindi · News"),
+    ("anand_hi_news", "Anand · Hindi · News"),
+    ("anand_hi_documentary", "Anand · Hindi · Documentary"),
+    ("ritu_hi_customer", "Ritu · Hindi · Customer"),
+    ("ritu_hi_sales", "Ritu · Hindi · Sales"),
+    ("ritu_hi_banking", "Ritu · Hindi · Banking"),
+    ("ritu_hi_customer_warm", "Ritu · Hindi · Customer warm"),
+    ("priya_hi_recovery", "Priya · Hindi · Recovery"),
+    ("gokul_ta_narration", "Gokul · Tamil · Narration"),
+    ("vijay_ta_narration", "Vijay · Tamil · Narration"),
+    ("pooja_gu_conversational", "Pooja · Gujarati · Conversational"),
+    ("pooja_te_conversation", "Pooja · Telugu · Conversation"),
+    ("neha_en_customer", "Neha · English · Customer"),
+    ("tarun_te_narration", "Tarun · Telugu · Narration"),
+    ("kavitha_te_narration", "Kavitha · Telugu · Narration"),
+    ("sreejith_ml_customer", "Sreejith · Malayalam · Customer"),
+    ("ipsita_or_customer", "Ipsita · Odia · Customer"),
+)
+
+
+def tts_voice_options(provider_id: str, model_id: str) -> list[dict]:
+    """Return voice IDs supported by an active TTS model for configuration and preview."""
+    if provider_id == "sarvam" and model_id == "bulbul:v4-flash":
+        return [{"id": voice, "label": label, "languages": SARVAM_LANGUAGES} for voice, label in SARVAM_V4_VOICES]
+    if provider_id == "sarvam" and model_id == "bulbul:v3":
+        return [{"id": voice, "label": label, "languages": SARVAM_LANGUAGES} for voice, label in SARVAM_V3_VOICES]
+    if provider_id == "gcp":
+        match = re.match(r"^([a-z]{2,3}-[A-Z]{2})-", model_id)
+        language = match.group(1) if match else "en-US"
+        label = model_id.removeprefix(language + "-")
+        return [{"id": model_id, "label": f"{label} · {language}", "languages": [language]}]
+    if provider_id == "chiefvoice":
+        return [{"id": "female", "label": "Female · ChiefVoice Indic", "languages": ["en-IN", "ta-IN"]}]
+    return []
+
+
+def default_tts_voice(provider_id: str, model_id: str) -> str:
+    options = tts_voice_options(provider_id, model_id)
+    if not options:
+        return ""
+    if provider_id == "sarvam" and model_id == "bulbul:v3":
+        return "shubh"
+    return str(options[0]["id"])
+
+
+def valid_tts_voice_id(provider_id: str, model_id: str, voice_id: str) -> bool:
+    """Validate a voice against a static model catalog or its provider ID format."""
+    if any(option["id"] == voice_id for option in tts_voice_options(provider_id, model_id)):
+        return True
+    if provider_id == "sarvam" and model_id == "bulbul:v4-flash":
+        match = re.fullmatch(r"[a-z]+_([a-z]+)_[a-z]+(?:_[a-z]+)*", voice_id)
+        return bool(match and match.group(1) in SARVAM_V4_LANGUAGE_TAGS)
+    return False
+
+
+def tts_voice_languages(provider_id: str, model_id: str, voice_id: str) -> list[str]:
+    for option in tts_voice_options(provider_id, model_id):
+        if option["id"] == voice_id:
+            return list(option["languages"])
+    if valid_tts_voice_id(provider_id, model_id, voice_id):
+        return list(SARVAM_LANGUAGES)
+    return []
 
 
 def validate_stage_provider(stage: str, provider_id: str) -> bool:

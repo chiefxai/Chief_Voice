@@ -113,6 +113,7 @@ class StageAwareRuntime:
         language: str | tuple[str, ...] | list[str],
         use_sherpa: bool,
         use_chiefvoice_tts: bool,
+        tts_voice: str = "female",
         on_event: Callable[..., None] | None = None,
     ) -> None:
         self.socket = socket
@@ -120,6 +121,7 @@ class StageAwareRuntime:
         self.tts_url = tts_url
         self.stt_model = stt_model
         self.tts_model = tts_model
+        self.tts_voice = tts_voice
         self.languages = _language_codes(language)
         self.use_sherpa = use_sherpa
         self.use_chiefvoice_tts = use_chiefvoice_tts
@@ -304,7 +306,7 @@ class StageAwareRuntime:
                             _get_wav, _safe_url(self.tts_url, "/api/tts"),
                             {"model": self.tts_model, "text": text.strip()[:1000],
                              "language": _tts_language(text, self.languages),
-                             "voice": "female", "speed": 1.0}, self.tts_url,
+                             "voice": self.tts_voice, "speed": 1.0}, self.tts_url,
                         )
                         try:
                             with wave.open(BytesIO(audio), "rb") as wav:

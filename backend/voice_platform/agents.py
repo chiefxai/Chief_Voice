@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sqlite3
 from .database import connect as db_connect, database_location, ensure_database_parent
-from .stage_providers import default_stage_model
+from .stage_providers import default_stage_model, default_tts_voice
 from typing import Iterator
 from uuid import uuid4
 
@@ -70,6 +70,7 @@ class AgentStore:
                     websocket_connection_id TEXT,
                     stt_model TEXT NOT NULL DEFAULT 'saaras:v4',
                     tts_model TEXT NOT NULL DEFAULT 'bulbul:v4-flash',
+                    tts_voice TEXT NOT NULL DEFAULT '',
                     llm_model TEXT NOT NULL DEFAULT 'sarvam-105b-conversations',
                     post_call_model TEXT,
                     post_call_provider TEXT NOT NULL DEFAULT 'sarvam'
@@ -97,6 +98,7 @@ class AgentStore:
                 ("websocket_connection_id", "TEXT"),
                 ("stt_model", "TEXT NOT NULL DEFAULT 'saaras:v4'"),
                 ("tts_model", "TEXT NOT NULL DEFAULT 'bulbul:v4-flash'"),
+                ("tts_voice", "TEXT NOT NULL DEFAULT ''"),
                 ("llm_model", "TEXT NOT NULL DEFAULT 'sarvam-105b-conversations'"),
                 ("post_call_model", "TEXT"),
                 ("post_call_provider", "TEXT NOT NULL DEFAULT 'sarvam'"),
@@ -119,6 +121,7 @@ class AgentStore:
             "stt_provider": row["stt_provider"], "tts_provider": row["tts_provider"],
             "llm_provider": row["llm_provider"],
             "stt_model": row["stt_model"], "tts_model": row["tts_model"],
+            "tts_voice": row["tts_voice"] or default_tts_voice(row["tts_provider"], row["tts_model"]),
             "llm_model": row["llm_model"], "post_call_model": row["post_call_model"],
             "post_call_provider": row["post_call_provider"],
             "language": languages[0], "languages": languages, "live_prompt": row["live_prompt"],
@@ -166,6 +169,10 @@ class AgentStore:
             if not isinstance(model, str) or not model.strip() or len(model.strip()) > 120 or any(ord(char) < 32 for char in model):
                 raise ValueError(f"Enter a valid {stage.upper()} model ID")
             stage_models[stage] = model.strip()
+        tts_voice = body.get("tts_voice") or default_tts_voice(body["tts_provider"], stage_models["tts"])
+        if not isinstance(tts_voice, str) or not tts_voice.strip() or len(tts_voice.strip()) > 160:
+            raise ValueError("Choose a voice supported by the selected TTS model")
+        tts_voice = tts_voice.strip()
         post_call_model = (body.get("post_call_model") or "").strip()
         if len(post_call_model) > 120 or any(ord(char) < 32 for char in post_call_model):
             raise ValueError("Enter a valid post-call model ID")
@@ -234,8 +241,8 @@ class AgentStore:
                     post_call_mcp_server_ids_json, knowledge_base_ids_json, post_call_knowledge_base_ids_json,
                     connection_type, call_direction,
                     inbound_number_id, outbound_number_id, websocket_connection_id,
-                    stt_model, tts_model, llm_model, post_call_model, post_call_provider
-                ) VALUES (?, ?, ?, 'huggingface', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    stt_model, tts_model, tts_voice, llm_model, post_call_model, post_call_provider
+                ) VALUES (?, ?, ?, 'huggingface', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, provider=excluded.provider,
                     language=excluded.language, languages_json=excluded.languages_json, live_prompt=excluded.live_prompt,
                     post_call_enabled=excluded.post_call_enabled, post_call_prompt=excluded.post_call_prompt,
@@ -251,7 +258,8 @@ class AgentStore:
                     connection_type=excluded.connection_type, call_direction=excluded.call_direction,
                     inbound_number_id=excluded.inbound_number_id, outbound_number_id=excluded.outbound_number_id,
                     websocket_connection_id=excluded.websocket_connection_id,
-                    stt_model=excluded.stt_model, tts_model=excluded.tts_model, llm_model=excluded.llm_model,
+                    stt_model=excluded.stt_model, tts_model=excluded.tts_model, tts_voice=excluded.tts_voice,
+                    llm_model=excluded.llm_model,
                     post_call_model=excluded.post_call_model, post_call_provider=excluded.post_call_provider
             """, (profile_id, customer_id, name, language, _json(languages), live_prompt,
                   int(body["post_call_enabled"]), post_call_prompt, _json(criteria), _json(schema), created_at, now,
@@ -259,7 +267,7 @@ class AgentStore:
                   post_call_webhook_token_env, _json(post_call_mcp_servers), _json(post_call_mcp_server_ids),
                   _json(knowledge_base_ids), _json(post_call_knowledge_base_ids), connection_type, call_direction,
                   inbound_number_id, outbound_number_id, websocket_connection_id,
-                  stage_models["stt"], stage_models["tts"], stage_models["llm"], post_call_model or None,
+                  stage_models["stt"], stage_models["tts"], tts_voice, stage_models["llm"], post_call_model or None,
                   post_call_provider))
             row = db.execute("SELECT * FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, profile_id)).fetchone()
             return self._profile(row)

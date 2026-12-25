@@ -2769,6 +2769,7 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
 .agent-card-voice-copy small { color: var(--cv-muted); font-size: 10px; font-weight: 600; letter-spacing: .035em; text-transform: uppercase; }
 .agent-card-voice-copy strong { overflow: hidden; color: var(--cv-text); font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .agent-card-voice-copy span { overflow: hidden; color: var(--cv-muted); font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tts-playground-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .agent-card-preview-button.MuiButton-root {
   display: inline-flex;
   flex: 0 0 auto;

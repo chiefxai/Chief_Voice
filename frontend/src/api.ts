@@ -224,7 +224,7 @@ export type PostConfig = { enabled: boolean; prompt: string; criteria: string[];
 export type MCPServerProfile = { name: string; transport: 'http' | 'sse'; url: string; token_env?: string | null };
 export type MCPServer = MCPServerProfile & { id: string; created_at: string; updated_at: string };
 export type AgentProfile = { id: string; name: string; core_engine: string; stt_provider: string; tts_provider: string;
-  llm_provider: string; stt_model: string; tts_model: string; llm_model: string;
+  llm_provider: string; stt_model: string; tts_model: string; tts_voice: string; llm_model: string;
   language: string; languages: string[]; live_prompt: string;
   connection_type: 'telephony' | 'websocket'; call_direction: CallDirection;
   inbound_number_id: string | null; outbound_number_id: string | null; websocket_connection_id: string | null;
@@ -241,9 +241,11 @@ export type KnowledgeBaseDetail = KnowledgeBase & { sources: KnowledgeSource[] }
 export type TelephonyUsageRate = { number_id: string; inbound_per_minute: string | null; outbound_per_minute: string | null; updated_at: string };
 export type UsagePricing = { currency: string; rates: TelephonyUsageRate[] };
 export type AgentProvider = { id: string; label: string; models?: string[]; default_model?: string };
+export type AgentTTSVoice = { id: string; label: string; languages: string[] };
 export type AgentStageProviders = { stt: AgentProvider[]; tts: AgentProvider[]; llm: AgentProvider[] };
 export type AgentsResponse = { core_engine: AgentProvider; stage_providers: AgentStageProviders;
-  post_call_models_by_provider: Record<string, string[]>; agents: AgentProfile[] };
+  post_call_models_by_provider: Record<string, string[]>;
+  tts_voices_by_model: Record<string, Record<string, AgentTTSVoice[]>>; agents: AgentProfile[] };
 export type Outbound = { batch_id: string; status: string; jobs: {
   job_id: string; destination: string; status: string; session_id?: string | null; error?: string | null;
 }[] };
