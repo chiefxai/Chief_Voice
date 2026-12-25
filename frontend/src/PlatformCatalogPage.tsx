@@ -173,6 +173,24 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
           <div key={model.id}><span>{model.id}</span><span>Replaced by {model.replacement_model_id || 'another model'} · {model.migrated_count || 0} references moved</span></div>)}
       </div>}
       <div className="platform-model-note">Defaults affect new configurations. Retiring a model first moves saved agents and queued evaluations to an active replacement.</div>
+      {category === 'TTS' && <section className="platform-tts-registry">
+        <div className="platform-tts-registry-heading"><strong>Voice registry</strong>
+          <span>Shared with agent creation</span></div>
+        {provider.models.map(model => {
+          const voices = provider.voice_catalog?.[model] || [];
+          const languages = provider.language_catalog?.[model] || [];
+          return <details className="platform-tts-model-registry" key={model}>
+            <summary><span>{stageModelLabel(provider.id, model)}</span><span>{voices.length} voices</span></summary>
+            <div className="platform-tts-registry-languages">
+              <span>Languages</span>
+              {languages.map(language => <Chip key={language.code} size="small" label={language.label} />)}
+            </div>
+            {voices.length ? <div className="platform-tts-voice-list">
+              {voices.map(voice => <div key={voice.id}><span>{voice.label}</span><code>{voice.id}</code></div>)}
+            </div> : <span className="platform-tts-registry-empty">No voice entries are registered for this model.</span>}
+          </details>;
+        })}
+      </section>}
       {stage && credentialFields.length > 0 && <>
         <Dialog open={credentialsOpen} onClose={() => !saveCredentials.isPending && setCredentialsOpen(false)} fullWidth maxWidth="sm">
           <DialogTitle>{credentialStatus?.configured ? 'Update' : 'Add'} {provider.label} credentials</DialogTitle>

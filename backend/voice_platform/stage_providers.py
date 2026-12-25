@@ -36,6 +36,11 @@ DEFAULT_MODELS = {
 
 SARVAM_LANGUAGES = ["en-IN", "hi-IN", "bn-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN", "gu-IN", "pa-IN", "od-IN"]
 SARVAM_V4_LANGUAGE_TAGS = {"en", "enhi", "hi", "bn", "gu", "kn", "ml", "mr", "or", "pa", "ta", "te"}
+SARVAM_LANGUAGE_LABELS = {
+    "en-IN": "English (India)", "hi-IN": "Hindi", "bn-IN": "Bengali", "ta-IN": "Tamil",
+    "te-IN": "Telugu", "kn-IN": "Kannada", "ml-IN": "Malayalam", "mr-IN": "Marathi",
+    "gu-IN": "Gujarati", "pa-IN": "Punjabi", "od-IN": "Odia",
+}
 SARVAM_V3_VOICES = (
     ("shubh", "Shubh · Male"), ("aditya", "Aditya · Male"), ("rahul", "Rahul · Male"),
     ("rohan", "Rohan · Male"), ("amit", "Amit · Male"), ("dev", "Dev · Male"),
@@ -103,7 +108,8 @@ SARVAM_V4_VOICES = (
 def tts_voice_options(provider_id: str, model_id: str) -> list[dict]:
     """Return voice IDs supported by an active TTS model for configuration and preview."""
     if provider_id == "sarvam" and model_id == "bulbul:v4-flash":
-        return [{"id": voice, "label": label, "languages": SARVAM_LANGUAGES} for voice, label in SARVAM_V4_VOICES]
+        return [{"id": voice, "label": label, "languages": SARVAM_LANGUAGES}
+                for voice, label in SARVAM_V4_VOICES]
     if provider_id == "sarvam" and model_id == "bulbul:v3":
         return [{"id": voice, "label": label, "languages": SARVAM_LANGUAGES} for voice, label in SARVAM_V3_VOICES]
     if provider_id == "gcp":
@@ -142,6 +148,20 @@ def tts_voice_languages(provider_id: str, model_id: str, voice_id: str) -> list[
     if valid_tts_voice_id(provider_id, model_id, voice_id):
         return list(SARVAM_LANGUAGES)
     return []
+
+
+def tts_language_options(provider_id: str, model_id: str) -> list[dict[str, str]]:
+    """Provider-neutral language options owned by the backend TTS model catalog."""
+    if provider_id == "sarvam" and model_id in {"bulbul:v4-flash", "bulbul:v3"}:
+        codes = SARVAM_LANGUAGES
+    elif provider_id == "chiefvoice" and model_id == "chiefvoice-indic-onnx-v1":
+        codes = ["en-IN", "ta-IN"]
+    elif provider_id == "gcp":
+        match = re.match(r"^([a-z]{2,3}-[A-Z]{2})-", model_id)
+        codes = [match.group(1)] if match else []
+    else:
+        codes = []
+    return [{"code": code, "label": SARVAM_LANGUAGE_LABELS.get(code, code)} for code in codes]
 
 
 def validate_stage_provider(stage: str, provider_id: str) -> bool:

@@ -2693,6 +2693,20 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
 .platform-model-retired-list > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 10px; font-size: 10px; }
 .platform-model-retired-list > div > span:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .platform-model-note { color: var(--cv-muted); font-size: 10px; line-height: 1.45; }
+.platform-tts-registry { display: grid; width: 100%; gap: 7px; margin-top: 2px; }
+.platform-tts-registry-heading { display: flex; justify-content: space-between; gap: 8px; color: var(--cv-text); font-size: 11px; }
+.platform-tts-registry-heading > span { color: var(--cv-muted); font-size: 10px; }
+.platform-tts-model-registry { min-width: 0; border: 1px solid var(--cv-border); border-radius: 9px; background: var(--cv-surface-raised); }
+.platform-tts-model-registry > summary { display: flex; min-height: 34px; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 9px; color: var(--cv-text); cursor: pointer; font-size: 10px; list-style-position: inside; }
+.platform-tts-model-registry > summary > span:last-child { color: var(--cv-muted); white-space: nowrap; }
+.platform-tts-registry-languages { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 9px 8px; }
+.platform-tts-registry-languages > span { width: 100%; color: var(--cv-muted); font-size: 10px; }
+.platform-tts-registry-languages .MuiChip-root { height: 21px; font-size: 9px; }
+.platform-tts-voice-list { display: grid; max-height: 190px; overflow: auto; border-top: 1px solid var(--cv-border); }
+.platform-tts-voice-list > div { display: flex; min-width: 0; justify-content: space-between; gap: 8px; padding: 6px 9px; border-bottom: 1px solid var(--cv-border); color: var(--cv-text); font-size: 10px; }
+.platform-tts-voice-list > div:last-child { border-bottom: 0; }
+.platform-tts-voice-list code { overflow: hidden; color: var(--cv-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.platform-tts-registry-empty { display: block; padding: 0 9px 8px; color: var(--cv-muted); font-size: 10px; }
 .platform-agent-capabilities { display: flex; width: 100%; flex-direction: column; gap: 0; margin-top: 5px; padding-top: 10px; border-top: 1px solid var(--cv-border); }
 .platform-agent-capabilities > small { margin-bottom: 2px; color: var(--cv-muted); font-size: 11px; }
 .platform-agent-capability-row { display: flex; min-height: 52px; align-items: center; justify-content: space-between; gap: 12px; }

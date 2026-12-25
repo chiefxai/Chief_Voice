@@ -18,19 +18,21 @@ type AgentDraft = Omit<AgentProfile, 'id' | 'created_at' | 'updated_at' | 'core_
 };
 const COMMON_LANGUAGES = ['English', 'Hindi', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Bengali', 'Marathi', 'Gujarati',
   'Punjabi', 'Urdu', 'Arabic', 'Spanish', 'French', 'German', 'Portuguese', 'Japanese', 'Korean', 'Chinese'];
-const LANGUAGE_BASES: Record<string, string> = {
-  english: 'en', hindi: 'hi', tamil: 'ta', telugu: 'te', kannada: 'kn', malayalam: 'ml', bengali: 'bn',
-  marathi: 'mr', gujarati: 'gu', punjabi: 'pa', urdu: 'ur', arabic: 'ar', spanish: 'es', french: 'fr',
-  german: 'de', portuguese: 'pt', japanese: 'ja', korean: 'ko', chinese: 'zh',
+const TTS_PREVIEW_SAMPLES: Record<string, string> = {
+  'en-IN': 'Hello! I’m ready to help. How can I assist you today?',
+  'hi-IN': 'नमस्ते! मैं आपकी सहायता के लिए तैयार हूँ।',
+  'bn-IN': 'নমস্কার! আমি আপনাকে সাহায্য করতে প্রস্তুত।',
+  'ta-IN': 'வணக்கம்! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?',
+  'te-IN': 'నమస్కారం! మీకు సహాయం చేయడానికి నేను సిద్ధంగా ఉన్నాను.',
+  'kn-IN': 'ನಮಸ್ಕಾರ! ನಿಮಗೆ ಸಹಾಯ ಮಾಡಲು ನಾನು ಸಿದ್ಧವಾಗಿದ್ದೇನೆ.',
+  'ml-IN': 'നമസ്കാരം! നിങ്ങളെ സഹായിക്കാൻ ഞാൻ തയ്യാറാണ്.',
+  'mr-IN': 'नमस्कार! मी तुमची मदत करण्यासाठी तयार आहे.',
+  'gu-IN': 'નમસ્તે! હું તમને મદદ કરવા તૈયાર છું.',
+  'pa-IN': 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ! ਮੈਂ ਤੁਹਾਡੀ ਮਦਦ ਲਈ ਤਿਆਰ ਹਾਂ।',
+  'od-IN': 'ନମସ୍କାର! ମୁଁ ଆପଣଙ୍କୁ ସାହାଯ୍ୟ କରିବାକୁ ପ୍ରସ୍ତୁତ।',
 };
-const SARVAM_PREVIEW_LANGUAGES = ['en-IN', 'hi-IN', 'bn-IN', 'ta-IN', 'te-IN', 'kn-IN', 'ml-IN', 'mr-IN', 'gu-IN', 'pa-IN', 'od-IN'];
-const ENGLISH_TTS_SAMPLE = 'Hello! I’m ready to help. How can I assist you today?';
-const TAMIL_TTS_SAMPLE = 'வணக்கம்! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?';
-const supportedLocale = (language: string, supported: string[]) => {
-  const normalized = language.trim().toLowerCase();
-  const base = LANGUAGE_BASES[normalized] || normalized.split('-')[0];
-  return supported.find(locale => locale.toLowerCase().split('-')[0] === base);
-};
+const ENGLISH_TTS_SAMPLE = TTS_PREVIEW_SAMPLES['en-IN'];
+const TAMIL_TTS_SAMPLE = TTS_PREVIEW_SAMPLES['ta-IN'];
 const languagesOf = (agent: AgentProfile) => agent.languages?.length ? agent.languages : [agent.language].filter(Boolean);
 const providerName = (provider: string) => provider === 'gcp' ? 'Google Cloud' : provider === 'sarvam' ? 'Sarvam' : provider;
 const defaultModels = {
@@ -151,6 +153,8 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const [previewingAgentId, setPreviewingAgentId] = useState<string | null>(null);
   const [ttsPreviewText, setTtsPreviewText] = useState(ENGLISH_TTS_SAMPLE);
   const [ttsPreviewLanguage, setTtsPreviewLanguage] = useState('');
+  const [ttsPreviewOpen, setTtsPreviewOpen] = useState(false);
+  const [ttsPreviewAutoPlay, setTtsPreviewAutoPlay] = useState(false);
   const [previewedTtsVoiceKey, setPreviewedTtsVoiceKey] = useState('');
   const previewAudio = useRef<HTMLAudioElement | null>(null);
   const previewObjectUrl = useRef<string | null>(null);
@@ -306,13 +310,11 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const activeTtsVoices: AgentTTSVoice[] = query.data?.tts_voices_by_model[form.tts_provider]?.[form.tts_model] || [];
   const activeTtsVoice: AgentTTSVoice | string | undefined = activeTtsVoices.find(voice => voice.id === form.tts_voice)
     || (form.tts_voice || activeTtsVoices[0]);
+  const activeTtsModelLanguages = query.data?.tts_languages_by_model[form.tts_provider]?.[form.tts_model] || [];
   const activeTtsVoiceLanguages = typeof activeTtsVoice === 'string'
-    ? form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash' ? SARVAM_PREVIEW_LANGUAGES : []
+    ? activeTtsModelLanguages.map(language => language.code)
     : activeTtsVoice?.languages || [];
-  const ttsPreviewLanguages = form.languages.map(language => ({
-    label: language,
-    code: activeTtsVoice ? supportedLocale(language, activeTtsVoiceLanguages) : undefined,
-  })).filter((item): item is { label: string; code: string } => !!item.code);
+  const ttsPreviewLanguages = activeTtsModelLanguages.filter(language => activeTtsVoiceLanguages.includes(language.code));
   const activePreviewLanguage = ttsPreviewLanguages.find(item => item.code === ttsPreviewLanguage)?.code
     || ttsPreviewLanguages[0]?.code || '';
   const ttsVoiceKey = `${form.tts_provider}/${form.tts_model}/${form.tts_voice}`;
@@ -347,6 +349,20 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   useEffect(() => {
     if (ttsPreviewLanguage !== activePreviewLanguage) setTtsPreviewLanguage(activePreviewLanguage);
   }, [ttsPreviewLanguage, activePreviewLanguage]);
+  useEffect(() => {
+    if (!ttsPreviewAutoPlay) return;
+    setTtsPreviewAutoPlay(false);
+    if (!activePreviewLanguage || !form.tts_model || !activeTtsVoice || !ttsPreviewText.trim()) return;
+    void previewVoice('draft', {
+      provider_id: form.tts_provider,
+      model_id: form.tts_model,
+      voice_id: typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice.id || form.tts_voice,
+      languages: form.languages,
+      language_code: activePreviewLanguage,
+      text: ttsPreviewText,
+    });
+  }, [ttsPreviewAutoPlay, activePreviewLanguage, form.tts_provider, form.tts_model, form.tts_voice,
+    form.languages, activeTtsVoice, ttsPreviewText, previewVoice]);
   useEffect(() => {
     if (previewingAgentId === 'draft') stopVoicePreview();
   }, [form.tts_provider, form.tts_model, form.tts_voice, form.languages, ttsPreviewText]);
@@ -671,70 +687,39 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                       : 'Models registered by the platform administrator.'} />} />
               </Stack>;
             })}
-            <Paper className="agent-tts-playground" variant="outlined" elevation={0} sx={{ p: { xs: 1.75, md: 2.25 }, borderRadius: 2.5 }}>
-              <Stack spacing={1.5}>
-                <div>
-                  <Typography variant="h6" fontWeight={700}>TTS voice playground</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Choose a voice supported by this TTS model, enter sample text, and listen before saving the agent.
-                  </Typography>
-                </div>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <Autocomplete<AgentTTSVoice, false, false, boolean>
-                    freeSolo={form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash'} sx={{ flex: 1 }}
-                    options={activeTtsVoices} value={activeTtsVoice || null}
-                    getOptionLabel={voice => typeof voice === 'string' ? voice : voice.label}
-                    isOptionEqualToValue={(option, value) => typeof value !== 'string' && option.id === value.id}
-                    onChange={(_, voice) => setForm(current => ({ ...current,
-                      tts_voice: typeof voice === 'string' ? voice : voice?.id || '' }))}
-                    onInputChange={(_, value, reason) => {
-                      if (reason === 'input' && form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash') {
-                        setForm(current => ({ ...current, tts_voice: value }));
-                      }
-                    }}
-                    disabled={!activeTtsVoices.length}
-                    renderInput={params => <TextField {...params} label="Voice" helperText={activeTtsVoices.length
-                      ? `${activeTtsVoices.length} suggested voices. Search by name/style or enter an exact provider voice ID.`
-                      : 'No voices are registered for this model.'} />} />
-                  <TextField select sx={{ flex: 0.7 }} label="Preview language" value={activePreviewLanguage}
-                    onChange={event => {
-                      const language = event.target.value;
-                      setTtsPreviewLanguage(language);
-                      if (ttsPreviewText === ENGLISH_TTS_SAMPLE || ttsPreviewText === TAMIL_TTS_SAMPLE) {
-                        setTtsPreviewText(language === 'ta-IN' ? TAMIL_TTS_SAMPLE : ENGLISH_TTS_SAMPLE);
-                      }
-                    }} disabled={!ttsPreviewLanguages.length}
-                    helperText={ttsPreviewLanguages.length ? 'Only languages supported by the selected voice are shown.' : 'Add a language supported by this voice above.'}>
-                    {ttsPreviewLanguages.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
-                  </TextField>
-                </Stack>
-                <TextField label="Preview text" multiline minRows={3} maxRows={6} value={ttsPreviewText}
-                  onChange={event => setTtsPreviewText(event.target.value)} inputProps={{ maxLength: 2500 }}
-                  helperText={`${ttsPreviewText.length}/2,500 characters`} />
-                <div className="agent-tts-playground-actions">
-                  <Button variant="contained" startIcon={previewingAgentId === 'draft'
-                    ? <Square size={15} /> : <Volume2 size={16} />}
-                    disabled={previewingAgentId !== null && previewingAgentId !== 'draft'
-                      || !form.tts_model || !activeTtsVoice || !activePreviewLanguage || !ttsPreviewText.trim()}
-                    onClick={() => void previewVoice('draft', {
-                      provider_id: form.tts_provider,
-                      model_id: form.tts_model,
-                      voice_id: typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice?.id || form.tts_voice,
-                      languages: form.languages,
-                      language_code: activePreviewLanguage,
-                      text: ttsPreviewText,
-                    })}>
-                    {previewingAgentId === 'draft' ? 'Stop preview' : 'Play preview'}
-                  </Button>
-                  <Typography variant="caption" color="text.secondary">
-                    Preview uses the draft settings above. Your provider credentials stay on the server.
-                  </Typography>
-                </div>
-                {customTtsVoiceNeedsPreview && <Typography variant="caption" color="warning.main">
-                  Preview this custom voice ID successfully before saving; the provider must confirm that it exists.
-                </Typography>}
-              </Stack>
-            </Paper>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'flex-start' }}>
+              <Autocomplete<AgentTTSVoice, false, false, boolean>
+                freeSolo={form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash'} sx={{ flex: 1 }}
+                options={activeTtsVoices} value={activeTtsVoice || null}
+                getOptionLabel={voice => typeof voice === 'string' ? voice : voice.label}
+                isOptionEqualToValue={(option, value) => typeof value !== 'string' && option.id === value.id}
+                onChange={(_, voice) => setForm(current => ({ ...current,
+                  tts_voice: typeof voice === 'string' ? voice : voice?.id || '' }))}
+                onInputChange={(_, value, reason) => {
+                  if (reason === 'input' && form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash') {
+                    setForm(current => ({ ...current, tts_voice: value }));
+                  }
+                }}
+                disabled={!activeTtsVoices.length}
+                renderInput={params => <TextField {...params} label="TTS voice" helperText={activeTtsVoices.length
+                  ? `${activeTtsVoices.length} suggested voices. Search by name/style or enter an exact provider voice ID.`
+                  : 'No voices are registered for this model.'} />} />
+              <Button variant="outlined" startIcon={<Volume2 size={16} />} sx={{ mt: { md: 1 }, whiteSpace: 'nowrap' }}
+                disabled={previewingAgentId !== null && previewingAgentId !== 'draft'
+                  || !form.tts_model || !activeTtsVoice || !activePreviewLanguage}
+                onClick={() => {
+                  if (Object.values(TTS_PREVIEW_SAMPLES).includes(ttsPreviewText) || !ttsPreviewText.trim()) {
+                    setTtsPreviewText(TTS_PREVIEW_SAMPLES[activePreviewLanguage] || ENGLISH_TTS_SAMPLE);
+                  }
+                  setTtsPreviewOpen(true);
+                  setTtsPreviewAutoPlay(true);
+                }}>
+                Preview voice
+              </Button>
+            </Stack>
+            {customTtsVoiceNeedsPreview && <Typography variant="caption" color="warning.main">
+              Preview this custom voice ID successfully before saving; the provider must confirm that it exists.
+            </Typography>}
             <Autocomplete multiple freeSolo options={COMMON_LANGUAGES} value={form.languages}
               onChange={(_, languages) => setForm({ ...form, languages, language: languages[0] || '' })}
               renderInput={params => <TextField {...params} label="Supported languages"
@@ -822,6 +807,58 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
           onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>
       </div>
     </Paper>}
+    <Dialog open={ttsPreviewOpen} onClose={() => {
+      setTtsPreviewOpen(false);
+      setTtsPreviewAutoPlay(false);
+      if (previewingAgentId === 'draft') stopVoicePreview();
+    }} fullWidth maxWidth="sm">
+      <DialogTitle>Preview TTS voice</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ pt: 0.5 }}>
+          <Typography variant="body2" color="text.secondary">
+            {typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice?.label || form.tts_voice}
+            {' · '}{stageModelLabel(form.tts_provider, form.tts_model)}
+          </Typography>
+          <TextField select label="Language" value={activePreviewLanguage}
+            onChange={event => {
+              const language = event.target.value;
+              setTtsPreviewLanguage(language);
+              if (Object.values(TTS_PREVIEW_SAMPLES).includes(ttsPreviewText)) {
+                setTtsPreviewText(TTS_PREVIEW_SAMPLES[language] || ENGLISH_TTS_SAMPLE);
+              }
+            }} disabled={!ttsPreviewLanguages.length}>
+            {ttsPreviewLanguages.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
+          </TextField>
+          <TextField label="Sample text" multiline minRows={3} maxRows={8} value={ttsPreviewText}
+            onChange={event => setTtsPreviewText(event.target.value)} inputProps={{ maxLength: 2500 }}
+            helperText={`${ttsPreviewText.length}/2,500 characters · Edit this text to try your own phrase.`} />
+          <Typography variant="caption" color="text.secondary">
+            Preview uses the current draft settings. Provider credentials stay on the server.
+          </Typography>
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2.5 }}>
+        <Button onClick={() => {
+          setTtsPreviewOpen(false);
+          setTtsPreviewAutoPlay(false);
+          if (previewingAgentId === 'draft') stopVoicePreview();
+        }}>Close</Button>
+        <Button variant="contained" startIcon={previewingAgentId === 'draft'
+          ? <Square size={15} /> : <Volume2 size={16} />}
+          disabled={previewingAgentId !== null && previewingAgentId !== 'draft'
+            || !form.tts_model || !activeTtsVoice || !activePreviewLanguage || !ttsPreviewText.trim()}
+          onClick={() => void previewVoice('draft', {
+            provider_id: form.tts_provider,
+            model_id: form.tts_model,
+            voice_id: typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice?.id || form.tts_voice,
+            languages: form.languages,
+            language_code: activePreviewLanguage,
+            text: ttsPreviewText,
+          })}>
+          {previewingAgentId === 'draft' ? 'Stop preview' : 'Play preview'}
+        </Button>
+      </DialogActions>
+    </Dialog>
     <Dialog open={!!remove} onClose={() => setRemove(null)}>
       <DialogTitle>Delete agent?</DialogTitle><DialogContent><Typography>Delete {remove?.name} and its saved live and post-call configuration?</Typography></DialogContent>
       <DialogActions><Button onClick={() => setRemove(null)}>Cancel</Button>

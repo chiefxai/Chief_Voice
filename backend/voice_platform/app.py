@@ -40,7 +40,7 @@ from .number_settings import NumberSettings
 from .provider_profiles import ProviderProfiles, provider_catalog
 from .websocket_security import normalize_websocket_security, websocket_security_rejection
 from .providers import PROVIDERS, provider_label, runtime_provider
-from .stage_providers import STAGES, default_tts_voice, tts_voice_languages, tts_voice_options, valid_tts_voice_id
+from .stage_providers import STAGES, default_tts_voice, tts_language_options, tts_voice_languages, tts_voice_options, valid_tts_voice_id
 from .agents import AgentStore
 from .knowledge_bases import KnowledgeBaseStore
 from .mcp_servers import MCPServerStore
@@ -2244,6 +2244,13 @@ async def get_platform_catalog(request: Request) -> dict:
             provider["credential_status"] = await asyncio.to_thread(
                 request.app.state.platform_credentials.status, stage, provider["id"],
             )
+    for provider in stages["tts"]:
+        provider["voice_catalog"] = {
+            model_id: tts_voice_options(provider["id"], model_id) for model_id in provider["models"]
+        }
+        provider["language_catalog"] = {
+            model_id: tts_language_options(provider["id"], model_id) for model_id in provider["models"]
+        }
     langchain_capabilities = await asyncio.to_thread(request.app.state.platform_agent_capabilities.get)
     return {
         "agents": [
@@ -2375,9 +2382,14 @@ async def list_agents(customer_id: str, request: Request) -> dict:
         provider["id"]: {model_id: tts_voice_options(provider["id"], model_id) for model_id in provider["models"]}
         for provider in stage_providers["tts"]
     }
+    tts_languages_by_model = {
+        provider["id"]: {model_id: tts_language_options(provider["id"], model_id) for model_id in provider["models"]}
+        for provider in stage_providers["tts"]
+    }
     return {"core_engine": {"id": "huggingface", "label": "Hugging Face Speech-to-Speech"},
             "stage_providers": stage_providers, "post_call_models_by_provider": post_call_models_by_provider,
-            "tts_voices_by_model": tts_voices_by_model, "agents": agents}
+            "tts_voices_by_model": tts_voices_by_model, "tts_languages_by_model": tts_languages_by_model,
+            "agents": agents}
 
 
 async def _synthesize_customer_voice_preview(

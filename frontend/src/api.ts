@@ -109,7 +109,8 @@ export type PlatformCredentialField = { id: string; label: string };
 export type PlatformCredentialStatus = { configured: boolean; fields: string[]; updated_at: string | null };
 export type PlatformStageProvider = { id: string; label: string; models: string[]; default_model: string;
   model_details: PlatformCatalogModel[]; credential_fields?: PlatformCredentialField[];
-  credential_status?: PlatformCredentialStatus };
+  credential_status?: PlatformCredentialStatus;
+  voice_catalog?: Record<string, AgentTTSVoice[]>; language_catalog?: Record<string, AgentTTSLanguage[]> };
 export type PlatformStage = 'stt' | 'tts' | 'llm';
 export const savePlatformProviderCredentials = async (stage: PlatformStage, providerId: string,
   credentials: Record<string, string>) =>
@@ -242,10 +243,12 @@ export type TelephonyUsageRate = { number_id: string; inbound_per_minute: string
 export type UsagePricing = { currency: string; rates: TelephonyUsageRate[] };
 export type AgentProvider = { id: string; label: string; models?: string[]; default_model?: string };
 export type AgentTTSVoice = { id: string; label: string; languages: string[] };
+export type AgentTTSLanguage = { code: string; label: string };
 export type AgentStageProviders = { stt: AgentProvider[]; tts: AgentProvider[]; llm: AgentProvider[] };
 export type AgentsResponse = { core_engine: AgentProvider; stage_providers: AgentStageProviders;
   post_call_models_by_provider: Record<string, string[]>;
-  tts_voices_by_model: Record<string, Record<string, AgentTTSVoice[]>>; agents: AgentProfile[] };
+  tts_voices_by_model: Record<string, Record<string, AgentTTSVoice[]>>;
+  tts_languages_by_model: Record<string, Record<string, AgentTTSLanguage[]>>; agents: AgentProfile[] };
 export type Outbound = { batch_id: string; status: string; jobs: {
   job_id: string; destination: string; status: string; session_id?: string | null; error?: string | null;
 }[] };
