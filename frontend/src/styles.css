@@ -2666,6 +2666,14 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
 .platform-catalog-models > small { color: var(--cv-muted); font-size: 11px; }
 .platform-catalog-models > div { display: flex; flex-wrap: wrap; gap: 6px; }
 .platform-model-admin { display: flex; width: 100%; flex-direction: column; gap: 9px; margin-top: 3px; }
+.platform-provider-credentials { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; border: 1px solid var(--cv-border); border-radius: 10px; background: var(--cv-surface-raised); }
+.platform-provider-credentials-copy { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.platform-provider-credentials-icon { display: grid; width: 28px; height: 28px; flex: 0 0 28px; place-items: center; border-radius: 8px; color: var(--cv-violet); background: color-mix(in srgb, var(--cv-violet) 12%, transparent); }
+.platform-provider-credentials-copy > div { display: grid; min-width: 0; gap: 2px; }
+.platform-provider-credentials-copy strong { color: var(--cv-text); font-size: 11px; font-weight: 600; }
+.platform-provider-credentials-copy small { color: var(--cv-muted); font-size: 10px; }
+.platform-provider-credentials-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; }
+.platform-provider-credentials-actions .MuiButton-root { min-width: 0; padding: 4px 7px; font-size: 10px; }
 .platform-model-admin-heading { display: flex; align-items: center; justify-content: space-between; color: var(--cv-muted); font-size: 11px; }
 .platform-model-admin-heading > small, .platform-model-retired-list > small { font-size: 11px; }
 .platform-model-admin-list { display: grid; gap: 0; border-top: 1px solid var(--cv-border); }

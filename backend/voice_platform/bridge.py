@@ -31,7 +31,7 @@ logger = logging.getLogger("voice.bridge")
 
 _SAFE_LOG_FIELDS = {
     "session_id", "job_id", "event_no", "attempt", "mcp_server_count", "status", "reason",
-    "error_type", "error_code", "scope", "source", "duration_ms", "duration_seconds",
+    "error_type", "error_code", "scope", "source", "stage", "model", "provider", "duration_ms", "duration_seconds",
     "bill_duration_seconds", "elapsed_ms", "queue_ms", "gap_ms", "caller_frames_forwarded",
     "agent_frames_sent", "interruptions", "pending_checkpoints", "duplicate_runtime_events",
     "codec", "sample_rate", "channel", "field", "failure", "storage", "outcome",

@@ -7,11 +7,15 @@ STAGE_PROVIDERS: dict[str, tuple[dict, ...]] = {
         {"id": "sarvam", "label": "Sarvam", "models": ("saaras:v4",)},
         {"id": "gcp", "label": "Google Cloud (GCP)",
          "models": ("chirp_3", "latest_long", "latest_short", "telephony", "telephony_short")},
+        {"id": "sherpa", "label": "Sherpa ONNX (self-hosted)",
+         "models": ("indicconformer-ta-ctc-int8", "parakeet-tdt-ctc-110m-en-int8")},
     ),
     "tts": (
         {"id": "sarvam", "label": "Sarvam", "models": ("bulbul:v4-flash", "bulbul:v3")},
         {"id": "gcp", "label": "Google Cloud (GCP)",
          "models": ("en-US-Chirp3-HD-Charon", "en-US-Chirp3-HD-Leda", "en-US-Neural2-A", "en-US-Studio-O")},
+        {"id": "chiefvoice", "label": "ChiefVoice Indic (self-hosted)",
+         "models": ("chiefvoice-indic-onnx-v1",)},
     ),
     "llm": (
         {"id": "sarvam", "label": "Sarvam",
@@ -22,8 +26,9 @@ STAGE_PROVIDERS: dict[str, tuple[dict, ...]] = {
 }
 
 DEFAULT_MODELS = {
-    "stt": {"sarvam": "saaras:v4", "gcp": "chirp_3"},
-    "tts": {"sarvam": "bulbul:v4-flash", "gcp": "en-US-Chirp3-HD-Charon"},
+    "stt": {"sarvam": "saaras:v4", "gcp": "chirp_3", "sherpa": "indicconformer-ta-ctc-int8"},
+    "tts": {"sarvam": "bulbul:v4-flash", "gcp": "en-US-Chirp3-HD-Charon",
+            "chiefvoice": "chiefvoice-indic-onnx-v1"},
     "llm": {"sarvam": "sarvam-105b-conversations", "gcp": "gemini-3.8-flash"},
 }
 

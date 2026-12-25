@@ -45,9 +45,9 @@ export TF_STATE_BUCKET_PROD=your-prod-state-bucket
 ./infra/deploy.sh dev
 ```
 
-Inspect and approve both Terraform plans. After dev is ready, deploy prod with `./infra/deploy.sh prod`. The script initializes the matching remote state, enables required APIs, builds the backend image, and applies the API/media Cloud Run services, API Gateway, VM, private networking, Secret Manager, and recording storage. It then records the generated Gateway and media URLs and reapplies Cloud Run with those origins.
+Inspect and approve both Terraform plans. After dev is ready, deploy prod with `./infra/deploy.sh prod`. The script initializes the matching remote state, enables required APIs, builds the backend, Sherpa STT, and ChiefVoice TTS images, and applies the API/media and private speech Cloud Run services, API Gateway, VM, private networking, Secret Manager, and recording storage. It then records the generated Gateway and media URLs and reapplies Cloud Run with those origins. CI also needs the repository Actions secret `TTS_REPO_READ_TOKEN` with read-only access to the private TTS repository.
 
-No hosted speech runtime is included. Live voice sessions remain disabled by the default runtime capacity of zero until an external speech WebSocket endpoint is available and configured.
+The stack includes CPU-only IAM-protected Sherpa STT and ChiefVoice TTS services, with no public invoker. Live voice sessions still require the Hugging Face conversation runtime WebSocket endpoint; the default runtime capacity is zero until that endpoint and capacity are configured.
 
 Cloud Run can scale the API and media roles independently. PostgreSQL and Redis share a single VM as requested. They are not a highly available database tier; configure encrypted off-VM backups and validate restore before storing customer data.
 

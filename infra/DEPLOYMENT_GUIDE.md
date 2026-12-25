@@ -17,7 +17,7 @@ The API, media, Cloud Tasks, database, Redis, operator, media-signing, and provi
 
 ## GitHub Actions deployment with Workload Identity Federation
 
-Production deploys automatically when a push to `main` changes `backend/**`, `infra/**`, or `.github/workflows/deploy-prod.yml`. It can also be dispatched manually with the `confirm_deploy` checkbox. The dev workflow is manual and requires the same checkbox. Both create an ignored environment tfvars file on the runner, build the backend image, and apply Terraform with short-lived Google credentials. Configure a required reviewer on the GitHub environment if you want an approval gate. Neither workflow uses a service-account JSON key.
+Production deploys automatically when a push to `main` changes `backend/**`, `speech/**`, `infra/**`, or `.github/workflows/deploy-prod.yml`. It can also be dispatched manually with the `confirm_deploy` checkbox. The dev workflow is manual and requires the same checkbox. Both check out the private TTS source, build the API, media, STT, and TTS images, and apply Terraform with short-lived Google credentials. Configure a required reviewer on the GitHub environment if you want an approval gate. Neither workflow uses a service-account JSON key.
 
 The confirmed production target is GCP project `chiefvoice-service` (`577933119654`) in `asia-south1`. Its production workflow is `.github/workflows/deploy-prod.yml`; set up its WIF provider with the repository and `prod` environment restricted to `chiefxai/Chief_Voice`, `prod`, and `main`:
 
@@ -95,6 +95,8 @@ Add these values to **Settings → Environments → prod → Environment variabl
 | `RECORDING_GCS_BUCKET` | `chiefvoice-service-prod-recordings-577933119654` (verify this globally unique name is available during the first apply) |
 | `SUPER_ADMIN_EMAILS` | Comma-separated platform-admin emails. Add the production sign-in email only to the private GitHub `prod` environment variables. |
 
+Add a GitHub **repository Actions secret** named `TTS_REPO_READ_TOKEN`. Create a fine-grained token with read-only Contents access to `chiefxai/chief-voice-tts-modal-backend`. Both deployment workflows use it only to check out the private TTS source before building its Cloud Run image. Do not put this token in Terraform variables, Vercel, or application runtime settings.
+
 The dev workflow uses the separate GitHub environment `dev` and must point to a separate dev GCP project and state bucket. Do not set its project to `chiefvoice-service`; that project is the production target. Do not put Vobiz credentials, database/Redis passwords, or service-account keys in GitHub variables. Customer provider credentials belong in the app, and generated infrastructure credentials belong in Secret Manager/state.
 
 ## 1. Prepare Google Cloud
@@ -136,7 +138,14 @@ export TF_STATE_BUCKET_DEV=YOUR_DEV_TERRAFORM_STATE_BUCKET
 ./infra/deploy.sh dev
 ```
 
-The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend image, and applies the API and media Cloud Run services, API Gateway, Cloud Tasks queue, private Postgres/Redis VM, Secret Manager entries, and recording bucket. Once the Gateway exists, the script reads its generated hostname and the media Cloud Run URL, updates the ignored tfvars, and applies those URLs to the Cloud Run services. Regional app and data resources run in Mumbai (`asia-south1`); API Gateway runs in Tokyo (`asia-northeast1`). No external load balancer is provisioned.
+The script initializes remote Terraform state, enables the required Google APIs, creates the image repository, builds the backend, Sherpa STT, and ChiefVoice TTS images, and applies the API and media services plus IAM-protected speech services, API Gateway, Cloud Tasks queue, Postgres/Redis VM, Secret Manager entries, and recording bucket. The STT and TTS services are CPU-only Cloud Run services in Mumbai, capped at one instance each and scaled to zero when idle. They have no public invoker; only the API service account can call them with an OIDC identity token. Once the Gateway exists, the script reads its generated hostname and the media Cloud Run URL, updates the ignored tfvars, and applies those URLs to the Cloud Run services. Regional app and data resources run in Mumbai (`asia-south1`); API Gateway runs in Tokyo (`asia-northeast1`). No external load balancer is provisioned.
+
+For local deploys, check out the private TTS repository and point the script at it:
+
+```sh
+git clone https://github.com/chiefxai/chief-voice-tts-modal-backend.git ../chief-voice-tts-modal-backend
+TTS_SOURCE_DIR="$PWD/../chief-voice-tts-modal-backend" ./infra/deploy.sh dev
+```
 
 After deployment, read the environment outputs:
 
@@ -163,11 +172,11 @@ Save and redeploy. `API_GATEWAY_URL` is read by Vercel routing and is not embedd
 
 Open `https://dev.voice.elvoryx.in`, register/sign in using the email listed in `super_admin_emails`, and confirm the app can reach the API. Then connect the Vobiz account from the Phone numbers page using its Auth ID and Auth Token. Check that the purchased numbers appear and verify inbound/outbound routing only on a test number. Confirm browser WebSocket sessions and recording access before using real callers.
 
-No speech runtime is deployed by this stack. Runtime capacity defaults to zero, keeping live speech sessions disabled until a hosted speech WebSocket endpoint is configured. The backend still supports an external runtime URL and optional OIDC audience for a future deployment. The pilot instructions in `LIVE_VOBIZ_PILOT.md` remain local-only.
+The stack now deploys Sherpa Tamil/English STT and ChiefVoice Indic TTS. Live agents can select these from their stage provider/model fields. Hugging Face remains the conversation runtime; set `runtime_url` to its reachable realtime WebSocket endpoint and raise `runtime_max_calls` before enabling live sessions. The capacity default remains zero. The pilot instructions in `LIVE_VOBIZ_PILOT.md` remain local-only.
 
 ## 6. Prepare prod
 
-The production Vercel project `chiefvoice-prod` is linked to `chiefxai/Chief_Voice`, uses **Root Directory** `frontend`, and serves `voice.elvoryx.in`. The frontend proxies REST requests to the generated API Gateway hostname and connects to the media service using its generated Cloud Run hostname. Do not add custom backend domains or a load balancer. Live voice calls remain gated until a speech runtime is configured. The production project variables are:
+The production Vercel project `chiefvoice-prod` is linked to `chiefxai/Chief_Voice`, uses **Root Directory** `frontend`, and serves `voice.elvoryx.in`. The frontend proxies REST requests to the generated API Gateway hostname and connects to the media service using its generated Cloud Run hostname. Do not add custom backend domains or a load balancer. Live voice calls remain gated until the core realtime conversation runtime is configured. The production project variables are:
 
 ```text
 VITE_DEPLOY_ENV=prod

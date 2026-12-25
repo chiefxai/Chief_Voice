@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, AudioLines, Cable, Mic, Phone, Radio, Sparkles } from 'lucide-react';
+import { Activity, AudioLines, Cable, KeyRound, Mic, Phone, Radio, Sparkles } from 'lucide-react';
 import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material';
-import { addPlatformModel, errorMessage, getPlatformCatalog, retirePlatformModel, saveLangChainCapabilities,
+import { addPlatformModel, deletePlatformProviderCredentials, errorMessage, getPlatformCatalog,
+  retirePlatformModel, saveLangChainCapabilities, savePlatformProviderCredentials,
   setPlatformModelDefault, type PlatformAgentCapabilities, type PlatformCatalog, type PlatformCatalogAgent,
   type PlatformStage, type PlatformStageProvider, type PlatformTelephonyProvider } from './api';
 import { LoadingState } from './LoadingState';
+import { stageModelLabel } from './stageModelLabel';
 import { useToast } from './ToastProvider';
 
 export type PlatformCatalogCategory = 'Agents' | 'LLM' | 'STT' | 'TTS' | 'Telephony';
@@ -76,6 +78,9 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
   const [newModelId, setNewModelId] = useState('');
   const [retiringModel, setRetiringModel] = useState('');
   const [replacementModelId, setReplacementModelId] = useState('');
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
+  const [removeCredentialsOpen, setRemoveCredentialsOpen] = useState(false);
+  const [credentialValues, setCredentialValues] = useState<Record<string, string>>({});
   const invalidate = () => client.invalidateQueries({ queryKey: ['platform-catalog'] });
   const addModel = useMutation({
     mutationFn: (modelId: string) => addPlatformModel(stage!, provider.id, modelId),
@@ -95,9 +100,26 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
     },
     onError: error => notify(errorMessage(error), 'error'),
   });
+  const saveCredentials = useMutation({
+    mutationFn: (values: Record<string, string>) => savePlatformProviderCredentials(stage!, provider.id, values),
+    onSuccess: async () => {
+      setCredentialValues({}); setCredentialsOpen(false); await invalidate();
+      notify('Provider credentials saved securely.', 'success');
+    },
+    onError: error => notify(errorMessage(error), 'error'),
+  });
+  const removeCredentials = useMutation({
+    mutationFn: () => deletePlatformProviderCredentials(stage!, provider.id),
+    onSuccess: async () => {
+      setRemoveCredentialsOpen(false); await invalidate(); notify('Provider credentials removed.', 'success');
+    },
+    onError: error => notify(errorMessage(error), 'error'),
+  });
   const capabilities = provider.capabilities || { mcp_tools: true, knowledge_base_context: true };
   const isLangChain = category === 'Agents' && provider.id === 'langchain';
   const modelDetails = provider.model_details || [];
+  const credentialFields = provider.credential_fields || [];
+  const credentialStatus = provider.credential_status;
   const activeReplacementOptions = provider.models.filter(model => model !== retiringModel);
   return <Paper className="platform-catalog-card" elevation={0}>
     <div className="platform-catalog-card-top"><span className="platform-catalog-provider-icon">{category === 'Agents' ? <Sparkles size={18} /> : <Activity size={18} />}</span>
@@ -105,11 +127,31 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
     <Typography component="h2">{provider.label}</Typography>
     <span className="platform-catalog-id">{provider.id}</span>
     {stage && <div className="platform-model-admin">
+      {stage === 'stt' && provider.id === 'sherpa' && <Alert severity="info" sx={{ mb: 1.5 }}>
+        Private CPU service. Tamil and English are available as separate recognition models; each agent selects one model. No provider credentials are required.
+      </Alert>}
+      {credentialFields.length > 0 && <section className="platform-provider-credentials">
+        <div className="platform-provider-credentials-copy">
+          <span className="platform-provider-credentials-icon"><KeyRound size={16} /></span>
+          <div><strong>Provider credentials</strong>
+            <small>{credentialStatus?.configured
+              ? `Configured · ${credentialStatus.fields.length} credential ${credentialStatus.fields.length === 1 ? 'field' : 'fields'}`
+              : 'Not configured'}</small>
+          </div>
+        </div>
+        <div className="platform-provider-credentials-actions">
+          <Button size="small" onClick={() => setCredentialsOpen(true)}>
+            {credentialStatus?.configured ? 'Update' : 'Add credentials'}
+          </Button>
+          {credentialStatus?.configured && <Button size="small" color="inherit"
+            disabled={removeCredentials.isPending} onClick={() => setRemoveCredentialsOpen(true)}>Remove</Button>}
+        </div>
+      </section>}
       <div className="platform-model-admin-heading"><small>Models</small><span>{provider.models.length} active</span></div>
       <div className="platform-model-admin-list">
         {modelDetails.filter(model => model.active).map(model => <div className="platform-model-row" key={model.id}>
-          <div className="platform-model-name"><strong>{model.id}</strong>
-            <span>{model.usage_count} agent {model.usage_count === 1 ? 'assignment' : 'assignments'}</span></div>
+          <div className="platform-model-name"><strong>{stage ? stageModelLabel(provider.id, model.id) : model.id}</strong>
+            <span>{stageModelLabel(provider.id, model.id) !== model.id ? `${model.id} · ` : ''}{model.usage_count} agent {model.usage_count === 1 ? 'assignment' : 'assignments'}</span></div>
           <div className="platform-model-actions">
             {model.default ? <Chip size="small" label="Default" /> : <Button size="small" onClick={() => setDefault.mutate(model.id)}
               disabled={setDefault.isPending || retire.isPending}>Make default</Button>}
@@ -131,6 +173,43 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
           <div key={model.id}><span>{model.id}</span><span>Replaced by {model.replacement_model_id || 'another model'} · {model.migrated_count || 0} references moved</span></div>)}
       </div>}
       <div className="platform-model-note">Defaults affect new configurations. Retiring a model first moves saved agents and queued evaluations to an active replacement.</div>
+      {stage && credentialFields.length > 0 && <>
+        <Dialog open={credentialsOpen} onClose={() => !saveCredentials.isPending && setCredentialsOpen(false)} fullWidth maxWidth="sm">
+          <DialogTitle>{credentialStatus?.configured ? 'Update' : 'Add'} {provider.label} credentials</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Enter a new value to add or rotate a credential. Saved values are encrypted at rest and never shown again.
+            </Typography>
+            {credentialFields.map(field => <TextField key={field.id} fullWidth sx={{ mb: 2 }}
+              label={field.label} value={credentialValues[field.id] || ''}
+              type={field.id === 'api_key' ? 'password' : 'text'}
+              multiline={field.id === 'service_account_json'} minRows={field.id === 'service_account_json' ? 5 : undefined}
+              autoComplete="new-password" placeholder={credentialStatus?.fields.includes(field.id) ? 'Already saved · enter a new value to replace' : ''}
+              onChange={event => setCredentialValues(values => ({ ...values, [field.id]: event.target.value }))}
+              helperText={field.id === 'service_account_json'
+                ? 'Paste the service account JSON document. It is stored only on the backend.'
+                : 'Stored only on the backend; it will not be returned to the browser.'} />)}
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setCredentialsOpen(false)} disabled={saveCredentials.isPending}>Cancel</Button>
+            <Button variant="contained" onClick={() => saveCredentials.mutate(Object.fromEntries(
+              Object.entries(credentialValues).filter(([, value]) => value.trim()),
+            ))} disabled={saveCredentials.isPending || !Object.values(credentialValues).some(value => value.trim())}>
+              Save credentials
+            </Button>
+          </DialogActions>
+        </Dialog>
+        <Dialog open={removeCredentialsOpen} onClose={() => !removeCredentials.isPending && setRemoveCredentialsOpen(false)} fullWidth maxWidth="xs">
+          <DialogTitle>Remove provider credentials?</DialogTitle>
+          <DialogContent><Typography variant="body2" color="text.secondary">
+            This removes the saved {provider.label} credentials for {category}. Provider calls that require them will no longer authenticate.
+          </Typography></DialogContent>
+          <DialogActions>
+            <Button onClick={() => setRemoveCredentialsOpen(false)} disabled={removeCredentials.isPending}>Cancel</Button>
+            <Button color="error" onClick={() => removeCredentials.mutate()} disabled={removeCredentials.isPending}>Remove credentials</Button>
+          </DialogActions>
+        </Dialog>
+      </>}
       <Dialog open={Boolean(retiringModel)} onClose={() => !retire.isPending && setRetiringModel('')} fullWidth maxWidth="xs">
         <DialogTitle>Swap and retire model</DialogTitle>
         <DialogContent>
@@ -139,7 +218,7 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
           </Typography>
           <TextField select fullWidth label="Replacement model" value={replacementModelId}
             onChange={event => setReplacementModelId(event.target.value)}>
-            {activeReplacementOptions.map(model => <MenuItem key={model} value={model}>{model}{model === provider.default_model ? ' · default' : ''}</MenuItem>)}
+            {activeReplacementOptions.map(model => <MenuItem key={model} value={model}>{stage ? stageModelLabel(provider.id, model) : model}{model === provider.default_model ? ' · default' : ''}</MenuItem>)}
           </TextField>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
             {modelDetails.find(model => model.id === retiringModel)?.usage_count || 0} saved agent assignments will be migrated. Queued post-call evaluations are migrated too.

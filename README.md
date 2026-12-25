@@ -54,6 +54,8 @@ The backend uses the `AuthProvider` contract in `backend/voice_platform/auth.py`
 
 Platform administrators are selected with the backend `VOICE_SUPER_ADMIN_EMAILS` comma-separated allowlist. This role is separate from workspace owner/admin roles. The platform pricing page defines both provider cost and customer price for each supported provider and usage unit; workspace Usage rates remain specific to phone numbers. The local development runner provisions the `demo@chiefvoice.local` development account.
 
+Platform administrators can add or rotate STT, TTS, and LLM provider credentials from each provider card. Values are encrypted at rest with `VOICE_PROVIDER_CREDENTIAL_KEY`; the API only returns whether credentials are configured and never returns saved values. Sarvam accepts an API key and Google Cloud accepts service-account JSON. The platform-managed Sherpa and ChiefVoice services use private Cloud Run IAM and need no admin-stored secret. Sherpa Tamil/English STT and ChiefVoice Indic TTS can be selected on live agents; the remaining provider integrations require their runtime adapters.
+
 ## Use the console
 
 Use the ChiefVoice title menu to switch or create workspaces. Workspace creation is scoped to the signed-in account; a new workspace starts with its creator as owner.
@@ -103,7 +105,7 @@ Each WebSocket connection can restrict session creation and media upgrades to al
 
 ## Provider registries
 
-The core-engine registry tracks the Hugging Face speech-to-speech engine. Agent profiles separately select STT, TTS and LLM providers and model IDs, with Sarvam and Google Cloud (GCP) in the initial catalog, and support multiple configured languages. Stage selections are persisted, while Sarvam and GCP live adapters remain to be connected. Post-call profiles select a provider and model; provider-specific OpenAI-compatible endpoints can be set with `VOICE_POSTCALL_SARVAM_URL` or `VOICE_POSTCALL_GCP_URL`, with the existing `VOICE_POSTCALL_URL` endpoint retained as a fallback. The telephony provider registry tracks carrier capabilities and adapters, with Vobiz implemented. See [provider integration guidance](backend/README.md#adding-a-telephony-provider).
+The core-engine registry tracks the Hugging Face conversation runtime. Agent profiles separately select STT, TTS and LLM providers and model IDs, with Sherpa Tamil/English and ChiefVoice Indic STT/TTS services available for live calls. Bilingual Tamil/English agents can list both supported languages; the connected TTS stage selects by response script, while STT uses the model selected on the agent. Sarvam and Google Cloud (GCP) remain in the provider catalog; their live stage adapters still need to be connected. Post-call profiles select a provider and model; provider-specific OpenAI-compatible endpoints can be set with `VOICE_POSTCALL_SARVAM_URL` or `VOICE_POSTCALL_GCP_URL`, with the existing `VOICE_POSTCALL_URL` endpoint retained as a fallback. The telephony provider registry tracks carrier capabilities and adapters, with Vobiz implemented. See [provider integration guidance](backend/README.md#adding-a-telephony-provider).
 
 ## Knowledge bases
 

@@ -4,6 +4,12 @@ locals {
   service_name                = var.service_name != "" ? var.service_name : "${local.name_prefix}-api"
   media_service_name          = var.media_service_name != "" ? var.media_service_name : "${local.name_prefix}-media"
   backend_image               = var.backend_image != "" ? var.backend_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/voice-platform:latest"
+  speech_tts_image            = var.speech_tts_image != "" ? var.speech_tts_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/chiefvoice-indic-tts:latest"
+  speech_stt_image            = var.speech_stt_image != "" ? var.speech_stt_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/sherpa-indic-stt:latest"
+  speech_services             = {
+    tts = "${local.name_prefix}-indic-tts"
+    stt = "${local.name_prefix}-sherpa-stt"
+  }
   cloud_build_service_account = "${data.google_project.current.number}-compute@developer.gserviceaccount.com"
   cloud_build_source_bucket   = "${var.project_id}-build-source-${data.google_project.current.number}"
   cloud_tasks_api_origin      = var.cloud_tasks_api_url != "" ? trimsuffix(var.cloud_tasks_api_url, "/") : "https://api-service-not-ready.invalid"
@@ -309,6 +315,12 @@ resource "google_service_account" "api" {
   display_name = "ChiefVoice Cloud Run API"
 }
 
+resource "google_service_account" "speech" {
+  project      = var.project_id
+  account_id   = "${local.name_prefix}-speech"
+  display_name = "ChiefVoice private speech services"
+}
+
 resource "google_service_account" "database_vm" {
   project      = var.project_id
   account_id   = "${local.name_prefix}-database"
@@ -364,6 +376,21 @@ resource "google_artifact_registry_repository_iam_member" "api_reader" {
   repository = google_artifact_registry_repository.backend.repository_id
   role       = "roles/artifactregistry.reader"
   member     = "serviceAccount:${google_service_account.api.email}"
+}
+
+resource "google_artifact_registry_repository_iam_member" "speech_reader" {
+  project    = var.project_id
+  location   = var.region
+  repository = google_artifact_registry_repository.backend.repository_id
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.speech.email}"
+}
+
+resource "google_service_account_iam_member" "terraform_deployer_speech_user" {
+  count              = var.terraform_deployer_email != "" ? 1 : 0
+  service_account_id = google_service_account.speech.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${var.terraform_deployer_email}"
 }
 
 resource "google_secret_manager_secret_iam_member" "api_secrets" {
@@ -727,6 +754,14 @@ resource "google_cloud_run_v2_service" "services" {
         value = var.runtime_provider
       }
       env {
+        name  = "VOICE_SPEECH_STT_URL"
+        value = google_cloud_run_v2_service.speech["stt"].uri
+      }
+      env {
+        name  = "VOICE_SPEECH_TTS_URL"
+        value = google_cloud_run_v2_service.speech["tts"].uri
+      }
+      env {
         name  = "VOICE_RUNTIME_MAX_CALLS"
         value = tostring(var.runtime_max_calls)
       }
@@ -794,7 +829,85 @@ resource "google_cloud_run_v2_service" "services" {
     google_secret_manager_secret_version.provider_credential_key,
     google_compute_instance.database,
     google_storage_bucket_iam_member.recording_object_user,
+    google_cloud_run_v2_service_iam_member.speech_invoker,
   ]
+}
+
+resource "google_cloud_run_v2_service" "speech" {
+  for_each            = local.speech_services
+  project             = var.project_id
+  name                = each.value
+  location            = var.region
+  # Keep service-to-service requests compatible with Cloud Run egress routing;
+  # the absence of an allUsers invoker and the API service-account binding below
+  # make these services IAM-only.
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = true
+
+  template {
+    service_account                  = google_service_account.speech.email
+    timeout                          = "120s"
+    max_instance_request_concurrency = 1
+    scaling {
+      max_instance_count = 1
+    }
+    containers {
+      image = each.key == "tts" ? local.speech_tts_image : local.speech_stt_image
+      ports {
+        container_port = 8080
+      }
+      resources {
+        limits = { cpu = "2", memory = "2Gi" }
+      }
+      dynamic "env" {
+        for_each = each.key == "tts" ? ["tts"] : []
+        content {
+          name  = "TTS_THREADS"
+          value = "2"
+        }
+      }
+      dynamic "env" {
+        for_each = each.key == "tts" ? ["tts"] : []
+        content {
+          name  = "TTS_PRELOAD"
+          value = "all"
+        }
+      }
+      startup_probe {
+        http_get {
+          path = "/api/health"
+          port = 8080
+        }
+        initial_delay_seconds = 5
+        period_seconds        = 5
+        timeout_seconds       = 5
+        failure_threshold     = 48
+      }
+      liveness_probe {
+        http_get {
+          path = "/api/health"
+          port = 8080
+        }
+        period_seconds    = 30
+        timeout_seconds   = 5
+        failure_threshold = 3
+      }
+    }
+  }
+
+  depends_on = [
+    google_project_service.required,
+    google_artifact_registry_repository_iam_member.speech_reader,
+  ]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "speech_invoker" {
+  for_each = google_cloud_run_v2_service.speech
+  project  = var.project_id
+  location = each.value.location
+  name     = each.value.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.api.email}"
 }
 
 resource "google_cloud_run_v2_service_iam_member" "public_invoker" {

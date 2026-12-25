@@ -48,6 +48,8 @@ from .usage_pricing import UsagePricingStore
 from .platform_pricing import PlatformPricingStore
 from .platform_capabilities import PlatformAgentCapabilitiesStore
 from .platform_models import PlatformModelCatalogStore
+from .platform_credentials import PlatformProviderCredentialStore, PROVIDER_CREDENTIAL_FIELDS
+from .stage_runtime import StageAwareRuntime
 from .feature_flags import FeatureFlagStore
 from .auth import AuthProvider, Role, ROLES, SQLiteWorkspaceAccessStore, WorkspaceAccessStore, create_auth_provider
 from .postcall_integrations import normalize_mcp_servers
@@ -110,6 +112,8 @@ class Settings:
     auth_cookie_domain: str | None
     super_admin_emails: tuple[str, ...]
     runtime_audience: str | None
+    speech_stt_url: str
+    speech_tts_url: str
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -146,6 +150,16 @@ class Settings:
                 audience.path or audience.query or audience.fragment
             ):
                 raise ValueError("VOICE_RUNTIME_AUDIENCE must be a bare HTTPS origin")
+        speech_stt_url = os.getenv("VOICE_SPEECH_STT_URL", "").strip().rstrip("/")
+        speech_tts_url = os.getenv("VOICE_SPEECH_TTS_URL", "").strip().rstrip("/")
+        for name, speech_url in (("VOICE_SPEECH_STT_URL", speech_stt_url),
+                                 ("VOICE_SPEECH_TTS_URL", speech_tts_url)):
+            if speech_url:
+                speech = urlsplit(speech_url)
+                if speech.scheme != "https" or not speech.hostname or speech.username or speech.password or (
+                    speech.path or speech.query or speech.fragment
+                ):
+                    raise ValueError(f"{name} must be a bare HTTPS origin")
         max_calls = int(os.getenv("VOICE_MAX_CALLS", "1"))
         runtime_max_calls = int(os.getenv("VOICE_RUNTIME_MAX_CALLS", "1"))
         max_seconds = int(os.getenv("VOICE_MAX_CALL_SECONDS", "1800"))
@@ -192,7 +206,7 @@ class Settings:
             os.getenv("VOICE_AUTH_PROVIDER", "local").strip().lower(), cookie_secure_raw == "true",
             os.getenv("VOICE_AUTH_COOKIE_DOMAIN") or None,
             tuple(sorted({email.strip().lower() for email in os.getenv("VOICE_SUPER_ADMIN_EMAILS", "").split(",") if email.strip()})),
-            runtime_audience,
+            runtime_audience, speech_stt_url, speech_tts_url,
         )
 
     def ticket(self, session_id: str) -> str:
@@ -244,6 +258,8 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(agents.initialize)
     platform_models = PlatformModelCatalogStore(settings.db_path)
     await asyncio.to_thread(platform_models.initialize)
+    platform_credentials = PlatformProviderCredentialStore(settings.db_path)
+    await asyncio.to_thread(platform_credentials.initialize)
     knowledge_bases = KnowledgeBaseStore(settings.db_path)
     await asyncio.to_thread(knowledge_bases.initialize)
     mcp_servers = MCPServerStore(settings.db_path)
@@ -279,6 +295,7 @@ async def lifespan(app: FastAPI):
     )
     app.state.agents = agents
     app.state.platform_models = platform_models
+    app.state.platform_credentials = platform_credentials
     app.state.knowledge_bases = knowledge_bases
     app.state.mcp_servers = mcp_servers
     app.state.usage_pricing = usage_pricing
@@ -1999,6 +2016,10 @@ class PlatformModelRetireBody(BaseModel):
     replacement_model_id: str = Field(min_length=1, max_length=120)
 
 
+class PlatformProviderCredentialsBody(BaseModel):
+    credentials: dict[str, str] = Field(min_length=1, max_length=4)
+
+
 class LangChainCapabilitiesBody(BaseModel):
     mcp_tools: bool
     knowledge_base_context: bool
@@ -2203,6 +2224,13 @@ async def get_platform_analytics(request: Request) -> dict:
 async def get_platform_catalog(request: Request) -> dict:
     require_super_admin(request)
     stages = await asyncio.to_thread(request.app.state.platform_models.catalog)
+    for stage in STAGES:
+        for provider in stages[stage]:
+            fields = PROVIDER_CREDENTIAL_FIELDS.get(provider["id"], {})
+            provider["credential_fields"] = [{"id": field, "label": label} for field, label in fields.items()]
+            provider["credential_status"] = await asyncio.to_thread(
+                request.app.state.platform_credentials.status, stage, provider["id"],
+            )
     langchain_capabilities = await asyncio.to_thread(request.app.state.platform_agent_capabilities.get)
     return {
         "agents": [
@@ -2222,6 +2250,31 @@ async def get_platform_catalog(request: Request) -> dict:
                        "provider_recording": provider.provider_recording}
                       for provider in TELEPHONY_PROVIDERS.values()],
     }
+
+
+@app.put("/platform-admin/catalog/{stage}/{provider_id}/credentials")
+async def set_platform_provider_credentials(stage: str, provider_id: str,
+                                            body: PlatformProviderCredentialsBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        status = await asyncio.to_thread(
+            request.app.state.platform_credentials.save, stage, provider_id, body.credentials,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(503, "Platform provider credential encryption is not configured") from exc
+    return {"credential_status": status}
+
+
+@app.delete("/platform-admin/catalog/{stage}/{provider_id}/credentials")
+async def delete_platform_provider_credentials(stage: str, provider_id: str, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        status = await asyncio.to_thread(request.app.state.platform_credentials.delete, stage, provider_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"credential_status": status}
 
 
 @app.post("/platform-admin/catalog/{stage}/{provider_id}/models")
@@ -2611,6 +2664,10 @@ async def call_media(
         await socket.close(code=1008)
         return
     adapter = inbound_adapter(binding.account)
+    transcript_session = await asyncio.to_thread(
+        state.postcall.get_session, record.customer_id, str(session_id),
+    )
+    profile = transcript_session.agent_snapshot if transcript_session else None
 
     async def attach() -> tuple[str, MediaAdapter]:
         def report(event: str, **fields: object) -> None:
@@ -2629,7 +2686,8 @@ async def call_media(
         )
         return connection.stream_id, connection.media
 
-    await run_media(socket, record, binding.route(state.settings.runtime_provider), attach)
+    await run_media(socket, record, binding.route(state.settings.runtime_provider), attach,
+                    agent_profile=profile)
 
 
 @app.websocket("/media/direct/{session_id}/{ticket}")
@@ -2673,11 +2731,11 @@ async def direct_media(socket: WebSocket, session_id: UUID, ticket: str) -> None
             f"Support these languages: {', '.join(languages)}. Match the caller's language when possible."
         )
         instructions = f"{language_instruction}\n\n{profile['live_prompt']}"
-    await run_media(socket, record, route, attach, instructions=instructions)
+    await run_media(socket, record, route, attach, instructions=instructions, agent_profile=profile)
 
 
 async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, attach,
-                    instructions: str | None = None) -> None:
+                    instructions: str | None = None, agent_profile: dict | None = None) -> None:
     started = time.monotonic()
     provider = route.account.provider if route.account else "direct"
     attributes = {
@@ -2688,7 +2746,7 @@ async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, att
     }
     try:
         with span("voice.media.session", attributes):
-            await _run_media(socket, record, route, attach, instructions)
+            await _run_media(socket, record, route, attach, instructions, agent_profile)
     except BaseException as exc:
         outcome = "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
         count("voice.media.sessions", attributes={"voice.channel": record.channel,
@@ -2706,7 +2764,7 @@ async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, att
 
 
 async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, attach,
-                     instructions: str | None = None) -> None:
+                     instructions: str | None = None, agent_profile: dict | None = None) -> None:
     state = socket.app.state
     settings: Settings = state.settings
     store: CallStore = state.store
@@ -2742,9 +2800,12 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                 else "tts" if "output_audio" in event
                 else "session"
             )
+            explicit_stage = fields.get("stage")
+            if isinstance(explicit_stage, str):
+                stage = explicit_stage.split(".", 1)[0]
             count("voice.runtime.stage.events", attributes={
                 "voice.stage": stage, "voice.runtime": route.runtime,
-                "voice.provider": route.account.provider if route.account else "direct",
+                "voice.provider": fields.get("provider", route.account.provider if route.account else "direct"),
             })
 
         with span("voice.runtime.connection", {
@@ -2762,33 +2823,54 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                 max_queue=8, ping_interval=15, ping_timeout=10, compression=None, proxy=None,
                 additional_headers=runtime_headers,
             ) as upstream:
-                factory = runtime_provider(route.runtime).runtime_factory
-                runtime = factory(upstream, on_event=report)
+                use_sherpa = bool(agent_profile and agent_profile.get("stt_provider") == "sherpa")
+                use_chiefvoice_tts = bool(agent_profile and agent_profile.get("tts_provider") == "chiefvoice")
+                if use_sherpa or use_chiefvoice_tts:
+                    runtime = StageAwareRuntime(
+                        upstream,
+                        stt_url=settings.speech_stt_url,
+                        tts_url=settings.speech_tts_url,
+                        stt_model=(agent_profile or {}).get("stt_model") or "indicconformer-ta-ctc-int8",
+                        tts_model=(agent_profile or {}).get("tts_model") or "chiefvoice-indic-onnx-v1",
+                        language=(agent_profile or {}).get("languages")
+                        or (agent_profile or {}).get("language") or "en",
+                        use_sherpa=use_sherpa,
+                        use_chiefvoice_tts=use_chiefvoice_tts,
+                        on_event=report,
+                    )
+                else:
+                    factory = runtime_provider(route.runtime).runtime_factory
+                    runtime = factory(upstream, on_event=report)
                 configure_started = time.monotonic()
-                with span("voice.runtime.configure", {"voice.session.id": sid, "voice.runtime": route.runtime}):
-                    async with asyncio.timeout(4):
-                        await runtime.configure(instructions or settings.instructions)
-                observe("voice.runtime.configure.duration", max(0, (time.monotonic() - configure_started) * 1000),
-                        attributes={"voice.runtime": route.runtime})
-                log_event("agent_ready", session_id=sid)
-                state.live_events.publish(record.customer_id, "call.media_connected", sid)
-                transcript = TranscriptCapture(postcall, record.customer_id, sid)
-                if recording.mode == "platform":
-                    await asyncio.to_thread(store.platform_recording_status, sid, "recording")
-                    recorder = PlatformRecording(recording_path(settings.recording_directory, sid), settings.max_call_seconds)
                 try:
-                    async with asyncio.timeout(settings.max_call_seconds):
-                        reason = await Bridge(
-                            sid, media, runtime, capture=recorder.capture if recorder else None,
-                            transcript=transcript.capture,
-                            trace_links=[media.trace_link] if isinstance(media, DirectMedia) and media.trace_link else None,
-                            channel=record.channel,
-                            provider=route.account.provider if route.account else "direct",
-                        ).run()
-                        if reason == "media_closed":
-                            reason = normal_close
-                except TimeoutError:
-                    reason = "session_time_limit"
+                    with span("voice.runtime.configure", {"voice.session.id": sid, "voice.runtime": route.runtime}):
+                        async with asyncio.timeout(4):
+                            await runtime.configure(instructions or settings.instructions)
+                    observe("voice.runtime.configure.duration", max(0, (time.monotonic() - configure_started) * 1000),
+                            attributes={"voice.runtime": route.runtime})
+                    log_event("agent_ready", session_id=sid)
+                    state.live_events.publish(record.customer_id, "call.media_connected", sid)
+                    transcript = TranscriptCapture(postcall, record.customer_id, sid)
+                    if recording.mode == "platform":
+                        await asyncio.to_thread(store.platform_recording_status, sid, "recording")
+                        recorder = PlatformRecording(recording_path(settings.recording_directory, sid), settings.max_call_seconds)
+                    try:
+                        async with asyncio.timeout(settings.max_call_seconds):
+                            reason = await Bridge(
+                                sid, media, runtime, capture=recorder.capture if recorder else None,
+                                transcript=transcript.capture,
+                                trace_links=[media.trace_link] if isinstance(media, DirectMedia) and media.trace_link else None,
+                                channel=record.channel,
+                                provider=route.account.provider if route.account else "direct",
+                            ).run()
+                            if reason == "media_closed":
+                                reason = normal_close
+                    except TimeoutError:
+                        reason = "session_time_limit"
+                finally:
+                    close_runtime = getattr(runtime, "aclose", None)
+                    if close_runtime is not None:
+                        await close_runtime()
     except (WebSocketDisconnect, MediaClosed):
         reason = normal_close
     except ProtocolError as exc:

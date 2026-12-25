@@ -105,9 +105,21 @@ export const getPlatformAnalytics = async () =>
 
 export type PlatformCatalogModel = { id: string; active: boolean; default: boolean; usage_count: number;
   replacement_model_id?: string | null; migrated_count?: number };
+export type PlatformCredentialField = { id: string; label: string };
+export type PlatformCredentialStatus = { configured: boolean; fields: string[]; updated_at: string | null };
 export type PlatformStageProvider = { id: string; label: string; models: string[]; default_model: string;
-  model_details: PlatformCatalogModel[] };
+  model_details: PlatformCatalogModel[]; credential_fields?: PlatformCredentialField[];
+  credential_status?: PlatformCredentialStatus };
 export type PlatformStage = 'stt' | 'tts' | 'llm';
+export const savePlatformProviderCredentials = async (stage: PlatformStage, providerId: string,
+  credentials: Record<string, string>) =>
+  (await api.put<{ credential_status: PlatformCredentialStatus }>(
+    `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/credentials`, { credentials },
+  )).data.credential_status;
+export const deletePlatformProviderCredentials = async (stage: PlatformStage, providerId: string) =>
+  (await api.delete<{ credential_status: PlatformCredentialStatus }>(
+    `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/credentials`,
+  )).data.credential_status;
 export const addPlatformModel = async (stage: PlatformStage, providerId: string, modelId: string) =>
   (await api.post<{ stage_providers: Record<PlatformStage, PlatformStageProvider[]> }>(
     `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/models`, { model_id: modelId },

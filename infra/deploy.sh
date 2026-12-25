@@ -4,10 +4,16 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_DIR="$ROOT_DIR/infra"
 ENVIRONMENT="${1:-}"
+TTS_SOURCE_DIR="${TTS_SOURCE_DIR:-$ROOT_DIR/tts-source}"
 
 if [[ "$ENVIRONMENT" != "dev" && "$ENVIRONMENT" != "prod" ]]; then
   echo "Usage: ./infra/deploy.sh dev|prod" >&2
   exit 2
+fi
+
+if [[ ! -f "$TTS_SOURCE_DIR/Dockerfile" || ! -f "$TTS_SOURCE_DIR/server.py" ]]; then
+  echo "Set TTS_SOURCE_DIR to a checkout of chiefxai/chief-voice-tts-modal-backend." >&2
+  exit 1
 fi
 
 TFVARS="$TF_DIR/environments/$ENVIRONMENT.tfvars"
@@ -149,6 +155,20 @@ gcloud builds submit "$ROOT_DIR/backend" \
   --gcs-source-staging-dir="gs://$BUILD_SOURCE_BUCKET/source" \
   --tag "$IMAGE"
 
+TTS_IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/chiefvoice-indic-tts:$ENVIRONMENT-$(date -u +%Y%m%d%H%M%S)"
+gcloud builds submit "$TTS_SOURCE_DIR" \
+  --project "$PROJECT_ID" \
+  --region "$REGION" \
+  --gcs-source-staging-dir="gs://$BUILD_SOURCE_BUCKET/tts-source" \
+  --tag "$TTS_IMAGE"
+
+STT_IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY/sherpa-indic-stt:$ENVIRONMENT-$(date -u +%Y%m%d%H%M%S)"
+gcloud builds submit "$ROOT_DIR/speech/sherpa" \
+  --project "$PROJECT_ID" \
+  --region "$REGION" \
+  --gcs-source-staging-dir="gs://$BUILD_SOURCE_BUCKET/sherpa-source" \
+  --tag "$STT_IMAGE"
+
 # A failed Cloud Run create leaves an existing service marked tainted in the
 # GCS-backed Terraform state. Read only the taint metadata, then clear those
 # recovery markers so Terraform updates the services in place. This preserves
@@ -159,14 +179,16 @@ import sys
 
 state = json.load(sys.stdin)
 for resource in state.get("resources", []):
-    if resource.get("mode") != "managed" or resource.get("type") != "google_cloud_run_v2_service" or resource.get("name") != "services":
+    if resource.get("mode") != "managed" or resource.get("type") != "google_cloud_run_v2_service" or resource.get("name") not in {"services", "speech"}:
         continue
     for instance in resource.get("instances", []):
         if instance.get("status") != "tainted":
             continue
         key = instance.get("index_key")
-        if isinstance(key, str) and key in {"api", "media"}:
+        if isinstance(key, str) and resource.get("name") == "services" and key in {"api", "media"}:
             print(f"google_cloud_run_v2_service.services[{json.dumps(key)}]")
+        elif isinstance(key, str) and resource.get("name") == "speech" and key in {"tts", "stt"}:
+            print(f"google_cloud_run_v2_service.speech[{json.dumps(key)}]")
 ')"
 if [[ -n "$TAINTED_SERVICES" ]]; then
   while IFS= read -r service_address; do
@@ -179,9 +201,12 @@ fi
 # Apply the services first so their provider-generated URLs are persisted in
 # state before the API Gateway is configured.
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
+  -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE" \
+  -target=google_cloud_run_v2_service.speech \
   -target=google_cloud_run_v2_service.services
 persist_available_origins
-terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
+terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
+  -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE"
 
 API_GATEWAY_URL="$(terraform -chdir="$TF_DIR" output -raw api_gateway_url)"
 MEDIA_URL="$(terraform -chdir="$TF_DIR" output -raw media_service_url)"
@@ -194,7 +219,8 @@ persist_available_origins
 
 # Reconcile the generated origins into both Cloud Run roles after API Gateway
 # exists.
-terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE"
+terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
+  -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE"
 
 echo "API Gateway and media service deployed to $ENVIRONMENT."
 echo "Set these values in the matching Vercel project and redeploy:"

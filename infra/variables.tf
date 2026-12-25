@@ -82,6 +82,18 @@ variable "backend_image" {
   default     = ""
 }
 
+variable "speech_tts_image" {
+  description = "ChiefVoice Indic TTS Cloud Run image built from the private TTS repository by infra/deploy.sh."
+  type        = string
+  default     = ""
+}
+
+variable "speech_stt_image" {
+  description = "Sherpa Indic STT Cloud Run image built from speech/sherpa by infra/deploy.sh."
+  type        = string
+  default     = ""
+}
+
 variable "subnet_cidr" {
   description = "Private VPC subnet for the data VM."
   type        = string

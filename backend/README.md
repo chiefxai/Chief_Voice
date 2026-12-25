@@ -1,6 +1,6 @@
 # Voice platform pilot
 
-The platform has two separate ingress classes. Telephony uses a carrier adapter: Vobiz is implemented now, while Piopiy is a future provider. Browser, web, and mobile apps connect directly through our WebSocket media endpoint without a telephony provider. Both paths share the session bridge and Hugging Face runtime. The first telephony pilot handles inbound Vobiz calls and defaults to one concurrent call.
+The platform has two separate ingress classes. Telephony uses a carrier adapter: Vobiz is implemented now, while Piopiy is a future provider. Browser, web, and mobile apps connect directly through our WebSocket media endpoint without a telephony provider. Both paths share the session bridge and Hugging Face conversation runtime, with optional Sherpa STT and ChiefVoice TTS stage adapters. The first telephony pilot handles inbound Vobiz calls and defaults to one concurrent call.
 
 [Product and engineering plan](../VOICE_PLATFORM_PROJECT_PLAN.md) · [Customer architecture and API](../ARCHITECTURE.md)
 
@@ -44,7 +44,8 @@ For a Mac test session with a temporary public tunnel, follow the [live Vobiz se
 | `VOICE_DB_PATH` | Defaults to `data/calls.sqlite3`. Use a persistent, private volume for the pilot. |
 | `VOICE_INSTRUCTIONS` | Optional instructions for the agent. |
 | `VOICE_MAX_CALLS` | Platform-wide cap. Defaults to `1`. |
-| `VOICE_RUNTIME_MAX_CALLS` | Speech runtime cap. Defaults to `1` for a locally configured pilot; the GCP Terraform deployment explicitly sets it to `0` until a hosted speech WebSocket endpoint is configured. |
+| `VOICE_RUNTIME_MAX_CALLS` | Conversation runtime cap. Defaults to `1` for a locally configured pilot; the GCP Terraform deployment explicitly sets it to `0` until a reachable realtime conversation WebSocket endpoint is configured. |
+| `VOICE_SPEECH_STT_URL` / `VOICE_SPEECH_TTS_URL` | Optional bare HTTPS origins for the IAM-protected Sherpa STT and ChiefVoice TTS services. Terraform sets these for Cloud Run. |
 | `VOICE_CARRIER_ACCOUNT_REF` | Internal alias for the connected carrier account. Defaults to `default`. |
 | `VOICE_CARRIER_MAX_CALLS` | Call slots allocated to the bridge on this carrier account. Accepts a nonnegative integer, `unlimited`, or `unknown` (default). |
 | `VOICE_ROUTE_MAX_CALLS` | Optional cap for this media route. Accepts a nonnegative integer, `unknown`, or `unlimited` (default). |
@@ -74,6 +75,7 @@ Cloud Storage uploads use the Cloud Run service account through Application Defa
 | `VOICE_AUTH_COOKIE_SECURE` | Defaults to `true`. Set to `false` only for local HTTP development; set `true` behind HTTPS. |
 | `VOICE_AUTH_BOOTSTRAP_WORKSPACE_IDS` | Optional comma-separated legacy workspace IDs assigned to the first account as owner. The local dev runner sets this to `default` to preserve access to pilot data. |
 | `VOICE_SUPER_ADMIN_EMAILS` | Comma-separated account emails allowed to manage platform-wide provider costs and customer prices. Defaults to no super-admins; the local dev runner uses `demo@chiefvoice.local`. |
+| `VOICE_PROVIDER_CREDENTIAL_KEY` | Stable encryption key used for encrypted provider credentials saved by the platform administrator and workspace telephony connections. Keep it in Secret Manager and retain it across deployments so saved credentials remain decryptable. |
 
 ## Accounts and workspace RBAC
 
@@ -88,6 +90,8 @@ On a fresh auth database, `VOICE_AUTH_BOOTSTRAP_WORKSPACE_IDS` can assign config
 Super-admin access is a separate platform role sourced from `VOICE_SUPER_ADMIN_EMAILS`; workspace owner/admin roles do not grant it. The platform pricing page stores provider cost and customer price for telephony minutes, STT audio minutes, TTS character units, and LLM input/output token units. Workspace-level phone-number rates remain independent. Protect the environment setting as an administrative control and use the real account emails for each environment.
 
 Platform super admins can manage the global feature-flag catalog in **Platform administration → Feature flags**. The authenticated `GET /feature-flags` endpoint supplies availability to the console; `PUT /platform-admin/feature-flags` accepts flag IDs and boolean states and is restricted to super admins. Values are persisted in the application database, and new flags default to enabled.
+
+Platform super admins can add or rotate stage-provider credentials from **Platform administration → LLM, STT, or TTS**. The credential API is write-only: `PUT /platform-admin/catalog/{stage}/{provider_id}/credentials` encrypts submitted values with `VOICE_PROVIDER_CREDENTIAL_KEY`, and `GET /platform-admin/catalog` returns only configured status and field names. `DELETE` removes a provider's saved values. Sarvam currently accepts an API key; Google Cloud accepts service-account JSON. The platform-managed Sherpa and ChiefVoice speech services use internal Cloud Run authentication and do not need admin-entered credentials. Sherpa Tamil/English STT and ChiefVoice Indic TTS are connected to live media sessions; other catalog providers still need their runtime adapters.
 
 ## Manage call capacity
 
@@ -138,7 +142,7 @@ Evaluation lifecycle and webhook delivery logs include job/session IDs and attem
 ChiefVoice uses two registries.
 
 - `voice_platform/providers.py` registers the Hugging Face core speech-to-speech engine. It is not an STT, TTS or LLM provider selection.
-- `voice_platform/stage_providers.py` catalogs independent STT, TTS and LLM provider choices. Sarvam and GCP are available in the agent configuration catalog; their live stage adapters are not connected yet.
+- `voice_platform/stage_providers.py` catalogs independent STT, TTS and LLM provider choices. Sherpa Tamil/English STT and ChiefVoice Indic TTS route through private Cloud Run adapters. The core conversation runtime remains selected through `VOICE_RUNTIME_PROVIDER` and `VOICE_RUNTIME_URL`.
 - `voice_platform/telephony_providers.py` holds telephony-specific transports, recording capabilities, and provider-neutral inbound, outbound, and account-details contracts. Each telephony registration also adds its identity to the platform catalog. Vobiz is the only implemented carrier today.
 
 Inbound call handling uses `InboundAdapter`: verify and normalize provider callbacks into `ProviderCallEvent`, render answer/reject instructions with `ProviderResponse`, and negotiate media into `ProviderMediaConnection` using the shared `MediaAdapter`. The call store, capacity admission, post-call processing, and live events consume only normalized event data. Vobiz implements that contract in `VobizInbound`; its existing callback URLs remain compatible, while newly issued call instructions use `/telephony/media/{provider_id}/{session_id}/{ticket}`. A legacy Vobiz media path is retained for calls already handed out before that route was introduced.

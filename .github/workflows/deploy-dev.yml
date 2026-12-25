@@ -27,6 +27,7 @@ jobs:
       TF_STATE_BUCKET_DEV: ${{ vars.TF_STATE_BUCKET }}
       RECORDING_GCS_BUCKET: ${{ vars.RECORDING_GCS_BUCKET }}
       SUPER_ADMIN_EMAILS: ${{ vars.SUPER_ADMIN_EMAILS }}
+      TTS_REPO_READ_TOKEN: ${{ secrets.TTS_REPO_READ_TOKEN }}
       GCP_REGION: asia-south1
       TF_IN_AUTOMATION: "true"
       TF_AUTO_APPROVE: "true"
@@ -50,6 +51,7 @@ jobs:
             TF_STATE_BUCKET_DEV
             RECORDING_GCS_BUCKET
             SUPER_ADMIN_EMAILS
+            TTS_REPO_READ_TOKEN
           )
           missing=()
           for name in "${required[@]}"; do
@@ -58,12 +60,20 @@ jobs:
             fi
           done
           if (( ${#missing[@]} )); then
-            printf 'Missing GitHub environment variables: %s\n' "${missing[*]}" >&2
+            printf 'Missing GitHub deployment values or secrets: %s\n' "${missing[*]}" >&2
             exit 1
           fi
 
       - name: Check out source
         uses: actions/checkout@v7
+
+      - name: Check out private ChiefVoice TTS service
+        uses: actions/checkout@v7
+        with:
+          repository: chiefxai/chief-voice-tts-modal-backend
+          ref: main
+          token: ${{ secrets.TTS_REPO_READ_TOKEN }}
+          path: tts-source
 
       - name: Authenticate to Google Cloud with WIF
         uses: google-github-actions/auth@v3
@@ -108,5 +118,5 @@ jobs:
           path.write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
 
-      - name: Deploy API and media services
-        run: ./infra/deploy.sh dev
+      - name: Deploy API, media, and speech services
+        run: TTS_SOURCE_DIR="$GITHUB_WORKSPACE/tts-source" ./infra/deploy.sh dev

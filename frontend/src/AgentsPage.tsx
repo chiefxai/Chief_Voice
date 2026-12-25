@@ -10,6 +10,7 @@ import { VoiceSession } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
+import { stageModelLabel } from './stageModelLabel';
 import { useNavigate } from 'react-router-dom';
 
 type AgentDraft = Omit<AgentProfile, 'id' | 'created_at' | 'updated_at' | 'core_engine' | 'post_call_webhook_url' | 'post_call_webhook_token_env' | 'post_call_mcp_servers'> & {
@@ -81,10 +82,10 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
     <div className={'studio-visual ' + (phase === 'live' ? 'is-live' : '')}><div className="studio-orb"><Mic size={35} /></div></div>
     <Typography variant="h5" fontWeight={750}>Test {agent.name}</Typography>
     <Typography color="text.secondary" sx={{ maxWidth: 510, mb: 2 }}>
-      Core engine: {agent.core_engine} · STT: {agent.stt_model} · TTS: {agent.tts_model} · LLM: {agent.llm_model} · {languagesOf(agent).join(', ')}
+      Core engine: {agent.core_engine} · STT: {stageModelLabel(agent.stt_provider, agent.stt_model)} · TTS: {stageModelLabel(agent.tts_provider, agent.tts_model)} · LLM: {stageModelLabel(agent.llm_provider, agent.llm_model)} · {languagesOf(agent).join(', ')}
     </Typography>
     <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 560, mb: 2 }}>
-      This live test runs the current Hugging Face speech-to-speech adapter. Sarvam and GCP stage choices are saved in the profile but are not connected to live audio yet.
+      This live test uses Hugging Face for conversation, with Sherpa Tamil or English STT and ChiefVoice Indic TTS available as live speech stages. Other STT, TTS, and LLM catalog choices need their runtime adapter before they affect live calls.
     </Typography>
     <TextField select label="Recording for this session" value={recording}
       onChange={event => { setRecording(event.target.value as '' | 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
@@ -292,7 +293,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
           <div className="agent-detail-providers">
             <div><small>Core engine</small><strong>{selectedAgent.core_engine}</strong></div>
             <div><small>Speech-to-text (STT)</small><strong>{providerName(selectedAgent.stt_provider)}</strong></div>
-            <div><small>STT model</small><strong>{selectedAgent.stt_model}</strong></div>
+            <div><small>STT model</small><strong title={selectedAgent.stt_model}>{stageModelLabel(selectedAgent.stt_provider, selectedAgent.stt_model)}</strong></div>
             <div><small>Text-to-speech (TTS)</small><strong>{providerName(selectedAgent.tts_provider)}</strong></div>
             <div><small>TTS model</small><strong>{selectedAgent.tts_model}</strong></div>
             <div><small>Language model (LLM)</small><strong>{providerName(selectedAgent.llm_provider)}</strong></div>
@@ -367,7 +368,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
           <div className="agent-card-head"><span className="setting-icon"><AudioLines size={19} /></span><div className="setting-main">
             <strong>{agent.name}</strong><small>Speech-to-speech voice agent</small></div></div>
           <div className="agent-card-providers" aria-label="AI stage providers">
-            <span title={`${providerName(agent.stt_provider)} · ${agent.stt_model}`}><small>STT · {providerName(agent.stt_provider)}</small><strong>{agent.stt_model}</strong></span>
+            <span title={`${providerName(agent.stt_provider)} · ${agent.stt_model}`}><small>STT · {providerName(agent.stt_provider)}</small><strong>{stageModelLabel(agent.stt_provider, agent.stt_model)}</strong></span>
             <span title={`${providerName(agent.tts_provider)} · ${agent.tts_model}`}><small>TTS · {providerName(agent.tts_provider)}</small><strong>{agent.tts_model}</strong></span>
             <span title={`${providerName(agent.llm_provider)} · ${agent.llm_model}`}><small>LLM · {providerName(agent.llm_provider)}</small><strong>{agent.llm_model}</strong></span>
           </div>
@@ -470,7 +471,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
             </>}
           </Stack> : section === 'live' ? <Stack spacing={2}>
             <Typography variant="body2" color="text.secondary">
-              Hugging Face is the core speech-to-speech engine. Choose a provider independently for each stage. Sarvam and GCP choices are saved here; live provider adapters still need to be connected.
+              Hugging Face handles conversation. Choose STT, TTS, and LLM independently. Sherpa provides Tamil and English STT models, with one selected model per agent. ChiefVoice Indic TTS supports Tamil/English output; other provider choices need their live adapter.
             </Typography>
             {(['stt', 'tts', 'llm'] as const).map(stage => {
               const providerField = `${stage}_provider` as 'stt_provider' | 'tts_provider' | 'llm_provider';
@@ -483,9 +484,12 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                   {(query.data?.stage_providers[stage] || []).map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}
                 </TextField>
                 <Autocomplete sx={{ flex: 1.4 }} options={provider?.models || []} value={form[modelField]}
+                  getOptionLabel={model => stageModelLabel(provider?.id || '', model)}
                   onChange={(_, value) => updateStageModel(stage, value || '')}
                   renderInput={params => <TextField {...params} label={`${stage.toUpperCase()} model`}
-                    helperText="Models registered by the platform administrator." />} />
+                    helperText={stage === 'stt' && provider?.id === 'sherpa'
+                      ? 'Choose Tamil or English for this agent. Automatic language switching is not enabled.'
+                      : 'Models registered by the platform administrator.'} />} />
               </Stack>;
             })}
             <Autocomplete multiple freeSolo options={COMMON_LANGUAGES} value={form.languages}
