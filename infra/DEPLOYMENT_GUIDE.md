@@ -172,11 +172,11 @@ Save and redeploy. `API_GATEWAY_URL` is read by Vercel routing and is not embedd
 
 Open `https://dev.voice.elvoryx.in`, register/sign in using the email listed in `super_admin_emails`, and confirm the app can reach the API. Then connect the Vobiz account from the Phone numbers page using its Auth ID and Auth Token. Check that the purchased numbers appear and verify inbound/outbound routing only on a test number. Confirm browser WebSocket sessions and recording access before using real callers.
 
-The stack now deploys Sherpa Tamil/English STT and ChiefVoice Indic TTS. Live agents can select these from their stage provider/model fields. Hugging Face remains the conversation runtime; set `runtime_url` to its reachable realtime WebSocket endpoint and raise `runtime_max_calls` before enabling live sessions. The capacity default remains zero. The pilot instructions in `LIVE_VOBIZ_PILOT.md` remain local-only.
+The stack deploys Sherpa Tamil/English STT and ChiefVoice Indic TTS. Live agents can select these from their stage provider/model fields. The media service uses the CPU based `chiefvoice-managed` conversation runtime, which calls the configured LLM provider and the selected STT/TTS services without an external speech WebSocket. The default runtime capacity is one simultaneous call. Hugging Face remains available as an alternate runtime if `runtime_provider`, `runtime_url`, and the optional `runtime_audience` are set in the environment tfvars. The pilot instructions in `LIVE_VOBIZ_PILOT.md` remain local-only.
 
 ## 6. Prepare prod
 
-The production Vercel project `chiefvoice-prod` is linked to `chiefxai/Chief_Voice`, uses **Root Directory** `frontend`, and serves `voice.elvoryx.in`. The frontend proxies REST requests to the generated API Gateway hostname and connects to the media service using its generated Cloud Run hostname. Do not add custom backend domains or a load balancer. Live voice calls remain gated until the core realtime conversation runtime is configured. The production project variables are:
+The production Vercel project `chiefvoice-prod` is linked to `chiefxai/Chief_Voice`, uses **Root Directory** `frontend`, and serves `voice.elvoryx.in`. The frontend proxies REST requests to the generated API Gateway hostname and connects to the media service using its generated Cloud Run hostname. Do not add custom backend domains or a load balancer. Live voice uses the configured CPU runtime in the media Cloud Run service. The production project variables are:
 
 ```text
 VITE_DEPLOY_ENV=prod
@@ -202,7 +202,7 @@ After `./infra/deploy.sh prod`, copy `api_gateway_url` and `media_service_url` f
 - **Vobiz Auth ID and Auth Token:** enter them in the app's provider connection form. Do not put per-customer credentials in deployment files.
 - **Database/Redis and app signing keys:** Terraform generates these and injects them from Secret Manager. Do not manually copy them into Vercel.
 - **Super-admin email:** set it in the environment `.tfvars`; create/sign in with that same email in the app.
-- **Speech runtime:** no hosted runtime is provisioned. `runtime_max_calls` defaults to `0`. When an external speech WebSocket runtime is ready, set `runtime_url`, optional `runtime_audience`, and `runtime_max_calls` in the private environment tfvars, then redeploy.
+- **Speech stages:** Sherpa STT and ChiefVoice TTS run as IAM protected CPU Cloud Run services. The media service account needs Cloud Run Invoker access, granted by Terraform. The selected LLM provider credentials are read server-side from the encrypted platform credential store. `runtime_max_calls` defaults to `1`; raise it only after checking service capacity and provider quotas.
 - **Post-call model provider credentials:** the current Terraform stack does not provision/configure model-provider tokens. Add those only through a future server-side Secret Manager integration; never expose them through frontend variables.
 - **Production identity:** this deployment currently uses the built-in local email/password auth provider. It does not yet integrate Keycloak or Cognito, verified invitations, or account recovery. Do not onboard customer accounts to prod until that identity and onboarding policy is completed.
 

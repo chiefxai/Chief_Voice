@@ -1,6 +1,6 @@
 # Voice platform pilot
 
-The platform has two separate ingress classes. Telephony uses a carrier adapter: Vobiz is implemented now, while Piopiy is a future provider. Browser, web, and mobile apps connect directly through our WebSocket media endpoint without a telephony provider. Both paths share the session bridge and Hugging Face conversation runtime, with optional Sherpa STT and ChiefVoice TTS stage adapters. The first telephony pilot handles inbound Vobiz calls and defaults to one concurrent call.
+The platform has two separate ingress classes. Telephony uses a carrier adapter: Vobiz is implemented now, while Piopiy is a future provider. Browser, web, and mobile apps connect directly through our WebSocket media endpoint without a telephony provider. Both paths share the session bridge. The default CPU based `chiefvoice-managed` runtime composes each agent's configured STT, LLM, and TTS providers; an external Hugging Face realtime runtime remains available as an alternate. The first telephony pilot handles inbound Vobiz calls and defaults to one concurrent call.
 
 [Product and engineering plan](../VOICE_PLATFORM_PROJECT_PLAN.md) · [Customer architecture and API](../ARCHITECTURE.md)
 

@@ -18,7 +18,7 @@ The REST API uses the generated API Gateway hostname, and the media service uses
 - **API Gateway** exposes the REST API at its generated `gateway.dev` hostname. Browser requests use Vercel's same-origin `/api` proxy, and telephony callbacks use the generated gateway URL. Cloud Tasks invokes the API's direct Cloud Run URL with a Cloud Run audience so its OIDC token is validated by the service.
 - **REST API Cloud Run service** serves API Gateway requests and provider callbacks. It also exposes the authenticated internal Cloud Tasks handler.
 - **Media Cloud Run service** accepts Vobiz and direct-call WebSockets, plus the customer live-event WebSocket, at its direct generated Cloud Run URL.
-- **Speech runtime** is not provisioned. `VOICE_RUNTIME_MAX_CALLS` defaults to `0`, so live speech sessions stay disabled until a hosted speech WebSocket runtime is configured. The backend retains its provider adapter and optional OIDC audience support for a future runtime.
+- **Live voice** uses the CPU based `chiefvoice-managed` runtime in the media service. It composes the selected agent STT, LLM, and TTS providers and defaults to one concurrent live call. `runtime_url` and `runtime_audience` are only needed when choosing an external WebSocket runtime such as Hugging Face.
 - **Cloud Tasks** invokes the REST API task handler with a Cloud Run OIDC identity to evaluate completed post-call sessions. The durable job table is the source of truth; the API dispatcher recovers task enqueue failures.
 - **Postgres and Redis** share the private VM. Both Cloud Run services use the same database and Redis secrets. Redis backs call capacity and cross-service live-event fanout.
 

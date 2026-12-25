@@ -41,10 +41,13 @@ def _huggingface_runtime(socket, on_event=None) -> RuntimeAdapter:
 
 
 register_provider(ProviderDefinition("huggingface", "Hugging Face Speech-to-Speech", "core_engine", _huggingface_runtime))
+# This provider is assembled inside the media service from the agent's selected
+# STT, LLM, and TTS stages; it does not connect to an external WebSocket host.
+register_provider(ProviderDefinition("chiefvoice-managed", "ChiefVoice managed CPU runtime", "core_engine"))
 
 
 def runtime_provider(provider_id: str) -> ProviderDefinition:
     provider = get_provider(provider_id)
-    if not provider or provider.kind != "core_engine" or provider.runtime_factory is None:
+    if not provider or provider.kind != "core_engine":
         raise ValueError("Unknown or unavailable agent runtime provider")
     return provider

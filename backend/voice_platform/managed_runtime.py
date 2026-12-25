@@ -1,0 +1,339 @@
+"""CPU friendly voice runtime that composes platform STT, chat, and TTS stages."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from collections import deque
+import io
+import json
+import math
+import struct
+import uuid
+import wave
+from collections.abc import Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2 import service_account
+
+from .contracts import AgentAudio, AgentDone, AgentStarted, CallerStarted, ProtocolError, TranscriptFinal
+from .stage_runtime import _get_wav, _language_codes, _post_json as _speech_post_json, _safe_url, _tts_language
+from .tts_preview import synthesize_voice_preview
+
+
+_SILENCE_FRAMES = 26
+_PRE_ROLL_FRAMES = 10
+_MAX_UTTERANCE_FRAMES = 750
+_TTS_FRAME_BYTES = 960
+_MAX_HISTORY_MESSAGES = 20
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _llm_post_json(url: str, payload: dict, headers: dict[str, str], timeout: float = 35) -> dict:
+    request = Request(url, data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(),
+                      headers={"Content-Type": "application/json", "Accept": "application/json", **headers},
+                      method="POST")
+    try:
+        with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
+            result = json.loads(response.read(2_000_000))
+    except (HTTPError, URLError, OSError, TimeoutError, ValueError) as exc:
+        raise ProtocolError("runtime_llm_request_failed") from exc
+    if not isinstance(result, dict):
+        raise ProtocolError("runtime_llm_invalid_response")
+    return result
+
+
+def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> str:
+    raw = credentials.get("service_account_json", "").strip()
+    try:
+        info = json.loads(raw)
+        project = info.get("project_id") if isinstance(info, dict) else None
+        if not isinstance(project, str) or not project:
+            raise ValueError("project missing")
+        credential = service_account.Credentials.from_service_account_info(
+            info, scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        )
+        credential.refresh(GoogleAuthRequest())
+        system = next((message["content"] for message in messages if message["role"] == "system"), "")
+        contents = [
+            {"role": "model" if message["role"] == "assistant" else "user",
+             "parts": [{"text": message["content"]}]}
+            for message in messages if message["role"] in {"user", "assistant"}
+        ]
+        location = "asia-south1"
+        endpoint = (f"https://{location}-aiplatform.googleapis.com/v1/projects/{quote(project, safe='')}/"
+                    f"locations/{location}/publishers/google/models/{quote(model, safe='-._')}:generateContent")
+        payload = {"contents": contents, "generationConfig": {"temperature": 0.25, "maxOutputTokens": 256}}
+        if system:
+            payload["systemInstruction"] = {"parts": [{"text": system}]}
+        response = _llm_post_json(endpoint, payload, {"Authorization": f"Bearer {credential.token}"}, timeout=35)
+        parts = response.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        text = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
+    except ProtocolError:
+        raise
+    except Exception as exc:
+        raise ProtocolError("runtime_llm_credentials_or_response_invalid") from exc
+    if not text.strip():
+        raise ProtocolError("runtime_llm_empty_response")
+    return text.strip()
+
+
+def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> str:
+    api_key = credentials.get("api_key", "").strip()
+    if not api_key:
+        raise ProtocolError("runtime_llm_credentials_unavailable")
+    response = _llm_post_json("https://api.sarvam.ai/v2/chat/completions", {
+        "model": model, "messages": messages, "temperature": 0.25, "max_tokens": 256,
+    }, {"api-subscription-key": api_key}, timeout=35)
+    try:
+        text = response["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ProtocolError("runtime_llm_invalid_response") from exc
+    if not isinstance(text, str) or not text.strip():
+        raise ProtocolError("runtime_llm_empty_response")
+    return text.strip()
+
+
+class ManagedRealtimeRuntime:
+    """Run turn based dialogue using the agent's configured speech/model providers."""
+
+    def __init__(self, *, profile: dict, llm_credentials: dict[str, str],
+                 tts_credentials: dict[str, str],
+                 stt_url: str, tts_url: str, on_event: Callable[..., None] | None = None) -> None:
+        self.profile = profile
+        self.llm_credentials = llm_credentials
+        self.tts_credentials = tts_credentials
+        self.stt_url = stt_url
+        self.tts_url = tts_url
+        self.on_event = on_event
+        self.languages = _language_codes(profile.get("languages") or profile.get("language") or "en")
+        self.events: asyncio.Queue[object] = asyncio.Queue(maxsize=2048)
+        self.utterances: asyncio.Queue[bytes] = asyncio.Queue(maxsize=4)
+        self.pre_roll: deque[bytes] = deque(maxlen=_PRE_ROLL_FRAMES)
+        self.pending_audio: deque[tuple[str, bytes]] = deque()
+        self.pending_response_id: str | None = None
+        self.segment = bytearray()
+        self.silence_frames = 0
+        self.segment_frames = 0
+        self.messages: list[dict[str, str]] = []
+        self.worker: asyncio.Task | None = None
+        self.response_task: asyncio.Task | None = None
+        self.response_generation = 0
+        self.closing = False
+
+    async def configure(self, instructions: str) -> None:
+        stt_provider = str(self.profile.get("stt_provider") or "sherpa").lower()
+        llm_provider = str(self.profile.get("llm_provider") or "gcp").lower()
+        tts_provider = str(self.profile.get("tts_provider") or "chiefvoice").lower()
+        if stt_provider != "sherpa":
+            raise ProtocolError("runtime_stt_provider_unsupported")
+        if llm_provider not in {"gcp", "sarvam"}:
+            raise ProtocolError("runtime_llm_provider_unsupported")
+        if tts_provider not in {"chiefvoice", "gcp", "sarvam"}:
+            raise ProtocolError("runtime_tts_provider_unsupported")
+        if not self.stt_url:
+            raise ProtocolError("speech_service_url_unavailable")
+        if llm_provider == "gcp" and not self.llm_credentials.get("service_account_json"):
+            raise ProtocolError("runtime_llm_credentials_unavailable")
+        if llm_provider == "sarvam" and not self.llm_credentials.get("api_key"):
+            raise ProtocolError("runtime_llm_credentials_unavailable")
+        self.messages = [{"role": "system", "content": instructions.strip()}]
+        self.worker = asyncio.create_task(self._transcribe_worker())
+        # Generate the configured opening greeting asynchronously so runtime setup
+        # remains quick enough for the media handshake timeout.
+        self.response_task = asyncio.create_task(self._respond(
+            "Start with the opening greeting requested by the system instructions. Do not mention this instruction.",
+            add_to_history=False,
+        ))
+
+    async def send_audio(self, pcm: bytes) -> None:
+        if self.closing or not pcm:
+            return
+        voiced = self._pcm_rms(pcm) >= 420
+        if voiced:
+            if not self.segment:
+                self.segment.extend(b"".join(self.pre_roll))
+                self.pre_roll.clear()
+                self._interrupt_response()
+                self.pending_audio.clear()
+                if self.pending_response_id:
+                    self._emit(AgentDone(self.pending_response_id, "cancelled"))
+                    self.pending_response_id = None
+                self._emit(CallerStarted())
+            self.segment.extend(pcm)
+            self.segment_frames += 1
+            self.silence_frames = 0
+        elif self.segment:
+            self.segment.extend(pcm)
+            self.segment_frames += 1
+            self.silence_frames += 1
+        else:
+            self.pre_roll.append(pcm)
+            return
+        if self.segment and (self.silence_frames >= _SILENCE_FRAMES or self.segment_frames >= _MAX_UTTERANCE_FRAMES):
+            utterance = bytes(self.segment)
+            self.segment.clear()
+            self.silence_frames = self.segment_frames = 0
+            self.pre_roll.clear()
+            try:
+                self.utterances.put_nowait(utterance)
+            except asyncio.QueueFull as exc:
+                raise ProtocolError("stt_utterance_queue_overflow") from exc
+
+    async def receive(self) -> AgentStarted | AgentAudio | AgentDone | CallerStarted | TranscriptFinal:
+        while True:
+            try:
+                event = self.events.get_nowait()
+            except asyncio.QueueEmpty:
+                event = None
+            if event is None:
+                if self.pending_audio:
+                    response_id, pcm = self.pending_audio.popleft()
+                    await asyncio.sleep(0.02)
+                    if not self.pending_audio and self.pending_response_id == response_id:
+                        self.pending_response_id = None
+                        self._emit(AgentDone(response_id, "completed"))
+                    return AgentAudio(response_id, pcm)
+                event = await self.events.get()
+            if isinstance(event, ProtocolError):
+                raise event
+            if isinstance(event, (AgentStarted, AgentAudio, AgentDone, CallerStarted, TranscriptFinal)):
+                return event
+
+    async def _transcribe_worker(self) -> None:
+        while True:
+            pcm = await self.utterances.get()
+            try:
+                if self.on_event:
+                    self.on_event("runtime_stage", stage="sherpa.transcribe", provider="sherpa",
+                                  model=self.profile.get("stt_model", "indicconformer-ta-ctc-int8"))
+                result = await asyncio.to_thread(
+                    _speech_post_json, _safe_url(self.stt_url, "/api/transcribe"),
+                    {"model": self.profile.get("stt_model") or "indicconformer-ta-ctc-int8",
+                     "sample_rate": 24000, "encoding": "pcm_s16le",
+                     "audio_base64": base64.b64encode(pcm).decode("ascii")}, self.stt_url,
+                )
+                text = result.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    continue
+                text = text.strip()
+                self._emit(TranscriptFinal(str(uuid.uuid4()), "caller", text))
+                self.messages.append({"role": "user", "content": text})
+                self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]
+                self._start_response()
+            except asyncio.CancelledError:
+                raise
+            except ProtocolError as exc:
+                self._emit(exc)
+            except Exception as exc:
+                self._emit(ProtocolError("stt_transcription_failed"))
+            finally:
+                self.utterances.task_done()
+
+    def _start_response(self) -> None:
+        self._interrupt_response()
+        self.response_task = asyncio.create_task(self._respond())
+
+    def _interrupt_response(self) -> None:
+        self.response_generation += 1
+        if self.response_task and not self.response_task.done():
+            self.response_task.cancel()
+
+    async def _respond(self, initial_instruction: str | None = None, *, add_to_history: bool = True) -> None:
+        generation = self.response_generation
+        response_id = str(uuid.uuid4())
+        llm_provider = str(self.profile.get("llm_provider") or "gcp").lower()
+        messages = list(self.messages)
+        if initial_instruction:
+            messages.append({"role": "user", "content": initial_instruction})
+        if self.on_event:
+            self.on_event("runtime_stage", stage="llm.generate", provider=llm_provider,
+                          model=self.profile.get("llm_model", ""))
+        try:
+            complete = _vertex_completion if llm_provider == "gcp" else _sarvam_completion
+            text = await asyncio.to_thread(
+                complete, str(self.profile.get("llm_model") or ""), messages, self.llm_credentials,
+            )
+            if generation != self.response_generation or self.closing:
+                return
+            if add_to_history:
+                self.messages.append({"role": "assistant", "content": text})
+                self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]
+            self._emit(TranscriptFinal(str(uuid.uuid4()), "assistant", text, response_id=response_id))
+            if self.on_event:
+                self.on_event("runtime_stage", stage="tts.synthesize",
+                              provider=self.profile.get("tts_provider", "chiefvoice"),
+                              model=self.profile.get("tts_model", ""))
+            audio = await asyncio.to_thread(self._synthesize, text)
+            if generation != self.response_generation or self.closing:
+                return
+            self._emit(AgentStarted(response_id))
+            self.pending_response_id = response_id
+            for offset in range(0, len(audio), _TTS_FRAME_BYTES):
+                frame = audio[offset:offset + _TTS_FRAME_BYTES]
+                if len(frame) < _TTS_FRAME_BYTES:
+                    frame += b"\x00" * (_TTS_FRAME_BYTES - len(frame))
+                self.pending_audio.append((response_id, frame))
+            if not self.pending_audio:
+                self.pending_response_id = None
+                self._emit(AgentDone(response_id, "completed"))
+        except asyncio.CancelledError:
+            if self.pending_response_id and generation == self.response_generation:
+                response_id = self.pending_response_id
+                self.pending_response_id = None
+                self.pending_audio.clear()
+                self._emit(AgentDone(response_id, "cancelled"))
+            return
+        except ProtocolError as exc:
+            self._emit(exc)
+        except Exception as exc:
+            self._emit(ProtocolError("runtime_response_failed"))
+
+    def _synthesize(self, text: str) -> bytes:
+        provider = str(self.profile.get("tts_provider") or "chiefvoice").lower()
+        model = str(self.profile.get("tts_model") or "chiefvoice-indic-onnx-v1")
+        voice = str(self.profile.get("tts_voice") or "female")
+        language = _tts_language(text, self.languages)
+        if provider == "chiefvoice":
+            wav_bytes = _get_wav(_safe_url(self.tts_url, "/api/tts"), {
+                "model": model, "text": text[:1800], "language": language, "voice": voice, "speed": 1.0,
+            }, self.tts_url)
+        else:
+            language_code = {"ta": "ta-IN", "en": "en-IN", "hi": "hi-IN"}.get(language, language)
+            wav_bytes = synthesize_voice_preview(provider, model, voice, text[:1800], language_code,
+                                                 self.tts_url, self.tts_credentials).content
+        try:
+            with wave.open(io.BytesIO(wav_bytes), "rb") as wav:
+                if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != 24000:
+                    raise ProtocolError("tts_audio_format_unsupported")
+                pcm = wav.readframes(wav.getnframes())
+        except (wave.Error, EOFError) as exc:
+            raise ProtocolError("tts_audio_format_unsupported") from exc
+        if not pcm or len(pcm) % 2:
+            raise ProtocolError("tts_audio_format_unsupported")
+        return pcm
+
+    @staticmethod
+    def _pcm_rms(pcm: bytes) -> float:
+        samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
+        return math.sqrt(sum(sample * sample for sample in samples) / len(samples)) if samples else 0.0
+
+    def _emit(self, event: object) -> None:
+        try:
+            self.events.put_nowait(event)
+        except asyncio.QueueFull as exc:
+            raise ProtocolError("runtime_event_queue_overflow") from exc
+
+    async def aclose(self) -> None:
+        self.closing = True
+        self._interrupt_response()
+        if self.worker:
+            self.worker.cancel()
+            await asyncio.gather(self.worker, return_exceptions=True)

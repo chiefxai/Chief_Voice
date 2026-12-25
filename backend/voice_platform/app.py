@@ -53,6 +53,7 @@ from .tts_preview import (
     VoicePreviewError, normalize_preview_language, sample_tts_text, synthesize_voice_preview,
 )
 from .stage_runtime import StageAwareRuntime
+from .managed_runtime import ManagedRealtimeRuntime
 from .feature_flags import FeatureFlagStore
 from .auth import AuthProvider, Role, ROLES, SQLiteWorkspaceAccessStore, WorkspaceAccessStore, create_auth_provider
 from .postcall_integrations import normalize_mcp_servers
@@ -1391,15 +1392,20 @@ async def customer_capacity(customer_id: str, request: Request) -> dict:
             "customer": status["scopes"]["customer"], "available": status["available"],
         })
     runtime_host = (urlsplit(state.settings.runtime_url).hostname or "").lower()
-    runtime_endpoint_configured = runtime_host not in {"localhost", "127.0.0.1", "::1"}
+    managed_runtime = state.settings.runtime_provider == "chiefvoice-managed"
+    runtime_endpoint_configured = managed_runtime or runtime_host not in {"localhost", "127.0.0.1", "::1"}
+    runtime_stages_configured = managed_runtime and bool(
+        state.settings.speech_stt_url and state.settings.speech_tts_url
+    )
     return {
         "customer_id": customer_id,
         "routes": result,
         "live_runtime": {
-            "enabled": runtime_endpoint_configured and state.settings.runtime_max_calls > 0,
+            "enabled": (runtime_stages_configured if managed_runtime else runtime_endpoint_configured)
+            and state.settings.runtime_max_calls > 0,
             "provider": state.settings.runtime_provider,
             "max_calls": state.settings.runtime_max_calls,
-            "endpoint_configured": runtime_endpoint_configured,
+            "endpoint_configured": runtime_stages_configured if managed_runtime else runtime_endpoint_configured,
         },
     }
 
@@ -2388,7 +2394,11 @@ async def set_feature_flags(body: FeatureFlagsBody, request: Request) -> dict:
 async def list_agents(customer_id: str, request: Request) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "agents")
-    agents = await asyncio.to_thread(request.app.state.agents.list, customer_id)
+    state = request.app.state
+    agents = await asyncio.to_thread(state.agents.list, customer_id)
+    runtime = runtime_provider(state.settings.runtime_provider)
+    for agent in agents:
+        agent["core_engine"] = runtime.id
     stage_providers = await asyncio.to_thread(request.app.state.platform_models.catalog)
     post_call_models_by_provider = {provider["id"]: provider["models"] for provider in stage_providers["llm"]}
     tts_voices_by_model = {
@@ -2399,7 +2409,7 @@ async def list_agents(customer_id: str, request: Request) -> dict:
         provider["id"]: {model_id: tts_language_options(provider["id"], model_id) for model_id in provider["models"]}
         for provider in stage_providers["tts"]
     }
-    return {"core_engine": {"id": "huggingface", "label": "Hugging Face Speech-to-Speech"},
+    return {"core_engine": {"id": runtime.id, "label": runtime.label},
             "stage_providers": stage_providers, "post_call_models_by_provider": post_call_models_by_provider,
             "tts_voices_by_model": tts_voices_by_model, "tts_languages_by_model": tts_languages_by_model,
             "agents": agents}
@@ -2942,36 +2952,8 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
             "voice.session.id": sid, "voice.runtime": route.runtime,
             "voice.provider": route.account.provider if route.account else "direct",
         }):
-            runtime_headers = None
-            if settings.runtime_audience:
-                token = await asyncio.to_thread(
-                    fetch_id_token, GoogleAuthRequest(), settings.runtime_audience,
-                )
-                runtime_headers = {"Authorization": f"Bearer {token}"}
-            async with connect(
-                settings.runtime_url, open_timeout=4, close_timeout=1, max_size=512_000,
-                max_queue=8, ping_interval=15, ping_timeout=10, compression=None, proxy=None,
-                additional_headers=runtime_headers,
-            ) as upstream:
-                use_sherpa = bool(agent_profile and agent_profile.get("stt_provider") == "sherpa")
-                use_chiefvoice_tts = bool(agent_profile and agent_profile.get("tts_provider") == "chiefvoice")
-                if use_sherpa or use_chiefvoice_tts:
-                    runtime = StageAwareRuntime(
-                        upstream,
-                        stt_url=settings.speech_stt_url,
-                        tts_url=settings.speech_tts_url,
-                        stt_model=(agent_profile or {}).get("stt_model") or "indicconformer-ta-ctc-int8",
-                        tts_model=(agent_profile or {}).get("tts_model") or "chiefvoice-indic-onnx-v1",
-                        tts_voice=(agent_profile or {}).get("tts_voice") or "female",
-                        language=(agent_profile or {}).get("languages")
-                        or (agent_profile or {}).get("language") or "en",
-                        use_sherpa=use_sherpa,
-                        use_chiefvoice_tts=use_chiefvoice_tts,
-                        on_event=report,
-                    )
-                else:
-                    factory = runtime_provider(route.runtime).runtime_factory
-                    runtime = factory(upstream, on_event=report)
+            async def serve_runtime(runtime) -> None:
+                nonlocal reason, recorder, transcript
                 configure_started = time.monotonic()
                 try:
                     with span("voice.runtime.configure", {"voice.session.id": sid, "voice.runtime": route.runtime}):
@@ -3002,6 +2984,62 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                     close_runtime = getattr(runtime, "aclose", None)
                     if close_runtime is not None:
                         await close_runtime()
+
+            if route.runtime == "chiefvoice-managed":
+                profile = agent_profile or {}
+                llm_provider = str(profile.get("llm_provider") or "gcp")
+                tts_provider = str(profile.get("tts_provider") or "chiefvoice")
+                llm_credentials = await asyncio.to_thread(
+                    state.platform_credentials.get_secret_values, "llm", llm_provider,
+                )
+                tts_credentials = (
+                    await asyncio.to_thread(
+                        state.platform_credentials.get_secret_values, "tts", tts_provider,
+                    ) if tts_provider in {"gcp", "sarvam"} else {}
+                )
+                runtime = ManagedRealtimeRuntime(
+                    profile=profile,
+                    llm_credentials=llm_credentials,
+                    tts_credentials=tts_credentials,
+                    stt_url=settings.speech_stt_url,
+                    tts_url=settings.speech_tts_url,
+                    on_event=report,
+                )
+                await serve_runtime(runtime)
+            else:
+                runtime_headers = None
+                if settings.runtime_audience:
+                    token = await asyncio.to_thread(
+                        fetch_id_token, GoogleAuthRequest(), settings.runtime_audience,
+                    )
+                    runtime_headers = {"Authorization": f"Bearer {token}"}
+                async with connect(
+                    settings.runtime_url, open_timeout=4, close_timeout=1, max_size=512_000,
+                    max_queue=8, ping_interval=15, ping_timeout=10, compression=None, proxy=None,
+                    additional_headers=runtime_headers,
+                ) as upstream:
+                    use_sherpa = bool(agent_profile and agent_profile.get("stt_provider") == "sherpa")
+                    use_chiefvoice_tts = bool(agent_profile and agent_profile.get("tts_provider") == "chiefvoice")
+                    if use_sherpa or use_chiefvoice_tts:
+                        runtime = StageAwareRuntime(
+                            upstream,
+                            stt_url=settings.speech_stt_url,
+                            tts_url=settings.speech_tts_url,
+                            stt_model=(agent_profile or {}).get("stt_model") or "indicconformer-ta-ctc-int8",
+                            tts_model=(agent_profile or {}).get("tts_model") or "chiefvoice-indic-onnx-v1",
+                            tts_voice=(agent_profile or {}).get("tts_voice") or "female",
+                            language=(agent_profile or {}).get("languages")
+                            or (agent_profile or {}).get("language") or "en",
+                            use_sherpa=use_sherpa,
+                            use_chiefvoice_tts=use_chiefvoice_tts,
+                            on_event=report,
+                        )
+                    else:
+                        factory = runtime_provider(route.runtime).runtime_factory
+                        if factory is None:
+                            raise ProtocolError("runtime_provider_unavailable")
+                        runtime = factory(upstream, on_event=report)
+                    await serve_runtime(runtime)
     except (WebSocketDisconnect, MediaClosed):
         reason = normal_close
     except ProtocolError as exc:

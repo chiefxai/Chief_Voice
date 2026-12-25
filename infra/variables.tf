@@ -144,7 +144,7 @@ variable "cloud_run_concurrency" {
 }
 
 variable "runtime_url" {
-  description = "Optional externally hosted speech WebSocket endpoint. Leave empty until a runtime is available."
+  description = "Optional externally hosted realtime WebSocket endpoint, used when runtime_provider is huggingface."
   type        = string
   default     = ""
 }
@@ -157,12 +157,12 @@ variable "runtime_audience" {
 
 variable "runtime_provider" {
   type    = string
-  default = "huggingface"
+  default = "chiefvoice-managed"
 }
 
 variable "runtime_max_calls" {
   type    = number
-  default = 0
+  default = 1
 }
 
 variable "max_calls" {
