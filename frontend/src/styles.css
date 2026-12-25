@@ -2723,3 +2723,96 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
   .platform-admin-panel.MuiPaper-root { padding: 14px; }
   .platform-catalog-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Agent cards foreground the selected voice while keeping the rest of the
+   pipeline and runtime capabilities quick to compare. */
+.agent-card.MuiPaper-root { min-height: 0; gap: 13px; padding: 16px; }
+.agent-card-head { align-items: flex-start; }
+.agent-card-head .setting-main { flex: 1; }
+.agent-post-call-chip.MuiChip-root {
+  height: 23px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  border: 1px solid var(--cv-border);
+  color: var(--cv-muted);
+  background: var(--cv-surface-raised);
+  font-size: 10px;
+  font-weight: 600;
+}
+.agent-post-call-chip.is-enabled.MuiChip-root {
+  border-color: color-mix(in srgb, #3fc6a0 35%, var(--cv-border));
+  color: color-mix(in srgb, #55d7b0 75%, var(--cv-text));
+  background: color-mix(in srgb, #3fc6a0 11%, var(--cv-surface));
+}
+.agent-card-voice {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--cv-violet) 28%, var(--cv-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--cv-violet) 7%, var(--cv-surface));
+}
+.agent-card-voice-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--cv-violet) 30%, var(--cv-border));
+  border-radius: 10px;
+  color: var(--cv-violet);
+  background: color-mix(in srgb, var(--cv-violet) 13%, var(--cv-surface));
+}
+.agent-card-voice-copy { display: grid; min-width: 0; gap: 2px; }
+.agent-card-voice-copy small { color: var(--cv-muted); font-size: 10px; font-weight: 600; letter-spacing: .035em; text-transform: uppercase; }
+.agent-card-voice-copy strong { overflow: hidden; color: var(--cv-text); font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.agent-card-voice-copy span { overflow: hidden; color: var(--cv-muted); font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.agent-card-pipeline { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.agent-card-pipeline > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  padding: 10px 11px;
+  border: 1px solid var(--cv-border);
+  border-radius: 10px;
+  background: var(--cv-surface-raised);
+}
+.agent-card-pipeline small,
+.agent-card-pipeline strong,
+.agent-card-pipeline span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-card-pipeline small { color: var(--cv-muted); font-size: 10px; }
+.agent-card-pipeline strong { color: var(--cv-text); font-size: 11px; font-weight: 600; }
+.agent-card-pipeline span { color: var(--cv-muted); font-size: 10px; }
+.agent-card-postcall {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--cv-border);
+  border-radius: 10px;
+  background: var(--cv-surface-raised);
+}
+.agent-card-postcall small { color: var(--cv-muted); font-size: 10px; }
+.agent-card-postcall strong { overflow: hidden; color: var(--cv-text); font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.agent-card-languages { gap: 6px; }
+.agent-card-languages > span { color: var(--cv-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .035em; }
+.agent-knowledge-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cv-border);
+  color: var(--cv-muted);
+  font-size: 10px;
+}
+.agent-knowledge-summary svg { flex: 0 0 auto; color: var(--cv-violet); }
+.agent-knowledge-summary > span { margin-right: auto; }
+.agent-knowledge-summary strong { color: var(--cv-text); font-size: 10px; font-weight: 550; }
+@media (max-width: 520px) {
+  .agent-card-pipeline { gap: 6px; }
+  .agent-card-pipeline > div { padding: 9px 8px; }
+  .agent-card-pipeline small { font-size: 9px; }
+}

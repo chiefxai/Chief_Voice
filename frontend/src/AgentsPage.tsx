@@ -364,14 +364,34 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         : agents.length ? <div className="resource-card-grid agent-grid">{agents.map(agent => <Paper key={agent.id} component="a"
           href={`/agents/${encodeURIComponent(agent.id)}`} className="resource-card agent-card" elevation={0}
           onClick={event => { event.preventDefault(); navigate(`/agents/${encodeURIComponent(agent.id)}`); }}
-          aria-label={`Open ${agent.name} configuration`}>
+          aria-label={`Open ${agent.name} configuration. Voice ${providerName(agent.tts_provider)}, ${agent.tts_model}. Speech recognition ${providerName(agent.stt_provider)}, ${agent.stt_model}. Language model ${providerName(agent.llm_provider)}, ${agent.llm_model}.`}>
           <div className="agent-card-head"><span className="setting-icon"><AudioLines size={19} /></span><div className="setting-main">
-            <strong>{agent.name}</strong><small>Speech-to-speech voice agent</small></div></div>
-          <div className="agent-card-providers" aria-label="AI stage providers">
-            <span title={`${providerName(agent.stt_provider)} · ${agent.stt_model}`}><small>STT · {providerName(agent.stt_provider)}</small><strong>{stageModelLabel(agent.stt_provider, agent.stt_model)}</strong></span>
-            <span title={`${providerName(agent.tts_provider)} · ${agent.tts_model}`}><small>TTS · {providerName(agent.tts_provider)}</small><strong>{agent.tts_model}</strong></span>
-            <span title={`${providerName(agent.llm_provider)} · ${agent.llm_model}`}><small>LLM · {providerName(agent.llm_provider)}</small><strong>{agent.llm_model}</strong></span>
+            <strong>{agent.name}</strong><small>Voice agent</small></div>
+            <Chip className={`agent-post-call-chip ${agent.post_call_enabled ? 'is-enabled' : ''}`} size="small"
+              label={agent.post_call_enabled ? 'Post-call on' : 'Post-call off'} />
           </div>
+          <div className="agent-card-voice" aria-label={`Voice: ${providerName(agent.tts_provider)}, ${agent.tts_model}`}>
+            <span className="agent-card-voice-icon"><AudioLines size={18} /></span>
+            <div className="agent-card-voice-copy">
+              <small>Selected voice · {providerName(agent.tts_provider)}</small>
+              <strong title={agent.tts_model}>{stageModelLabel(agent.tts_provider, agent.tts_model)}</strong>
+              <span>{agent.tts_model}</span>
+            </div>
+          </div>
+          <div className="agent-card-pipeline" aria-label="Speech and language models">
+            <div title={`${providerName(agent.stt_provider)} · ${agent.stt_model}`}>
+              <small>Speech recognition · STT</small><strong>{stageModelLabel(agent.stt_provider, agent.stt_model)}</strong>
+              <span>{providerName(agent.stt_provider)}</span>
+            </div>
+            <div title={`${providerName(agent.llm_provider)} · ${agent.llm_model}`}>
+              <small>Language model · LLM</small><strong>{stageModelLabel(agent.llm_provider, agent.llm_model)}</strong>
+              <span>{providerName(agent.llm_provider)}</span>
+            </div>
+          </div>
+          {agent.post_call_enabled && <div className="agent-card-postcall" title={`${providerName(agent.post_call_provider)} · ${agent.post_call_model || 'Provider default'}`}>
+            <small>Post-call analysis · {providerName(agent.post_call_provider)}</small>
+            <strong>{agent.post_call_model || 'Provider default model'}</strong>
+          </div>}
           <div className="agent-connection-summary">
             {agent.connection_type === 'telephony' ? <Phone size={14} /> : <Wifi size={14} />}
             <span>{agent.connection_type === 'telephony'
@@ -380,12 +400,13 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 : numberLabel(agent.inbound_number_id)}`
               : 'WebSocket · web and mobile'}</span>
           </div>
-          <div className="agent-card-languages"><span>Languages</span><div>{languagesOf(agent).map(language =>
+          <div className="agent-card-languages"><span>Languages · {languagesOf(agent).length}</span><div>{languagesOf(agent).map(language =>
             <Chip size="small" key={language} label={language} />)}</div></div>
-          {(agent.knowledge_base_ids?.length || agent.post_call_knowledge_base_ids?.length) ? <div className="agent-knowledge-summary"><BookOpen size={14} />
-            {agent.knowledge_base_ids?.length ? `Live: ${agent.knowledge_base_ids.length}` : ''}
-            {agent.knowledge_base_ids?.length && agent.post_call_knowledge_base_ids?.length ? ' · ' : ''}
-            {agent.post_call_knowledge_base_ids?.length ? `Post-call: ${agent.post_call_knowledge_base_ids.length}` : ''}</div> : null}
+          <div className="agent-knowledge-summary"><BookOpen size={14} />
+            <span>Knowledge bases</span>
+            <strong>Live {agent.knowledge_base_ids?.length || 0}</strong>
+            <strong>Post-call {agent.post_call_knowledge_base_ids?.length || 0}</strong>
+          </div>
         </Paper>)}</div> : <div className="resource-empty agent-empty"><AudioLines size={27} /><Typography fontWeight={700}>No agents yet</Typography>
           <Typography color="text.secondary">Use Create agent in the header to configure its live voice, languages, and post-call analysis.</Typography>
         </div>}
