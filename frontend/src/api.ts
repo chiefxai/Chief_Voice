@@ -242,7 +242,8 @@ export type KnowledgeBaseDetail = KnowledgeBase & { sources: KnowledgeSource[] }
 export type TelephonyUsageRate = { number_id: string; inbound_per_minute: string | null; outbound_per_minute: string | null; updated_at: string };
 export type UsagePricing = { currency: string; rates: TelephonyUsageRate[] };
 export type AgentProvider = { id: string; label: string; models?: string[]; default_model?: string };
-export type AgentTTSVoice = { id: string; label: string; languages: string[] };
+export type AgentTTSVoice = { id: string; label: string; name?: string; gender?: 'male' | 'female' | 'neutral' | 'unspecified';
+  languages: string[]; persona_language?: string; style?: string };
 export type AgentTTSLanguage = { code: string; label: string };
 export type AgentStageProviders = { stt: AgentProvider[]; tts: AgentProvider[]; llm: AgentProvider[] };
 export type AgentsResponse = { core_engine: AgentProvider; stage_providers: AgentStageProviders;

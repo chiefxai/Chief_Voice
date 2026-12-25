@@ -36,7 +36,7 @@ _LANGUAGE_CODES = {
     "telugu": "te-IN", "te": "te-IN", "kannada": "kn-IN", "kn": "kn-IN",
     "malayalam": "ml-IN", "ml": "ml-IN", "marathi": "mr-IN", "mr": "mr-IN",
     "gujarati": "gu-IN", "gu": "gu-IN", "punjabi": "pa-IN", "pa": "pa-IN",
-    "odia": "od-IN", "oriya": "od-IN", "od": "od-IN",
+    "odia": "od-IN", "oriya": "od-IN", "od": "od-IN", "assamese": "as-IN", "as": "as-IN",
 }
 
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
@@ -17,7 +17,7 @@ type AgentDraft = Omit<AgentProfile, 'id' | 'created_at' | 'updated_at' | 'core_
   post_call_webhook_url: string; post_call_webhook_token_env: string; post_call_mcp_servers: MCPServerProfile[];
 };
 const COMMON_LANGUAGES = ['English', 'Hindi', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Bengali', 'Marathi', 'Gujarati',
-  'Punjabi', 'Urdu', 'Arabic', 'Spanish', 'French', 'German', 'Portuguese', 'Japanese', 'Korean', 'Chinese'];
+  'Punjabi', 'Odia', 'Urdu', 'Arabic', 'Spanish', 'French', 'German', 'Portuguese', 'Japanese', 'Korean', 'Chinese'];
 const TTS_PREVIEW_SAMPLES: Record<string, string> = {
   'en-IN': 'Hello! I’m ready to help. How can I assist you today?',
   'hi-IN': 'नमस्ते! मैं आपकी सहायता के लिए तैयार हूँ।',
@@ -30,6 +30,7 @@ const TTS_PREVIEW_SAMPLES: Record<string, string> = {
   'gu-IN': 'નમસ્તે! હું તમને મદદ કરવા તૈયાર છું.',
   'pa-IN': 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ! ਮੈਂ ਤੁਹਾਡੀ ਮਦਦ ਲਈ ਤਿਆਰ ਹਾਂ।',
   'od-IN': 'ନମସ୍କାର! ମୁଁ ଆପଣଙ୍କୁ ସାହାଯ୍ୟ କରିବାକୁ ପ୍ରସ୍ତୁତ।',
+  'as-IN': 'নমস্কাৰ! মই আপোনাক সহায় কৰিবলৈ সাজু।',
 };
 const ENGLISH_TTS_SAMPLE = TTS_PREVIEW_SAMPLES['en-IN'];
 const TAMIL_TTS_SAMPLE = TTS_PREVIEW_SAMPLES['ta-IN'];
@@ -153,6 +154,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const [previewingAgentId, setPreviewingAgentId] = useState<string | null>(null);
   const [ttsPreviewText, setTtsPreviewText] = useState(ENGLISH_TTS_SAMPLE);
   const [ttsPreviewLanguage, setTtsPreviewLanguage] = useState('');
+  const [ttsVoiceGender, setTtsVoiceGender] = useState('all');
   const [ttsPreviewOpen, setTtsPreviewOpen] = useState(false);
   const [ttsPreviewAutoPlay, setTtsPreviewAutoPlay] = useState(false);
   const [previewedTtsVoiceKey, setPreviewedTtsVoiceKey] = useState('');
@@ -235,17 +237,6 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     }
   }
 
-  function previewSavedAgent(event: MouseEvent<HTMLElement>, agent: AgentProfile) {
-    event.preventDefault();
-    event.stopPropagation();
-    void previewVoice(agent.id, {
-      provider_id: agent.tts_provider,
-      model_id: agent.tts_model,
-      voice_id: agent.tts_voice,
-      languages: languagesOf(agent),
-    });
-  }
-
   function openEditor(agent?: AgentProfile) {
     setEditing(agent || null);
     const initial = blankAgent();
@@ -275,6 +266,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     setForm(next);
     setTtsPreviewText(next.languages[0]?.toLowerCase() === 'tamil' ? TAMIL_TTS_SAMPLE : ENGLISH_TTS_SAMPLE);
     setTtsPreviewLanguage('');
+    setTtsVoiceGender('all');
     stopVoicePreview();
     setCriteriaText(next.criteria.join('\n'));
     setSchemaText(JSON.stringify(next.output_schema, null, 2));
@@ -308,20 +300,38 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const agents = query.data?.agents || [];
   const selectedAgent = agentId ? agents.find(agent => agent.id === agentId) || null : null;
   const activeTtsVoices: AgentTTSVoice[] = query.data?.tts_voices_by_model[form.tts_provider]?.[form.tts_model] || [];
-  const activeTtsVoice: AgentTTSVoice | string | undefined = activeTtsVoices.find(voice => voice.id === form.tts_voice)
-    || (form.tts_voice || activeTtsVoices[0]);
   const activeTtsModelLanguages = query.data?.tts_languages_by_model[form.tts_provider]?.[form.tts_model] || [];
-  const activeTtsVoiceLanguages = typeof activeTtsVoice === 'string'
-    ? activeTtsModelLanguages.map(language => language.code)
-    : activeTtsVoice?.languages || [];
-  const ttsPreviewLanguages = activeTtsModelLanguages.filter(language => activeTtsVoiceLanguages.includes(language.code));
+  const ttsPreviewLanguages = activeTtsModelLanguages;
+  const formTtsLanguage = form.languages.map(language => ttsPreviewLanguages.find(item =>
+    item.label.toLowerCase().startsWith(language.toLowerCase()))?.code).find(Boolean);
   const activePreviewLanguage = ttsPreviewLanguages.find(item => item.code === ttsPreviewLanguage)?.code
+    || formTtsLanguage
     || ttsPreviewLanguages[0]?.code || '';
+  const ttsVoicesForLanguage = activeTtsVoices.filter(voice => voice.languages.includes(activePreviewLanguage));
+  const ttsGenderOptions = [...new Set(ttsVoicesForLanguage.map(voice => voice.gender || 'unspecified'))];
+  const currentRegisteredTtsVoice = activeTtsVoices.find(voice => voice.id === form.tts_voice);
+  const activeTtsGender = ttsVoiceGender === 'all' || ttsGenderOptions.includes(ttsVoiceGender)
+    ? ttsVoiceGender
+    : 'all';
+  const ttsVoicesForGender = activeTtsGender === 'all' ? ttsVoicesForLanguage
+    : ttsVoicesForLanguage.filter(voice => (voice.gender || 'unspecified') === activeTtsGender);
+  const activeTtsVoice: AgentTTSVoice | string | undefined = ttsVoicesForGender.find(voice => voice.id === form.tts_voice)
+    || (!currentRegisteredTtsVoice && form.tts_voice && activeTtsGender === 'all' ? form.tts_voice : ttsVoicesForGender[0]);
   const ttsVoiceKey = `${form.tts_provider}/${form.tts_model}/${form.tts_voice}`;
   const customTtsVoiceNeedsPreview = !!form.tts_voice && !activeTtsVoices.some(voice => voice.id === form.tts_voice)
     && previewedTtsVoiceKey !== ttsVoiceKey;
   const displayVoiceName = (agent: AgentProfile) => query.data?.tts_voices_by_model[agent.tts_provider]?.[agent.tts_model]
     ?.find(voice => voice.id === agent.tts_voice)?.label || agent.tts_voice || agent.tts_model;
+  function updateSelectedTtsLanguage(languageCode: string) {
+    setTtsPreviewLanguage(languageCode);
+    const selectedLanguage = ttsPreviewLanguages.find(item => item.code === languageCode)?.label.split(' (')[0];
+    if (selectedLanguage) setForm(current => current.languages.some(item => item.toLowerCase() === selectedLanguage.toLowerCase())
+      ? current
+      : { ...current, languages: [...current.languages, selectedLanguage], language: current.language || selectedLanguage });
+    if (Object.values(TTS_PREVIEW_SAMPLES).includes(ttsPreviewText)) {
+      setTtsPreviewText(TTS_PREVIEW_SAMPLES[languageCode] || ENGLISH_TTS_SAMPLE);
+    }
+  }
   useEffect(() => {
     if (pageMode === 'create') openEditor();
     else if (pageMode === 'edit' && selectedAgent) openEditor(selectedAgent);
@@ -350,6 +360,11 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     if (ttsPreviewLanguage !== activePreviewLanguage) setTtsPreviewLanguage(activePreviewLanguage);
   }, [ttsPreviewLanguage, activePreviewLanguage]);
   useEffect(() => {
+    if (activeTtsVoice && typeof activeTtsVoice !== 'string' && activeTtsVoice.id !== form.tts_voice) {
+      setForm(current => ({ ...current, tts_voice: activeTtsVoice.id }));
+    }
+  }, [activeTtsVoice, form.tts_voice]);
+  useEffect(() => {
     if (!ttsPreviewAutoPlay) return;
     setTtsPreviewAutoPlay(false);
     if (!activePreviewLanguage || !form.tts_model || !activeTtsVoice || !ttsPreviewText.trim()) return;
@@ -357,6 +372,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       provider_id: form.tts_provider,
       model_id: form.tts_model,
       voice_id: typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice.id || form.tts_voice,
+      gender: typeof activeTtsVoice === 'string' ? undefined : activeTtsVoice.gender,
       languages: form.languages,
       language_code: activePreviewLanguage,
       text: ttsPreviewText,
@@ -530,27 +546,11 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               event.preventDefault(); navigate(`/agents/${encodeURIComponent(agent.id)}`);
             }
           }}
-          aria-label={`${agent.name} agent card. Press Enter to open configuration. Voice ${providerName(agent.tts_provider)}, ${agent.tts_model}. Speech recognition ${providerName(agent.stt_provider)}, ${agent.stt_model}. Language model ${providerName(agent.llm_provider)}, ${agent.llm_model}.`}>
+          aria-label={`${agent.name} agent card. Press Enter to open configuration. Speech recognition ${providerName(agent.stt_provider)}, ${agent.stt_model}. Language model ${providerName(agent.llm_provider)}, ${agent.llm_model}.`}>
           <div className="agent-card-head"><span className="setting-icon"><AudioLines size={19} /></span><div className="setting-main">
             <strong>{agent.name}</strong><small>Voice agent</small></div>
             <Chip className={`agent-post-call-chip ${agent.post_call_enabled ? 'is-enabled' : ''}`} size="small"
               label={agent.post_call_enabled ? 'Post-call on' : 'Post-call off'} />
-          </div>
-          <div className="agent-card-voice" aria-label={`Voice: ${providerName(agent.tts_provider)}, ${displayVoiceName(agent)}`}>
-            <span className="agent-card-voice-icon"><AudioLines size={18} /></span>
-            <div className="agent-card-voice-copy">
-              <small>{providerName(agent.tts_provider)} · {stageModelLabel(agent.tts_provider, agent.tts_model)}</small>
-              <strong title={displayVoiceName(agent)}>{displayVoiceName(agent)}</strong>
-              <span>{agent.tts_voice || 'Provider default voice'}</span>
-            </div>
-            <Button className="agent-card-preview-button" size="small" variant="outlined"
-              aria-label={`${previewingAgentId === agent.id ? 'Stop' : 'Preview'} ${agent.name} voice`}
-              disabled={previewingAgentId !== null && previewingAgentId !== agent.id}
-              onClick={event => previewSavedAgent(event, agent)}>
-              {previewingAgentId === agent.id
-                ? <><CircularProgress size={14} thickness={5} /><span>Stop</span></>
-                : <><Volume2 size={15} /><span>Preview voice</span></>}
-            </Button>
           </div>
           <div className="agent-card-pipeline" aria-label="Speech and language models">
             <div title={`${providerName(agent.stt_provider)} · ${agent.stt_model}`}>
@@ -688,21 +688,35 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               </Stack>;
             })}
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'flex-start' }}>
+              <TextField select sx={{ flex: 0.8 }} label="TTS language" value={activePreviewLanguage}
+                onChange={event => updateSelectedTtsLanguage(event.target.value)} disabled={!ttsPreviewLanguages.length}
+                helperText="Selecting a language adds it to the agent’s supported languages.">
+                {ttsPreviewLanguages.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
+              </TextField>
+              <TextField select sx={{ flex: 0.65 }} label="Gender" value={activeTtsGender}
+                onChange={event => setTtsVoiceGender(event.target.value)} disabled={!ttsVoicesForLanguage.length}>
+                <MenuItem value="all">Any gender</MenuItem>
+                {ttsGenderOptions.map(gender => <MenuItem key={gender} value={gender}>
+                  {gender.charAt(0).toUpperCase() + gender.slice(1)}
+                </MenuItem>)}
+              </TextField>
               <Autocomplete<AgentTTSVoice, false, false, boolean>
                 freeSolo={form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash'} sx={{ flex: 1 }}
-                options={activeTtsVoices} value={activeTtsVoice || null}
+                options={ttsVoicesForGender} value={activeTtsVoice || null}
                 getOptionLabel={voice => typeof voice === 'string' ? voice : voice.label}
                 isOptionEqualToValue={(option, value) => typeof value !== 'string' && option.id === value.id}
-                onChange={(_, voice) => setForm(current => ({ ...current,
-                  tts_voice: typeof voice === 'string' ? voice : voice?.id || '' }))}
+                onChange={(_, voice) => {
+                  setTtsVoiceGender(typeof voice === 'string' ? 'all' : voice?.gender || 'all');
+                  setForm(current => ({ ...current, tts_voice: typeof voice === 'string' ? voice : voice?.id || '' }));
+                }}
                 onInputChange={(_, value, reason) => {
                   if (reason === 'input' && form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash') {
                     setForm(current => ({ ...current, tts_voice: value }));
                   }
                 }}
-                disabled={!activeTtsVoices.length}
-                renderInput={params => <TextField {...params} label="TTS voice" helperText={activeTtsVoices.length
-                  ? `${activeTtsVoices.length} suggested voices. Search by name/style or enter an exact provider voice ID.`
+                disabled={!ttsVoicesForGender.length && !activeTtsVoice}
+                renderInput={params => <TextField {...params} label="Voice" helperText={ttsVoicesForGender.length
+                  ? `${ttsVoicesForGender.length} voices match this language and gender.`
                   : 'No voices are registered for this model.'} />} />
               <Button variant="outlined" startIcon={<Volume2 size={16} />} sx={{ mt: { md: 1 }, whiteSpace: 'nowrap' }}
                 disabled={previewingAgentId !== null && previewingAgentId !== 'draft'
@@ -817,16 +831,13 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         <Stack spacing={2} sx={{ pt: 0.5 }}>
           <Typography variant="body2" color="text.secondary">
             {typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice?.label || form.tts_voice}
+            {typeof activeTtsVoice !== 'string' && activeTtsVoice?.gender
+              ? ` · ${activeTtsVoice.gender.charAt(0).toUpperCase() + activeTtsVoice.gender.slice(1)}` : ''}
             {' · '}{stageModelLabel(form.tts_provider, form.tts_model)}
           </Typography>
           <TextField select label="Language" value={activePreviewLanguage}
-            onChange={event => {
-              const language = event.target.value;
-              setTtsPreviewLanguage(language);
-              if (Object.values(TTS_PREVIEW_SAMPLES).includes(ttsPreviewText)) {
-                setTtsPreviewText(TTS_PREVIEW_SAMPLES[language] || ENGLISH_TTS_SAMPLE);
-              }
-            }} disabled={!ttsPreviewLanguages.length}>
+            onChange={event => updateSelectedTtsLanguage(event.target.value)} disabled={!ttsPreviewLanguages.length}
+            helperText="Also adds this language to the agent’s supported languages.">
             {ttsPreviewLanguages.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
           </TextField>
           <TextField label="Sample text" multiline minRows={3} maxRows={8} value={ttsPreviewText}
@@ -851,6 +862,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
             provider_id: form.tts_provider,
             model_id: form.tts_model,
             voice_id: typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice?.id || form.tts_voice,
+            gender: typeof activeTtsVoice === 'string' ? undefined : activeTtsVoice?.gender,
             languages: form.languages,
             language_code: activePreviewLanguage,
             text: ttsPreviewText,

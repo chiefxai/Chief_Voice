@@ -39,7 +39,20 @@ SARVAM_V4_LANGUAGE_TAGS = {"en", "enhi", "hi", "bn", "gu", "kn", "ml", "mr", "or
 SARVAM_LANGUAGE_LABELS = {
     "en-IN": "English (India)", "hi-IN": "Hindi", "bn-IN": "Bengali", "ta-IN": "Tamil",
     "te-IN": "Telugu", "kn-IN": "Kannada", "ml-IN": "Malayalam", "mr-IN": "Marathi",
-    "gu-IN": "Gujarati", "pa-IN": "Punjabi", "od-IN": "Odia",
+    "gu-IN": "Gujarati", "pa-IN": "Punjabi", "od-IN": "Odia", "as-IN": "Assamese",
+}
+CHIEFVOICE_LANGUAGES = ["en-IN", "hi-IN", "bn-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN",
+                        "gu-IN", "pa-IN", "od-IN", "as-IN"]
+SARVAM_VOICE_GENDERS = {
+    "shubh": "male", "aditya": "male", "rahul": "male", "rohan": "male", "amit": "male",
+    "dev": "male", "ratan": "male", "varun": "male", "manan": "male", "sumit": "male",
+    "kabir": "male", "aayan": "male", "ashutosh": "male", "advait": "male", "anand": "male",
+    "tarun": "male", "sunny": "male", "mani": "male", "gokul": "male", "vijay": "male",
+    "mohit": "male", "rehan": "male", "soham": "male", "ashok": "male", "sreejith": "male",
+    "ritu": "female", "priya": "female", "neha": "female", "pooja": "female", "simran": "female",
+    "kavya": "female", "ishita": "female", "shreya": "female", "roopa": "female", "tanya": "female",
+    "shruti": "female", "suhani": "female", "kavitha": "female", "rupali": "female",
+    "aparna": "female", "shalini": "female", "sanchita": "female", "ipsita": "female",
 }
 SARVAM_V3_VOICES = (
     ("shubh", "Shubh · Male"), ("aditya", "Aditya · Male"), ("rahul", "Rahul · Male"),
@@ -56,6 +69,24 @@ SARVAM_V3_VOICES = (
     ("shruti", "Shruti · Female"), ("suhani", "Suhani · Female"), ("kavitha", "Kavitha · Female"),
     ("rupali", "Rupali · Female"),
 )
+
+
+def _voice_gender(name: str, label: str = "") -> str:
+    known = SARVAM_VOICE_GENDERS.get(name.lower())
+    if known:
+        return known
+    for part in label.lower().split(" · "):
+        if part in {"male", "female", "neutral"}:
+            return part
+    return "unspecified"
+
+
+def _sarvam_v4_voice_languages(voice_id: str) -> list[str]:
+    parts = voice_id.split("_")
+    language_tag = parts[1] if len(parts) > 1 else ""
+    # Bulbul v4's voice IDs include persona/language tags, while the model
+    # accepts every supported language with any registered persona.
+    return list(SARVAM_LANGUAGES) if language_tag in SARVAM_V4_LANGUAGE_TAGS else []
 SARVAM_V4_VOICES = (
     ("shubh_enhi_ads", "Shubh · English/Hindi · Ads"),
     ("shubh_enhi_companion", "Shubh · English/Hindi · Companion"),
@@ -108,17 +139,31 @@ SARVAM_V4_VOICES = (
 def tts_voice_options(provider_id: str, model_id: str) -> list[dict]:
     """Return voice IDs supported by an active TTS model for configuration and preview."""
     if provider_id == "sarvam" and model_id == "bulbul:v4-flash":
-        return [{"id": voice, "label": label, "languages": SARVAM_LANGUAGES}
+        return [{
+            "id": voice, "label": label, "name": label.split(" · ", 1)[0],
+            "gender": _voice_gender(voice), "languages": _sarvam_v4_voice_languages(voice),
+            "persona_language": label.split(" · ")[1],
+            "style": label.split(" · ")[-1],
+        }
                 for voice, label in SARVAM_V4_VOICES]
     if provider_id == "sarvam" and model_id == "bulbul:v3":
-        return [{"id": voice, "label": label, "languages": SARVAM_LANGUAGES} for voice, label in SARVAM_V3_VOICES]
+        return [{"id": voice, "label": label, "name": label.split(" · ", 1)[0],
+                 "gender": _voice_gender(voice, label), "languages": list(SARVAM_LANGUAGES),
+                 "style": "Dramatic" if "Dramatic" in label else ""}
+                for voice, label in SARVAM_V3_VOICES]
     if provider_id == "gcp":
         match = re.match(r"^([a-z]{2,3}-[A-Z]{2})-", model_id)
         language = match.group(1) if match else "en-US"
-        label = model_id.removeprefix(language + "-")
-        return [{"id": model_id, "label": f"{label} · {language}", "languages": [language]}]
+        provider_voice_name = model_id.removeprefix(language + "-")
+        voice_name = provider_voice_name.rsplit("-", 1)[-1]
+        known_gender = {"Charon": "male", "Leda": "female", "A": "male", "O": "female"}
+        gender = known_gender.get(voice_name, "unspecified")
+        return [{"id": model_id, "label": f"{voice_name} · {gender.title()}", "name": voice_name,
+                 "gender": gender, "languages": [language], "style": provider_voice_name.rsplit("-", 1)[0]}]
     if provider_id == "chiefvoice":
-        return [{"id": "female", "label": "Female · ChiefVoice Indic", "languages": ["en-IN", "ta-IN"]}]
+        return [{"id": voice, "label": f"{voice.title()} · ChiefVoice Indic", "name": voice.title(),
+                 "gender": voice, "languages": list(CHIEFVOICE_LANGUAGES), "style": "Indic"}
+                for voice in ("female", "male")]
     return []
 
 
@@ -146,7 +191,7 @@ def tts_voice_languages(provider_id: str, model_id: str, voice_id: str) -> list[
         if option["id"] == voice_id:
             return list(option["languages"])
     if valid_tts_voice_id(provider_id, model_id, voice_id):
-        return list(SARVAM_LANGUAGES)
+        return _sarvam_v4_voice_languages(voice_id)
     return []
 
 
@@ -155,7 +200,7 @@ def tts_language_options(provider_id: str, model_id: str) -> list[dict[str, str]
     if provider_id == "sarvam" and model_id in {"bulbul:v4-flash", "bulbul:v3"}:
         codes = SARVAM_LANGUAGES
     elif provider_id == "chiefvoice" and model_id == "chiefvoice-indic-onnx-v1":
-        codes = ["en-IN", "ta-IN"]
+        codes = CHIEFVOICE_LANGUAGES
     elif provider_id == "gcp":
         match = re.match(r"^([a-z]{2,3}-[A-Z]{2})-", model_id)
         codes = [match.group(1)] if match else []

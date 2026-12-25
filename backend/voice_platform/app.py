@@ -1968,6 +1968,7 @@ class TTSPreviewBody(BaseModel):
     provider_id: str = Field(min_length=1, max_length=80)
     model_id: str = Field(min_length=1, max_length=120)
     voice_id: str = Field(min_length=1, max_length=160)
+    gender: str | None = Field(default=None, max_length=20)
     languages: list[str] = Field(default_factory=list, max_length=30)
     language_code: str | None = Field(default=None, max_length=20)
     text: str | None = Field(default=None, max_length=2500)
@@ -2394,7 +2395,7 @@ async def list_agents(customer_id: str, request: Request) -> dict:
 
 async def _synthesize_customer_voice_preview(
     request: Request, provider_id: str, model_id: str, voice_id: str,
-    language_code: str | None, text: str | None, languages: list[str],
+    language_code: str | None, text: str | None, languages: list[str], gender: str | None = None,
 ):
     catalog = await asyncio.to_thread(request.app.state.platform_models.catalog)
     provider = next((item for item in catalog["tts"] if item["id"] == provider_id), None)
@@ -2407,6 +2408,10 @@ async def _synthesize_customer_voice_preview(
         voice = {"id": voice_id, "label": voice_id, "languages": tts_voice_languages(provider_id, model_id, voice_id)}
     if voice is None:
         raise VoicePreviewError(422, "Choose a voice supported by the selected TTS model.")
+    selected_gender = (gender or "").strip().lower()
+    voice_gender = str(voice.get("gender") or "unspecified").lower()
+    if selected_gender not in {"", "all", "any"} and voice_gender not in {"unspecified", selected_gender}:
+        raise VoicePreviewError(422, "Choose a voice that matches the selected gender.")
     if text is None or not text.strip():
         text, sample_language = sample_tts_text(provider_id, model_id, languages)
         language_code = language_code or sample_language
@@ -2423,7 +2428,8 @@ async def _synthesize_customer_voice_preview(
             request.app.state.platform_credentials.get_secret_values, "tts", provider_id,
         )
     with span("voice.agent.voice_preview", {
-        "voice.tts.provider": provider_id, "voice.tts.model": model_id, "voice.tts.voice": voice_id,
+        "voice.tts.provider": provider_id, "voice.tts.model": model_id,
+        "voice.tts.voice": voice_id, "voice.tts.gender": voice_gender,
     }):
         return await asyncio.to_thread(
             synthesize_voice_preview, provider_id, model_id, voice_id, text, language_code,
@@ -2444,7 +2450,7 @@ async def preview_tts(customer_id: str, body: TTSPreviewBody, request: Request) 
     try:
         audio = await _synthesize_customer_voice_preview(
             request, body.provider_id, body.model_id, body.voice_id,
-            body.language_code, body.text, body.languages,
+            body.language_code, body.text, body.languages, body.gender,
         )
     except VoicePreviewError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc

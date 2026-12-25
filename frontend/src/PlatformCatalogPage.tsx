@@ -182,11 +182,20 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
           return <details className="platform-tts-model-registry" key={model}>
             <summary><span>{stageModelLabel(provider.id, model)}</span><span>{voices.length} voices</span></summary>
             <div className="platform-tts-registry-languages">
-              <span>Languages</span>
+              <span>Supported languages</span>
               {languages.map(language => <Chip key={language.code} size="small" label={language.label} />)}
             </div>
-            {voices.length ? <div className="platform-tts-voice-list">
-              {voices.map(voice => <div key={voice.id}><span>{voice.label}</span><code>{voice.id}</code></div>)}
+            {voices.length ? <div className="platform-tts-voice-groups">
+              {[...new Set(voices.map(voice => voice.gender || 'unspecified'))].map(gender => <section className="platform-tts-gender-list" key={gender}>
+                <strong>{gender.charAt(0).toUpperCase() + gender.slice(1)}</strong>
+                <div>{voices.filter(voice => (voice.gender || 'unspecified') === gender).map(voice =>
+                  <span key={voice.id} title={voice.id}>
+                    <b>{voice.name || voice.label}</b>
+                    {voice.persona_language ? <em>{voice.persona_language}</em> : null}
+                    {voice.style ? <em>{voice.style}</em> : null}
+                    <code>{voice.id}</code>
+                  </span>)}</div>
+              </section>)}
             </div> : <span className="platform-tts-registry-empty">No voice entries are registered for this model.</span>}
           </details>;
         })}
