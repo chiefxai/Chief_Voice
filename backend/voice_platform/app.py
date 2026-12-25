@@ -49,6 +49,7 @@ from .platform_pricing import PlatformPricingStore
 from .platform_capabilities import PlatformAgentCapabilitiesStore
 from .platform_models import PlatformModelCatalogStore
 from .platform_credentials import PlatformProviderCredentialStore, PROVIDER_CREDENTIAL_FIELDS
+from .tts_preview import VoicePreviewError, synthesize_voice_preview
 from .stage_runtime import StageAwareRuntime
 from .feature_flags import FeatureFlagStore
 from .auth import AuthProvider, Role, ROLES, SQLiteWorkspaceAccessStore, WorkspaceAccessStore, create_auth_provider
@@ -2361,6 +2362,42 @@ async def list_agents(customer_id: str, request: Request) -> dict:
     return {"core_engine": {"id": "huggingface", "label": "Hugging Face Speech-to-Speech"},
             "stage_providers": stage_providers, "post_call_models_by_provider": post_call_models_by_provider,
             "agents": agents}
+
+
+@app.post("/customers/{customer_id}/agents/{agent_id}/voice-preview")
+async def preview_agent_voice(customer_id: str, agent_id: str, request: Request) -> Response:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    agent = await asyncio.to_thread(request.app.state.agents.get, customer_id, agent_id)
+    if agent is None:
+        raise HTTPException(404, "Agent not found")
+
+    provider_id = str(agent.get("tts_provider") or "")
+    model_id = str(agent.get("tts_model") or "")
+    catalog = await asyncio.to_thread(request.app.state.platform_models.catalog)
+    provider = next((item for item in catalog["tts"] if item["id"] == provider_id), None)
+    if provider is None or model_id not in provider["models"]:
+        raise HTTPException(409, "This agent’s selected TTS provider or model is no longer active.")
+
+    credentials: dict[str, str] = {}
+    if provider_id in {"sarvam", "gcp"}:
+        credentials = await asyncio.to_thread(
+            request.app.state.platform_credentials.get_secret_values, "tts", provider_id,
+        )
+    try:
+        with span("voice.agent.voice_preview", {
+            "voice.tts.provider": provider_id, "voice.tts.model": model_id,
+        }):
+            audio = await asyncio.to_thread(
+                synthesize_voice_preview, provider_id, model_id,
+                list(agent.get("languages") or [agent.get("language") or "English"]),
+                request.app.state.settings.speech_tts_url, credentials,
+            )
+    except VoicePreviewError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return Response(audio.content, media_type=audio.media_type, headers={
+        "Cache-Control": "private, no-store", "Content-Disposition": 'inline; filename="voice-preview.wav"',
+    })
 
 
 async def validate_agent_stages(body: AgentBody, request: Request) -> AgentBody:

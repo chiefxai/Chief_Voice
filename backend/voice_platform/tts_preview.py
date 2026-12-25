@@ -1,0 +1,169 @@
+"""Provider-neutral synthesis for short, authenticated agent voice previews."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import re
+from dataclasses import dataclass
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2 import service_account
+from google.oauth2.id_token import fetch_id_token
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewAudio:
+    content: bytes
+    media_type: str
+
+
+class VoicePreviewError(RuntimeError):
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+_ENGLISH_SAMPLE = "Hello! I’m ready to help. How can I assist you today?"
+_TAMIL_SAMPLE = "வணக்கம்! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?"
+_MIXED_SAMPLE = "Hello! I’m ready to help. வணக்கம்! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?"
+_LANGUAGE_CODES = {
+    "english": "en-IN", "tamil": "ta-IN", "hindi": "hi-IN", "bengali": "bn-IN",
+    "telugu": "te-IN", "kannada": "kn-IN", "malayalam": "ml-IN", "marathi": "mr-IN",
+    "gujarati": "gu-IN", "punjabi": "pa-IN", "odia": "od-IN", "oriya": "od-IN",
+}
+
+
+def _sample(provider: str, model: str, languages: list[str]) -> tuple[str, str]:
+    normalized = [item.strip().lower() for item in languages if isinstance(item, str) and item.strip()]
+    has_tamil = "tamil" in normalized
+    has_english = "english" in normalized or not normalized
+    if provider == "gcp":
+        match = re.match(r"^([a-z]{2,3}-[A-Z]{2})-", model)
+        locale = match.group(1) if match else "en-US"
+        return (_TAMIL_SAMPLE if locale.lower().startswith("ta-") else _ENGLISH_SAMPLE), locale
+    if has_tamil and has_english:
+        return _MIXED_SAMPLE, _LANGUAGE_CODES["tamil"]
+    language = normalized[0] if normalized else "english"
+    return (_TAMIL_SAMPLE if language == "tamil" else _ENGLISH_SAMPLE), _LANGUAGE_CODES.get(language, "en-IN")
+
+
+def _request_json(url: str, body: dict, headers: dict[str, str], timeout: float = 35) -> dict:
+    request_headers = {"Content-Type": "application/json", "Accept": "application/json", **headers}
+    request = Request(url, data=json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(),
+                      headers=request_headers, method="POST")
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read(8_000_001)
+            if len(raw) > 8_000_000:
+                raise VoicePreviewError(502, "The voice provider returned an oversized preview.")
+            payload = json.loads(raw)
+    except VoicePreviewError:
+        raise
+    except HTTPError as exc:
+        status = 429 if exc.code == 429 else 503 if exc.code in {401, 403} else 502
+        message = "The voice provider rate limit was reached." if exc.code == 429 else (
+            "Voice provider credentials or access are not configured." if exc.code in {401, 403}
+            else "The voice provider could not synthesize this preview."
+        )
+        raise VoicePreviewError(status, message) from exc
+    except (TimeoutError, URLError, OSError, json.JSONDecodeError) as exc:
+        raise VoicePreviewError(502, "The voice provider could not synthesize this preview.") from exc
+    if not isinstance(payload, dict):
+        raise VoicePreviewError(502, "The voice provider returned an invalid preview.")
+    return payload
+
+
+def _decode_audio(value: object, media_type: str) -> PreviewAudio:
+    if not isinstance(value, str) or not value:
+        raise VoicePreviewError(502, "The voice provider returned no preview audio.")
+    try:
+        audio = base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise VoicePreviewError(502, "The voice provider returned invalid preview audio.") from exc
+    if not audio or len(audio) > 8_000_000:
+        raise VoicePreviewError(502, "The voice provider returned an invalid preview size.")
+    return PreviewAudio(audio, media_type)
+
+
+def _chiefvoice_preview(model: str, languages: list[str], service_url: str) -> PreviewAudio:
+    base = service_url.strip().rstrip("/")
+    if not base.startswith("https://"):
+        raise VoicePreviewError(503, "The self-hosted speech service is not configured.")
+    try:
+        token = fetch_id_token(GoogleAuthRequest(), base)
+    except Exception as exc:
+        raise VoicePreviewError(503, "The self-hosted speech service is not available to this backend.") from exc
+    text, language = _sample("chiefvoice", model, languages)
+    request = Request(base + "/api/tts", data=json.dumps({
+        "model": model, "text": text, "language": language.split("-", 1)[0],
+        "voice": "female", "speed": 1.0,
+    }, ensure_ascii=False, separators=(",", ":")).encode(), headers={
+        "Content-Type": "application/json", "Accept": "audio/wav", "Authorization": f"Bearer {token}",
+    }, method="POST")
+    try:
+        with urlopen(request, timeout=45) as response:
+            audio = response.read(8_000_001)
+    except HTTPError as exc:
+        raise VoicePreviewError(502, "The self-hosted speech service could not synthesize this preview.") from exc
+    except (TimeoutError, URLError, OSError) as exc:
+        raise VoicePreviewError(502, "The self-hosted speech service could not synthesize this preview.") from exc
+    if not audio or len(audio) > 8_000_000:
+        raise VoicePreviewError(502, "The self-hosted speech service returned invalid preview audio.")
+    return PreviewAudio(audio, "audio/wav")
+
+
+def _sarvam_preview(model: str, languages: list[str], credentials: dict[str, str]) -> PreviewAudio:
+    api_key = credentials.get("api_key", "").strip()
+    if not api_key:
+        raise VoicePreviewError(503, "Sarvam TTS credentials are not configured by a platform admin.")
+    text, language = _sample("sarvam", model, languages)
+    speaker = "shubh_enhi_ads" if model == "bulbul:v4-flash" else "shubh"
+    payload = _request_json("https://api.sarvam.ai/text-to-speech", {
+        "text": text, "language_code": language, "model": model, "speaker": speaker,
+        "speech_sample_rate": 24000, "output_audio_codec": "wav",
+    }, {"api-subscription-key": api_key}, timeout=45)
+    audios = payload.get("audios")
+    first = audios[0] if isinstance(audios, list) and audios else None
+    return _decode_audio(first, "audio/wav")
+
+
+def _gcp_preview(model: str, languages: list[str], credentials: dict[str, str]) -> PreviewAudio:
+    secret = credentials.get("service_account_json", "").strip()
+    if not secret:
+        raise VoicePreviewError(503, "Google Cloud TTS credentials are not configured by a platform admin.")
+    try:
+        info = json.loads(secret)
+        if not isinstance(info, dict):
+            raise ValueError("invalid service account")
+        credential = service_account.Credentials.from_service_account_info(
+            info, scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        )
+        credential.refresh(GoogleAuthRequest())
+    except Exception as exc:
+        raise VoicePreviewError(503, "Google Cloud TTS credentials are invalid or unavailable.") from exc
+    text, locale = _sample("gcp", model, languages)
+    headers = {"Authorization": f"Bearer {credential.token}"}
+    if isinstance(info.get("project_id"), str) and info["project_id"]:
+        headers["x-goog-user-project"] = info["project_id"]
+    payload = _request_json("https://texttospeech.googleapis.com/v1/text:synthesize", {
+        "input": {"text": text},
+        "voice": {"languageCode": locale, "name": model},
+        "audioConfig": {"audioEncoding": "LINEAR16", "speakingRate": 1.0},
+    }, headers, timeout=45)
+    return _decode_audio(payload.get("audioContent"), "audio/wav")
+
+
+def synthesize_voice_preview(provider: str, model: str, languages: list[str], service_url: str,
+                             credentials: dict[str, str] | None = None) -> PreviewAudio:
+    """Synthesize a short voice sample with the same provider/model selected on an agent."""
+    if provider == "chiefvoice":
+        return _chiefvoice_preview(model, languages, service_url)
+    if provider == "sarvam":
+        return _sarvam_preview(model, languages, credentials or {})
+    if provider == "gcp":
+        return _gcp_preview(model, languages, credentials or {})
+    raise VoicePreviewError(422, "This text-to-speech provider does not support voice previews.")

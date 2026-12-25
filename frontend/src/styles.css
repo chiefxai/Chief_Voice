@@ -2765,10 +2765,28 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
   color: var(--cv-violet);
   background: color-mix(in srgb, var(--cv-violet) 13%, var(--cv-surface));
 }
-.agent-card-voice-copy { display: grid; min-width: 0; gap: 2px; }
+.agent-card-voice-copy { display: grid; flex: 1; min-width: 0; gap: 2px; }
 .agent-card-voice-copy small { color: var(--cv-muted); font-size: 10px; font-weight: 600; letter-spacing: .035em; text-transform: uppercase; }
 .agent-card-voice-copy strong { overflow: hidden; color: var(--cv-text); font-size: 14px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .agent-card-voice-copy span { overflow: hidden; color: var(--cv-muted); font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.agent-card-preview-button.MuiButton-root {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 9px;
+  border-color: color-mix(in srgb, var(--cv-violet) 38%, var(--cv-border));
+  border-radius: 9px;
+  color: var(--cv-violet);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.agent-card-preview-button.MuiButton-root:hover { border-color: var(--cv-violet); background: color-mix(in srgb, var(--cv-violet) 8%, transparent); }
+.agent-card-preview-button.MuiButton-root:disabled { opacity: .62; }
 .agent-card-pipeline { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .agent-card-pipeline > div {
   display: grid;

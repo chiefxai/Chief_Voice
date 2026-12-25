@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Autocomplete, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, MenuItem, Paper, Stack, Switch, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
-import { ArrowLeft, AudioLines, BookOpen, Mic, Pencil, Plus, Square, Trash2, Wifi, Phone } from 'lucide-react';
+import { ArrowLeft, AudioLines, BookOpen, Mic, Pencil, Plus, Square, Trash2, Wifi, Phone, Volume2 } from 'lucide-react';
 import { AgentProfile, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile } from './api';
 import { VoiceSession } from './voiceSession';
 import { useToast } from './ToastProvider';
@@ -134,8 +134,80 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const [criteriaText, setCriteriaText] = useState('');
   const [schemaText, setSchemaText] = useState('');
   const [activeStudio, setActiveStudio] = useState<AgentProfile | null>(null);
+  const [previewingAgentId, setPreviewingAgentId] = useState<string | null>(null);
+  const previewAudio = useRef<HTMLAudioElement | null>(null);
+  const previewObjectUrl = useRef<string | null>(null);
+  const previewGeneration = useRef(0);
   const [remove, setRemove] = useState<AgentProfile | null>(null);
   const [schemaError, setSchemaError] = useState('');
+
+  function stopVoicePreview() {
+    previewGeneration.current++;
+    if (previewAudio.current) {
+      previewAudio.current.onended = null;
+      previewAudio.current.onerror = null;
+      previewAudio.current.pause();
+      previewAudio.current.src = '';
+      previewAudio.current = null;
+    }
+    if (previewObjectUrl.current) URL.revokeObjectURL(previewObjectUrl.current);
+    previewObjectUrl.current = null;
+    setPreviewingAgentId(null);
+  }
+
+  useEffect(() => () => {
+    previewGeneration.current++;
+    previewAudio.current?.pause();
+    if (previewObjectUrl.current) URL.revokeObjectURL(previewObjectUrl.current);
+  }, []);
+
+  async function previewVoice(event: MouseEvent<HTMLElement>, agent: AgentProfile) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (previewingAgentId === agent.id) {
+      stopVoicePreview();
+      return;
+    }
+    stopVoicePreview();
+    const generation = ++previewGeneration.current;
+    setPreviewingAgentId(agent.id);
+    try {
+      const response = await api.post<Blob>(
+        `${customerPath}/agents/${encodeURIComponent(agent.id)}/voice-preview`, {},
+        { responseType: 'blob', timeout: 60000 },
+      );
+      if (generation !== previewGeneration.current) return;
+      const objectUrl = URL.createObjectURL(response.data);
+      const audio = new Audio(objectUrl);
+      previewObjectUrl.current = objectUrl;
+      previewAudio.current = audio;
+      const finish = () => {
+        if (generation !== previewGeneration.current) return;
+        previewAudio.current = null;
+        if (previewObjectUrl.current) URL.revokeObjectURL(previewObjectUrl.current);
+        previewObjectUrl.current = null;
+        setPreviewingAgentId(null);
+      };
+      audio.onended = finish;
+      audio.onerror = () => {
+        finish();
+        notify('The voice preview audio could not be played.', 'error');
+      };
+      await audio.play();
+    } catch (error) {
+      if (generation !== previewGeneration.current) return;
+      let message = errorMessage(error);
+      const responseData = (error as { response?: { data?: unknown } }).response?.data;
+      if (responseData instanceof Blob) {
+        try {
+          const payload = JSON.parse(await responseData.text()) as { detail?: unknown };
+          if (typeof payload.detail === 'string') message = payload.detail;
+        } catch { /* Keep the standard request error when the response is not JSON. */ }
+      }
+      stopVoicePreview();
+      notify(message, 'error');
+    }
+  }
 
   function openEditor(agent?: AgentProfile) {
     setEditing(agent || null);
@@ -361,10 +433,16 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         </Paper> : <Alert severity="warning" action={<Button onClick={() => navigate('/agents')}>Back to agents</Button>}>
           This agent is unavailable in the current workspace.
         </Alert>
-        : agents.length ? <div className="resource-card-grid agent-grid">{agents.map(agent => <Paper key={agent.id} component="a"
-          href={`/agents/${encodeURIComponent(agent.id)}`} className="resource-card agent-card" elevation={0}
-          onClick={event => { event.preventDefault(); navigate(`/agents/${encodeURIComponent(agent.id)}`); }}
-          aria-label={`Open ${agent.name} configuration. Voice ${providerName(agent.tts_provider)}, ${agent.tts_model}. Speech recognition ${providerName(agent.stt_provider)}, ${agent.stt_model}. Language model ${providerName(agent.llm_provider)}, ${agent.llm_model}.`}>
+        : agents.length ? <div className="resource-card-grid agent-grid">{agents.map(agent => <Paper key={agent.id} component="div"
+          role="group" tabIndex={0} className="resource-card agent-card" elevation={0}
+          onClick={() => navigate(`/agents/${encodeURIComponent(agent.id)}`)}
+          onKeyDown={event => {
+            if ((event.target as HTMLElement).closest('button')) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault(); navigate(`/agents/${encodeURIComponent(agent.id)}`);
+            }
+          }}
+          aria-label={`${agent.name} agent card. Press Enter to open configuration. Voice ${providerName(agent.tts_provider)}, ${agent.tts_model}. Speech recognition ${providerName(agent.stt_provider)}, ${agent.stt_model}. Language model ${providerName(agent.llm_provider)}, ${agent.llm_model}.`}>
           <div className="agent-card-head"><span className="setting-icon"><AudioLines size={19} /></span><div className="setting-main">
             <strong>{agent.name}</strong><small>Voice agent</small></div>
             <Chip className={`agent-post-call-chip ${agent.post_call_enabled ? 'is-enabled' : ''}`} size="small"
@@ -377,6 +455,14 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               <strong title={agent.tts_model}>{stageModelLabel(agent.tts_provider, agent.tts_model)}</strong>
               <span>{agent.tts_model}</span>
             </div>
+            <Button className="agent-card-preview-button" size="small" variant="outlined"
+              aria-label={`${previewingAgentId === agent.id ? 'Stop' : 'Preview'} ${agent.name} voice`}
+              disabled={previewingAgentId !== null && previewingAgentId !== agent.id}
+              onClick={event => void previewVoice(event, agent)}>
+              {previewingAgentId === agent.id
+                ? <><CircularProgress size={14} thickness={5} /><span>Stop</span></>
+                : <><Volume2 size={15} /><span>Preview voice</span></>}
+            </Button>
           </div>
           <div className="agent-card-pipeline" aria-label="Speech and language models">
             <div title={`${providerName(agent.stt_provider)} · ${agent.stt_model}`}>
