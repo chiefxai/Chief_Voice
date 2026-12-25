@@ -35,6 +35,9 @@ _SAFE_LOG_FIELDS = {
     "bill_duration_seconds", "elapsed_ms", "queue_ms", "gap_ms", "caller_frames_forwarded",
     "agent_frames_sent", "interruptions", "pending_checkpoints", "duplicate_runtime_events",
     "codec", "sample_rate", "channel", "field", "failure", "storage", "outcome",
+    "response_id", "active_response_count", "input_duration_ms", "audio_duration_ms",
+    "audio_rms", "audio_peak", "audio_clip_samples", "audio_sample_count", "vad_threshold",
+    "text_characters",
 }
 _SAFE_LOG_VALUE = re.compile(r"^[A-Za-z0-9_.:/-]{1,128}$")
 
@@ -250,10 +253,24 @@ class Bridge:
                 if self.transcript is not None:
                     self.transcript(event)
             elif isinstance(event, AgentStarted):
-                if self.progress or event.response_id in self.closed_responses:
-                    raise ProtocolError("unexpected_agent_response_start")
+                if event.response_id in self.closed_responses or event.response_id in self.interrupted_responses:
+                    self.event("agent_response_start_ignored", response_id=event.response_id,
+                               reason="response_already_closed")
+                    continue
+                if event.response_id in self.progress:
+                    self.event("agent_response_start_ignored", response_id=event.response_id,
+                               reason="duplicate_active_response_start")
+                    continue
+                if self.progress:
+                    active_response_ids = tuple(self.progress)
+                    self.event("agent_response_overlap_recovered", response_id=event.response_id,
+                               active_response_count=len(active_response_ids), reason="preempted_by_new_response")
+                    await self._interrupt()
+                    for active_response_id in active_response_ids:
+                        self.progress.pop(active_response_id, None)
+                        self.closed_responses.append(active_response_id)
                 self.progress[event.response_id] = self.clock()
-                self.event("agent_response_started")
+                self.event("agent_response_started", response_id=event.response_id)
             elif isinstance(event, AgentAudio):
                 self._queue_audio(event)
             elif isinstance(event, AgentDone):
@@ -262,7 +279,7 @@ class Bridge:
                     if event.response_id in {self.response_id, self.sent_response_id}:
                         await self._interrupt()
                     self.closed_responses.append(event.response_id)
-                    self.event("agent_response_ended", status="cancelled")
+                    self.event("agent_response_ended", response_id=event.response_id, status="cancelled")
                 else:
                     self._finish_response(event)
             else:
@@ -275,7 +292,7 @@ class Bridge:
         self.progress[event.response_id] = self.clock()
         if self.response_id is None:
             self.response_id = event.response_id
-            self.event("agent_output_started")
+            self.event("agent_output_started", response_id=event.response_id)
         if self.response_id != event.response_id:
             raise ProtocolError("overlapping_agent_responses")
         if self.output_bytes + len(self.tail) + len(event.pcm) > self.output_limit:
@@ -296,8 +313,9 @@ class Bridge:
         self.outbound.put_nowait(item)
 
     def _finish_response(self, event: AgentDone) -> None:
+        self.progress.pop(event.response_id, None)
         self.closed_responses.append(event.response_id)
-        self.event("agent_response_ended", status=event.status if event.status in {
+        self.event("agent_response_ended", response_id=event.response_id, status=event.status if event.status in {
             "completed", "cancelled", "failed", "incomplete",
         } else "unknown")
         if event.status != "completed":
@@ -315,6 +333,7 @@ class Bridge:
         if self.response_id is None and self.outbound.empty() and self.sent_response_id is None and self.output_bytes == 0:
             return
         async with self.writer_lock:
+            interrupted_response_id = self.response_id or self.sent_response_id
             if self.response_id is not None:
                 self.interrupted_responses.append(self.response_id)
             if self.sent_response_id is not None:
@@ -328,6 +347,8 @@ class Bridge:
             self.sent_response_id = None
             self.checkpoints.clear()
             self.interruptions += 1
+            self.event("agent_playback_interrupted", response_id=interrupted_response_id,
+                       interruptions=self.interruptions)
             if self.clear_sent is None:
                 self.clear_sent = self.clock()
                 self.clear_ready.clear()
@@ -374,7 +395,8 @@ class Bridge:
                             self.capture("agent", item.pcm)
                         self.output_frames += 1
                         if item.response_id != previous_response:
-                            self.event("first_agent_audio_sent", queue_ms=round((started - item.queued_at) * 1000))
+                            self.event("first_agent_audio_sent", response_id=item.response_id,
+                                       queue_ms=round((started - item.queued_at) * 1000))
                             observe("voice.media.first_audio.duration", max(0, (started - self.started_at) * 1000),
                                     attributes={"voice.channel": self.channel,
                                                 "voice.audio.direction": "agent_to_caller"})

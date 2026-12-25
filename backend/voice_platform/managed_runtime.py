@@ -10,6 +10,7 @@ import json
 import math
 import os
 import struct
+import time
 import uuid
 import wave
 from collections.abc import Callable
@@ -31,6 +32,7 @@ _PRE_ROLL_FRAMES = 10
 _MAX_UTTERANCE_FRAMES = 750
 _TTS_FRAME_BYTES = 960
 _MAX_HISTORY_MESSAGES = 20
+_VAD_RMS_THRESHOLD = 420
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -163,16 +165,14 @@ class ManagedRealtimeRuntime:
     async def send_audio(self, pcm: bytes) -> None:
         if self.closing or not pcm:
             return
-        voiced = self._pcm_rms(pcm) >= 420
+        voiced = self._pcm_rms(pcm) >= _VAD_RMS_THRESHOLD
         if voiced:
             if not self.segment:
                 self.segment.extend(b"".join(self.pre_roll))
                 self.pre_roll.clear()
+                self._emit_event("speech_segment_started", vad_threshold=_VAD_RMS_THRESHOLD,
+                                 **self._pcm_metrics(pcm))
                 self._interrupt_response()
-                self.pending_audio.clear()
-                if self.pending_response_id:
-                    self._emit(AgentDone(self.pending_response_id, "cancelled"))
-                    self.pending_response_id = None
                 self._emit(CallerStarted())
             self.segment.extend(pcm)
             self.segment_frames += 1
@@ -189,6 +189,8 @@ class ManagedRealtimeRuntime:
             self.segment.clear()
             self.silence_frames = self.segment_frames = 0
             self.pre_roll.clear()
+            self._emit_event("speech_segment_queued", input_duration_ms=round(len(utterance) / 48),
+                             vad_threshold=_VAD_RMS_THRESHOLD, **self._pcm_metrics(utterance))
             try:
                 self.utterances.put_nowait(utterance)
             except asyncio.QueueFull as exc:
@@ -202,8 +204,11 @@ class ManagedRealtimeRuntime:
                 event = None
             if event is None:
                 if self.pending_audio:
+                    generation = self.response_generation
                     response_id, pcm = self.pending_audio.popleft()
                     await asyncio.sleep(0.02)
+                    if generation != self.response_generation or self.pending_response_id != response_id:
+                        continue
                     if not self.pending_audio and self.pending_response_id == response_id:
                         self.pending_response_id = None
                         self._emit(AgentDone(response_id, "completed"))
@@ -218,19 +223,24 @@ class ManagedRealtimeRuntime:
         while True:
             pcm = await self.utterances.get()
             try:
-                if self.on_event:
-                    self.on_event("runtime_stage", stage="sherpa.transcribe", provider="sherpa",
-                                  model=self.profile.get("stt_model", "indicconformer-ta-ctc-int8"))
-                result = await asyncio.to_thread(
-                    _speech_post_json, _safe_url(self.stt_url, "/api/transcribe"),
-                    {"model": self.profile.get("stt_model") or "indicconformer-ta-ctc-int8",
-                     "sample_rate": 24000, "encoding": "pcm_s16le",
-                     "audio_base64": base64.b64encode(pcm).decode("ascii")}, self.stt_url,
+                model = str(self.profile.get("stt_model") or "indicconformer-ta-ctc-int8")
+                result = await self._run_stage(
+                    "sherpa.transcribe", "sherpa", model,
+                    lambda: _speech_post_json(
+                        _safe_url(self.stt_url, "/api/transcribe"),
+                        {"model": model, "sample_rate": 24000, "encoding": "pcm_s16le",
+                         "audio_base64": base64.b64encode(pcm).decode("ascii")}, self.stt_url,
+                    ),
+                    input_duration_ms=round(len(pcm) / 48), **self._pcm_metrics(pcm),
                 )
-                text = result.get("text")
+                text = result.get("text") if isinstance(result, dict) else None
                 if not isinstance(text, str) or not text.strip():
+                    self._emit_event("runtime_stage_result", stage="sherpa.transcribe", provider="sherpa",
+                                     model=model, outcome="empty")
                     continue
                 text = text.strip()
+                self._emit_event("runtime_stage_result", stage="sherpa.transcribe", provider="sherpa",
+                                 model=model, outcome="recognized", text_characters=len(text))
                 self._emit(TranscriptFinal(str(uuid.uuid4()), "caller", text))
                 self.messages.append({"role": "user", "content": text})
                 self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]
@@ -252,6 +262,13 @@ class ManagedRealtimeRuntime:
         self.response_generation += 1
         if self.response_task and not self.response_task.done():
             self.response_task.cancel()
+        response_id = self.pending_response_id
+        if response_id:
+            self.pending_response_id = None
+            self.pending_audio.clear()
+            self._emit_event("runtime_response_cancelled", response_id=response_id,
+                             reason="caller_interruption")
+            self._emit(AgentDone(response_id, "cancelled"))
 
     async def _respond(self, initial_instruction: str | None = None, *, add_to_history: bool = True) -> None:
         generation = self.response_generation
@@ -260,13 +277,12 @@ class ManagedRealtimeRuntime:
         messages = list(self.messages)
         if initial_instruction:
             messages.append({"role": "user", "content": initial_instruction})
-        if self.on_event:
-            self.on_event("runtime_stage", stage="llm.generate", provider=llm_provider,
-                          model=self.profile.get("llm_model", ""))
         try:
             complete = _vertex_completion if llm_provider == "gcp" else _sarvam_completion
-            text = await asyncio.to_thread(
-                complete, str(self.profile.get("llm_model") or ""), messages, self.llm_credentials,
+            llm_model = str(self.profile.get("llm_model") or "")
+            text = await self._run_stage(
+                "llm.generate", llm_provider, llm_model,
+                lambda: complete(llm_model, messages, self.llm_credentials),
             )
             if generation != self.response_generation or self.closing:
                 return
@@ -274,13 +290,16 @@ class ManagedRealtimeRuntime:
                 self.messages.append({"role": "assistant", "content": text})
                 self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]
             self._emit(TranscriptFinal(str(uuid.uuid4()), "assistant", text, response_id=response_id))
-            if self.on_event:
-                self.on_event("runtime_stage", stage="tts.synthesize",
-                              provider=self.profile.get("tts_provider", "chiefvoice"),
-                              model=self.profile.get("tts_model", ""))
-            audio = await asyncio.to_thread(self._synthesize, text)
+            tts_provider = str(self.profile.get("tts_provider") or "chiefvoice")
+            tts_model = str(self.profile.get("tts_model") or "chiefvoice-indic-onnx-v1")
+            audio = await self._run_stage(
+                "tts.synthesize", tts_provider, tts_model, lambda: self._synthesize(text),
+            )
             if generation != self.response_generation or self.closing:
                 return
+            self._emit_event("tts_audio_quality", stage="tts.audio_output", provider=tts_provider,
+                             model=tts_model, response_id=response_id,
+                             audio_duration_ms=round(len(audio) / 48), **self._pcm_metrics(audio))
             self._emit(AgentStarted(response_id))
             self.pending_response_id = response_id
             for offset in range(0, len(audio), _TTS_FRAME_BYTES):
@@ -292,10 +311,14 @@ class ManagedRealtimeRuntime:
                 self.pending_response_id = None
                 self._emit(AgentDone(response_id, "completed"))
         except asyncio.CancelledError:
-            if self.pending_response_id and generation == self.response_generation:
-                response_id = self.pending_response_id
+            if self.pending_response_id == response_id:
                 self.pending_response_id = None
-                self.pending_audio.clear()
+                self.pending_audio = deque(
+                    (queued_response_id, pcm) for queued_response_id, pcm in self.pending_audio
+                    if queued_response_id != response_id
+                )
+                self._emit_event("runtime_response_cancelled", response_id=response_id,
+                                 reason="response_task_cancelled")
                 self._emit(AgentDone(response_id, "cancelled"))
             return
         except ProtocolError as exc:
@@ -331,6 +354,47 @@ class ManagedRealtimeRuntime:
     def _pcm_rms(pcm: bytes) -> float:
         samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
         return math.sqrt(sum(sample * sample for sample in samples) / len(samples)) if samples else 0.0
+
+    @staticmethod
+    def _pcm_metrics(pcm: bytes) -> dict[str, int | float]:
+        samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
+        if not samples:
+            return {"audio_sample_count": 0, "audio_rms": 0.0, "audio_peak": 0, "audio_clip_samples": 0}
+        return {
+            "audio_sample_count": len(samples),
+            "audio_rms": round(math.sqrt(sum(sample * sample for sample in samples) / len(samples)), 1),
+            "audio_peak": max(abs(sample) for sample in samples),
+            "audio_clip_samples": sum(abs(sample) >= 32760 for sample in samples),
+        }
+
+    def _emit_event(self, event: str, **fields: object) -> None:
+        if self.on_event:
+            self.on_event(event, **fields)
+
+    async def _run_stage(self, stage: str, provider: str, model: str, operation: Callable[[], object],
+                         **start_fields: object):
+        self._emit_event("runtime_stage", stage=stage, provider=provider, model=model,
+                         outcome="started", **start_fields)
+        started = time.perf_counter()
+        outcome = "success"
+        extra: dict[str, object] = {}
+        try:
+            return await asyncio.to_thread(operation)
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except ProtocolError as exc:
+            outcome = "error"
+            extra["error_code"] = str(exc)
+            raise
+        except Exception as exc:
+            outcome = "error"
+            extra["error_type"] = type(exc).__name__
+            raise
+        finally:
+            self._emit_event("runtime_stage_completed", stage=stage, provider=provider, model=model,
+                             duration_ms=max(0, round((time.perf_counter() - started) * 1000)),
+                             outcome=outcome, **extra)
 
     def _emit(self, event: object) -> None:
         try:
