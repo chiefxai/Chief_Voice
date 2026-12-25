@@ -131,7 +131,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
       Core engine: {agent.core_engine} · STT: {stageModelLabel(agent.stt_provider, agent.stt_model)} · TTS: {stageModelLabel(agent.tts_provider, agent.tts_model)} · LLM: {stageModelLabel(agent.llm_provider, agent.llm_model)} · {languagesOf(agent).join(', ')}
     </Typography>
     <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 560, mb: 2 }}>
-      This live test uses Hugging Face for conversation, with Sherpa Tamil or English STT and ChiefVoice Indic TTS available as live speech stages. Other STT, TTS, and LLM catalog choices need their runtime adapter before they affect live calls.
+      Live tests use this agent’s selected speech and language models. The assistant’s opening greeting is generated as soon as the browser session connects.
     </Typography>
     <div className="agent-test-modes" role="group" aria-label="Agent test mode">
       <Button variant={mode === 'web' ? 'contained' : 'outlined'} startIcon={<Wifi size={16} />}

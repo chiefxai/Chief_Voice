@@ -8,6 +8,7 @@ from collections import deque
 import io
 import json
 import math
+import os
 import struct
 import uuid
 import wave
@@ -16,6 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import google.auth
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
@@ -53,13 +55,20 @@ def _llm_post_json(url: str, payload: dict, headers: dict[str, str], timeout: fl
 def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> str:
     raw = credentials.get("service_account_json", "").strip()
     try:
-        info = json.loads(raw)
-        project = info.get("project_id") if isinstance(info, dict) else None
-        if not isinstance(project, str) or not project:
-            raise ValueError("project missing")
-        credential = service_account.Credentials.from_service_account_info(
-            info, scopes=["https://www.googleapis.com/auth/cloud-platform"],
-        )
+        scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+        if raw:
+            info = json.loads(raw)
+            project = info.get("project_id") if isinstance(info, dict) else None
+            if not isinstance(project, str) or not project:
+                raise ValueError("project missing")
+            credential = service_account.Credentials.from_service_account_info(info, scopes=scopes)
+        else:
+            # Cloud Run already provides an attached workload identity. Prefer
+            # it when the platform credential registry has no explicit key.
+            credential, project = google.auth.default(scopes=scopes)
+            project = project or os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("GCLOUD_PROJECT")
+            if not isinstance(project, str) or not project:
+                raise ValueError("project missing")
         credential.refresh(GoogleAuthRequest())
         system = next((message["content"] for message in messages if message["role"] == "system"), "")
         contents = [
@@ -140,8 +149,6 @@ class ManagedRealtimeRuntime:
             raise ProtocolError("runtime_tts_provider_unsupported")
         if not self.stt_url:
             raise ProtocolError("speech_service_url_unavailable")
-        if llm_provider == "gcp" and not self.llm_credentials.get("service_account_json"):
-            raise ProtocolError("runtime_llm_credentials_unavailable")
         if llm_provider == "sarvam" and not self.llm_credentials.get("api_key"):
             raise ProtocolError("runtime_llm_credentials_unavailable")
         self.messages = [{"role": "system", "content": instructions.strip()}]

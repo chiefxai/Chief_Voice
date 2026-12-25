@@ -27,6 +27,7 @@ locals {
     "cloudbuild.googleapis.com",
     "cloudtasks.googleapis.com",
     "compute.googleapis.com",
+    "aiplatform.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
     "servicemanagement.googleapis.com",
@@ -361,6 +362,12 @@ resource "google_cloud_tasks_queue" "postcall" {
 resource "google_project_iam_member" "api_tasks_enqueuer" {
   project = var.project_id
   role    = "roles/cloudtasks.enqueuer"
+  member  = "serviceAccount:${google_service_account.api.email}"
+}
+
+resource "google_project_iam_member" "api_vertex_ai_user" {
+  project = var.project_id
+  role    = "roles/aiplatform.user"
   member  = "serviceAccount:${google_service_account.api.email}"
 }
 
