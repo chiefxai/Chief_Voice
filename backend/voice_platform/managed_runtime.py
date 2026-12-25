@@ -33,6 +33,7 @@ _MAX_UTTERANCE_FRAMES = 750
 _TTS_FRAME_BYTES = 960
 _MAX_HISTORY_MESSAGES = 20
 _VAD_RMS_THRESHOLD = 420
+_VAD_ONSET_CONFIRMATION_FRAMES = 2
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -130,6 +131,7 @@ class ManagedRealtimeRuntime:
         self.events: asyncio.Queue[object] = asyncio.Queue(maxsize=2048)
         self.utterances: asyncio.Queue[bytes] = asyncio.Queue(maxsize=4)
         self.pre_roll: deque[bytes] = deque(maxlen=_PRE_ROLL_FRAMES)
+        self.vad_onset_frames: deque[bytes] = deque(maxlen=_VAD_ONSET_CONFIRMATION_FRAMES)
         self.pending_audio: deque[tuple[str, bytes]] = deque()
         self.pending_response_id: str | None = None
         self.segment = bytearray()
@@ -197,24 +199,35 @@ class ManagedRealtimeRuntime:
         if self.closing or not pcm:
             return
         voiced = self._pcm_rms(pcm) >= _VAD_RMS_THRESHOLD
-        if voiced:
-            if not self.segment:
-                self.segment.extend(b"".join(self.pre_roll))
-                self.pre_roll.clear()
-                self._emit_event("speech_segment_started", vad_threshold=_VAD_RMS_THRESHOLD,
-                                 **self._pcm_metrics(pcm))
-                self._interrupt_response()
-                self._emit(CallerStarted())
-            self.segment.extend(pcm)
-            self.segment_frames += 1
-            self.silence_frames = 0
-        elif self.segment:
-            self.segment.extend(pcm)
-            self.segment_frames += 1
-            self.silence_frames += 1
-        else:
+        if not self.segment:
             self.pre_roll.append(pcm)
-            return
+            if not voiced:
+                self.vad_onset_frames.clear()
+                return
+            # A single 20 ms transient (including residual speaker echo) must
+            # not cancel the greeting. Confirm speech across two consecutive
+            # frames, while retaining the existing pre-roll for its onset.
+            self.vad_onset_frames.append(pcm)
+            if len(self.vad_onset_frames) < _VAD_ONSET_CONFIRMATION_FRAMES:
+                return
+            onset_pcm = b"".join(self.vad_onset_frames)
+            self.segment.extend(b"".join(self.pre_roll))
+            self.pre_roll.clear()
+            self.segment_frames = len(self.vad_onset_frames)
+            self.vad_onset_frames.clear()
+            self._emit_event("speech_segment_started", vad_threshold=_VAD_RMS_THRESHOLD,
+                             vad_onset_frames=_VAD_ONSET_CONFIRMATION_FRAMES,
+                             **self._pcm_metrics(onset_pcm))
+            self._interrupt_response()
+            self._emit(CallerStarted())
+            self.silence_frames = 0
+        else:
+            self.segment.extend(pcm)
+            self.segment_frames += 1
+            if voiced:
+                self.silence_frames = 0
+            else:
+                self.silence_frames += 1
         if self.segment and (self.silence_frames >= _SILENCE_FRAMES or self.segment_frames >= _MAX_UTTERANCE_FRAMES):
             utterance = bytes(self.segment)
             self.segment.clear()
