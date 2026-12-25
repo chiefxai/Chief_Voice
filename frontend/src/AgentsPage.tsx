@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, IconButton, MenuItem, Paper, Stack, Switch, Tab, Tabs, TextField, Typography,
+  FormControlLabel, IconButton, MenuItem, Paper, Stack, Switch, TextField, Typography,
 } from '@mui/material';
 import { ArrowLeft, AudioLines, BookOpen, Mic, Pencil, Plus, Square, Trash2, Wifi, Phone, Volume2 } from 'lucide-react';
 import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile } from './api';
@@ -34,6 +34,7 @@ const TTS_PREVIEW_SAMPLES: Record<string, string> = {
 };
 const ENGLISH_TTS_SAMPLE = TTS_PREVIEW_SAMPLES['en-IN'];
 const TAMIL_TTS_SAMPLE = TTS_PREVIEW_SAMPLES['ta-IN'];
+const ANY_TTS_PURPOSE = '__any_purpose__';
 const languagesOf = (agent: AgentProfile) => agent.languages?.length ? agent.languages : [agent.language].filter(Boolean);
 const providerName = (provider: string) => provider === 'gcp' ? 'Google Cloud' : provider === 'sarvam' ? 'Sarvam' : provider;
 const defaultModels = {
@@ -147,14 +148,13 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const providerProfiles = useQuery({ queryKey: ['provider-profiles'], queryFn: getProviderProfiles });
   const [editing, setEditing] = useState<AgentProfile | null | false>(false);
   const [form, setForm] = useState<AgentDraft>(blankAgent());
-  const [section, setSection] = useState<'connection' | 'live' | 'post-call'>('connection');
   const [criteriaText, setCriteriaText] = useState('');
   const [schemaText, setSchemaText] = useState('');
   const [activeStudio, setActiveStudio] = useState<AgentProfile | null>(null);
   const [previewingAgentId, setPreviewingAgentId] = useState<string | null>(null);
   const [ttsPreviewText, setTtsPreviewText] = useState(ENGLISH_TTS_SAMPLE);
   const [ttsPreviewLanguage, setTtsPreviewLanguage] = useState('');
-  const [ttsVoiceGender, setTtsVoiceGender] = useState('all');
+  const [ttsPreviewPurpose, setTtsPreviewPurpose] = useState('');
   const [ttsPreviewOpen, setTtsPreviewOpen] = useState(false);
   const [ttsPreviewAutoPlay, setTtsPreviewAutoPlay] = useState(false);
   const [previewedTtsVoiceKey, setPreviewedTtsVoiceKey] = useState('');
@@ -266,11 +266,11 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     setForm(next);
     setTtsPreviewText(next.languages[0]?.toLowerCase() === 'tamil' ? TAMIL_TTS_SAMPLE : ENGLISH_TTS_SAMPLE);
     setTtsPreviewLanguage('');
-    setTtsVoiceGender('all');
+    setTtsPreviewPurpose('');
     stopVoicePreview();
     setCriteriaText(next.criteria.join('\n'));
     setSchemaText(JSON.stringify(next.output_schema, null, 2));
-    setSection('connection'); setSchemaError('');
+    setSchemaError('');
   }
   const isEditorPage = pageMode === 'create' || pageMode === 'edit';
   const save = useMutation({ mutationFn: async () => {
@@ -304,19 +304,30 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const ttsPreviewLanguages = activeTtsModelLanguages;
   const formTtsLanguage = form.languages.map(language => ttsPreviewLanguages.find(item =>
     item.label.toLowerCase().startsWith(language.toLowerCase()))?.code).find(Boolean);
-  const activePreviewLanguage = ttsPreviewLanguages.find(item => item.code === ttsPreviewLanguage)?.code
+  const selectedPreviewLanguage = ttsPreviewLanguages.find(item => item.code === ttsPreviewLanguage
+    && form.languages.some(language => item.label.toLowerCase().startsWith(language.toLowerCase())))?.code;
+  const activePreviewLanguage = selectedPreviewLanguage
     || formTtsLanguage
     || ttsPreviewLanguages[0]?.code || '';
-  const ttsVoicesForLanguage = activeTtsVoices.filter(voice => voice.languages.includes(activePreviewLanguage));
-  const ttsGenderOptions = [...new Set(ttsVoicesForLanguage.map(voice => voice.gender || 'unspecified'))];
+  const activePreviewLanguageLabel = ttsPreviewLanguages.find(item => item.code === activePreviewLanguage)?.label || 'selected language';
+  const agentLanguageOptions = [...new Set([...COMMON_LANGUAGES,
+    ...ttsPreviewLanguages.map(language => language.label.split(' (')[0])])];
+  const ttsVoicesForLanguage = activeTtsVoices.filter(voice => voice.languages.includes(activePreviewLanguage))
+    .sort((left, right) => Number(Boolean(right.recommended_languages?.includes(activePreviewLanguage)))
+      - Number(Boolean(left.recommended_languages?.includes(activePreviewLanguage))));
   const currentRegisteredTtsVoice = activeTtsVoices.find(voice => voice.id === form.tts_voice);
-  const activeTtsGender = ttsVoiceGender === 'all' || ttsGenderOptions.includes(ttsVoiceGender)
-    ? ttsVoiceGender
-    : 'all';
-  const ttsVoicesForGender = activeTtsGender === 'all' ? ttsVoicesForLanguage
-    : ttsVoicesForLanguage.filter(voice => (voice.gender || 'unspecified') === activeTtsGender);
-  const activeTtsVoice: AgentTTSVoice | string | undefined = ttsVoicesForGender.find(voice => voice.id === form.tts_voice)
-    || (!currentRegisteredTtsVoice && form.tts_voice && activeTtsGender === 'all' ? form.tts_voice : ttsVoicesForGender[0]);
+  const purposeOfVoice = (voice: Pick<AgentTTSVoice, 'purpose' | 'style'>) => voice.purpose || voice.style || 'General';
+  const ttsPurposeOptions = ttsVoicesForLanguage.length
+    ? [ANY_TTS_PURPOSE, ...new Set(ttsVoicesForLanguage.map(purposeOfVoice))] : [];
+  const selectedTtsVoiceForLanguage = ttsVoicesForLanguage.find(voice => voice.id === form.tts_voice);
+  const activeTtsPurpose = ttsPurposeOptions.includes(ttsPreviewPurpose) ? ttsPreviewPurpose
+    : purposeOfVoice(selectedTtsVoiceForLanguage || ttsVoicesForLanguage[0] || {});
+  const ttsVoicesForPurpose = activeTtsPurpose === ANY_TTS_PURPOSE ? ttsVoicesForLanguage
+    : ttsVoicesForLanguage.filter(voice => purposeOfVoice(voice) === activeTtsPurpose);
+  const recommendedTtsVoicesForPurpose = ttsVoicesForPurpose.filter(voice => voice.recommended_languages?.includes(activePreviewLanguage));
+  const activeTtsVoice: AgentTTSVoice | string | undefined = ttsVoicesForPurpose.find(voice => voice.id === form.tts_voice)
+    || (!currentRegisteredTtsVoice && form.tts_voice ? form.tts_voice
+      : recommendedTtsVoicesForPurpose[0] || ttsVoicesForPurpose[0]);
   const ttsVoiceKey = `${form.tts_provider}/${form.tts_model}/${form.tts_voice}`;
   const customTtsVoiceNeedsPreview = !!form.tts_voice && !activeTtsVoices.some(voice => voice.id === form.tts_voice)
     && previewedTtsVoiceKey !== ttsVoiceKey;
@@ -325,12 +336,52 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   function updateSelectedTtsLanguage(languageCode: string) {
     setTtsPreviewLanguage(languageCode);
     const selectedLanguage = ttsPreviewLanguages.find(item => item.code === languageCode)?.label.split(' (')[0];
-    if (selectedLanguage) setForm(current => current.languages.some(item => item.toLowerCase() === selectedLanguage.toLowerCase())
-      ? current
-      : { ...current, languages: [...current.languages, selectedLanguage], language: current.language || selectedLanguage });
+    const voicesForLanguage = activeTtsVoices.filter(voice => voice.languages.includes(languageCode));
+    const recommendedVoice = voicesForLanguage.find(voice => voice.recommended_languages?.includes(languageCode));
+    const currentVoice = voicesForLanguage.find(voice => voice.id === form.tts_voice);
+    const selectedVoice = recommendedVoice || currentVoice || voicesForLanguage[0];
+    setTtsPreviewPurpose(selectedVoice ? purposeOfVoice(selectedVoice) : '');
+    if (selectedLanguage) setForm(current => ({
+      ...current,
+      languages: current.languages.some(item => item.toLowerCase() === selectedLanguage.toLowerCase())
+        ? current.languages : [...current.languages, selectedLanguage],
+      language: current.language || selectedLanguage,
+      tts_voice: selectedVoice?.id || current.tts_voice,
+    }));
     if (Object.values(TTS_PREVIEW_SAMPLES).includes(ttsPreviewText)) {
       setTtsPreviewText(TTS_PREVIEW_SAMPLES[languageCode] || ENGLISH_TTS_SAMPLE);
     }
+  }
+  function updateSelectedAgentLanguages(languages: string[]) {
+    const selectedLanguages = [...new Set(languages.map(language => language.trim()).filter(Boolean))];
+    const supportedLanguages = selectedLanguages.map(language => ttsPreviewLanguages.find(item =>
+      item.label.toLowerCase().startsWith(language.toLowerCase()))).filter((language): language is typeof ttsPreviewLanguages[number] => Boolean(language));
+    const newlySelectedLanguage = supportedLanguages.filter(language => !form.languages.some(current =>
+      ttsPreviewLanguages.find(item => item.label.toLowerCase().startsWith(current.toLowerCase()))?.code === language.code)).at(-1);
+    const previewLanguage = newlySelectedLanguage?.code
+      || supportedLanguages.find(language => language.code === activePreviewLanguage)?.code
+      || supportedLanguages[0]?.code || ttsPreviewLanguages[0]?.code || '';
+    const voicesForLanguage = activeTtsVoices.filter(voice => voice.languages.includes(previewLanguage));
+    const selectedVoice = voicesForLanguage.find(voice => voice.recommended_languages?.includes(previewLanguage))
+      || voicesForLanguage.find(voice => voice.id === form.tts_voice) || voicesForLanguage[0];
+    setTtsPreviewLanguage(previewLanguage);
+    setTtsPreviewPurpose(selectedVoice ? purposeOfVoice(selectedVoice) : '');
+    setForm(current => ({ ...current, languages: selectedLanguages, language: selectedLanguages[0] || '',
+      tts_voice: selectedVoice?.id || current.tts_voice }));
+    if (Object.values(TTS_PREVIEW_SAMPLES).includes(ttsPreviewText)) {
+      setTtsPreviewText(TTS_PREVIEW_SAMPLES[previewLanguage] || ENGLISH_TTS_SAMPLE);
+    }
+  }
+  function updateSelectedTtsPurpose(purpose: string) {
+    setTtsPreviewPurpose(purpose);
+    const voicesForPurpose = purpose === ANY_TTS_PURPOSE ? ttsVoicesForLanguage
+      : ttsVoicesForLanguage.filter(voice => purposeOfVoice(voice) === purpose);
+    const recommendedVoice = voicesForPurpose.find(voice => voice.recommended_languages?.includes(activePreviewLanguage));
+    const currentVoice = voicesForPurpose.find(voice => voice.id === form.tts_voice);
+    const selectedVoice = purpose === ANY_TTS_PURPOSE
+      ? currentVoice || recommendedVoice || voicesForPurpose[0]
+      : recommendedVoice || currentVoice || voicesForPurpose[0];
+    if (selectedVoice) setForm(current => ({ ...current, tts_voice: selectedVoice.id }));
   }
   useEffect(() => {
     if (pageMode === 'create') openEditor();
@@ -404,12 +455,14 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     const provider = query.data?.stage_providers[stage].find(item => item.id === providerId);
     const model = provider?.default_model || provider?.models?.[0]
       || defaultModels[stage][providerId as keyof typeof defaultModels[typeof stage]] || '';
+    if (stage === 'tts') setTtsPreviewPurpose('');
     setForm(current => stage === 'stt' ? { ...current, stt_provider: providerId, stt_model: model }
       : stage === 'tts' ? { ...current, tts_provider: providerId, tts_model: model,
         tts_voice: query.data?.tts_voices_by_model[providerId]?.[model]?.[0]?.id || '' }
         : { ...current, llm_provider: providerId, llm_model: model });
   }
   function updateStageModel(stage: 'stt' | 'tts' | 'llm', model: string) {
+    if (stage === 'tts') setTtsPreviewPurpose('');
     setForm(current => stage === 'stt' ? { ...current, stt_model: model }
       : stage === 'tts' ? { ...current, tts_model: model,
         tts_voice: query.data?.tts_voices_by_model[current.tts_provider]?.[model]?.[0]?.id || '' }
@@ -612,11 +665,16 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         </Typography>
       </div>
       <Stack className="agent-editor-page-content" spacing={2.2}>
-          <TextField label="Agent name" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} autoFocus />
-          <Tabs value={section} onChange={(_, value: 'connection' | 'live' | 'post-call') => setSection(value)} aria-label="Agent configuration sections">
-            <Tab value="connection" label="Connection" /><Tab value="live" label="Live" /><Tab value="post-call" label="Post-call" />
-          </Tabs>
-          {section === 'connection' ? <Stack spacing={2}>
+          <div className="agent-editor-name-row">
+            <div><Typography variant="subtitle1" fontWeight={700}>Agent identity</Typography>
+              <Typography variant="body2" color="text.secondary">Choose a name your team will recognize.</Typography></div>
+            <TextField fullWidth label="Agent name" value={form.name}
+              onChange={e => setForm({ ...form, name: e.target.value })} autoFocus />
+          </div>
+          <Stack className="agent-editor-section agent-editor-connection-section" spacing={1.5}>
+            <div className="agent-editor-panel-heading"><div><span>CONNECTION</span>
+              <Typography variant="h6">Choose how this agent receives calls</Typography>
+              <Typography variant="body2" color="text.secondary">Connect a phone number for telephony or a WebSocket for web and mobile.</Typography></div></div>
             <TextField select label="Connection type" value={form.connection_type}
               onChange={event => updateConnectionType(event.target.value as 'telephony' | 'websocket')}>
               <MenuItem value="telephony">Telephony</MenuItem>
@@ -655,58 +713,91 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                   {number.provider_label} · {number.number || 'Unassigned number'}
                 </MenuItem>)}
               </TextField>}
-              {telephony.isError && <Alert severity="error">{errorMessage(telephony.error)}</Alert>}
-              {!telephony.isPending && !inboundOptions.length && form.call_direction !== 'outbound' &&
-                <Alert severity="info">Add an inbound-capable phone number in Phone numbers first.</Alert>}
-              {!telephony.isPending && !outboundOptions.length && form.call_direction !== 'inbound' &&
-                <Alert severity="info">Add an outbound-capable phone number in Phone numbers first.</Alert>}
-              {form.call_direction === 'both' && <Typography variant="caption" color="text.secondary">
-                Choose the same number for both directions or assign separate inbound and outbound numbers.
-              </Typography>}
+              {(telephony.isError || (!telephony.isPending && !inboundOptions.length && form.call_direction !== 'outbound') ||
+                (!telephony.isPending && !outboundOptions.length && form.call_direction !== 'inbound') || form.call_direction === 'both') &&
+                <div className="agent-editor-notices">
+                  {telephony.isError && <Alert severity="error">{errorMessage(telephony.error)}</Alert>}
+                  {!telephony.isPending && !inboundOptions.length && form.call_direction !== 'outbound' &&
+                    <Alert severity="info">Add an inbound-capable phone number in Phone numbers first.</Alert>}
+                  {!telephony.isPending && !outboundOptions.length && form.call_direction !== 'inbound' &&
+                    <Alert severity="info">Add an outbound-capable phone number in Phone numbers first.</Alert>}
+                  {form.call_direction === 'both' && <Typography variant="caption" color="text.secondary">
+                    Choose the same number for both directions or assign separate inbound and outbound numbers.
+                  </Typography>}
+                </div>}
             </>}
-          </Stack> : section === 'live' ? <Stack spacing={2}>
-            <Typography variant="body2" color="text.secondary">
-              Hugging Face handles conversation. Choose STT, TTS, and LLM independently. Sherpa provides Tamil and English STT models, with one selected model per agent. ChiefVoice Indic TTS supports Tamil/English output; other provider choices need their live adapter.
-            </Typography>
-            {(['stt', 'tts', 'llm'] as const).map(stage => {
+          </Stack>
+          <Stack className="agent-editor-section agent-editor-live-section" spacing={1.5}>
+            <div className="agent-editor-panel-heading"><div><span>LIVE VOICE</span>
+              <Typography variant="h6">Choose how your agent listens and speaks</Typography>
+              <Typography variant="body2" color="text.secondary">Select a model for each stage. The conversation engine handles the dialogue.</Typography></div></div>
+            <div className="agent-stage-grid">{(['stt', 'tts', 'llm'] as const).map(stage => {
+              if (stage === 'tts') return null;
               const providerField = `${stage}_provider` as 'stt_provider' | 'tts_provider' | 'llm_provider';
               const modelField = `${stage}_model` as 'stt_model' | 'tts_model' | 'llm_model';
               const provider = query.data?.stage_providers[stage].find(item => item.id === form[providerField]);
-              return <Stack key={stage} direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                <TextField select sx={{ flex: 1 }}
-                  label={stage === 'stt' ? 'Speech-to-text (STT) provider' : stage === 'tts' ? 'Text-to-speech (TTS) provider' : 'Language model (LLM) provider'}
+              const label = stage === 'stt' ? 'Speech recognition' : 'Language model';
+              const summary = stage === 'stt' ? 'Understands spoken input' : 'Creates the agent response';
+              return <div key={stage} className="agent-stage-config-card">
+                <div className="agent-stage-card-heading"><span>{stage.toUpperCase()}</span><div>
+                  <Typography variant="subtitle1" fontWeight={700}>{label}</Typography>
+                  <Typography variant="caption" color="text.secondary">{summary}</Typography>
+                </div></div>
+                <TextField fullWidth select label={stage === 'stt' ? 'STT provider' : 'LLM provider'}
                   value={form[providerField]} onChange={event => updateStageProvider(stage, event.target.value)}>
                   {(query.data?.stage_providers[stage] || []).map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}
                 </TextField>
-                <Autocomplete sx={{ flex: 1.4 }} options={provider?.models || []} value={form[modelField]}
+                <Autocomplete fullWidth options={provider?.models || []} value={form[modelField]}
                   getOptionLabel={model => stageModelLabel(provider?.id || '', model)}
                   onChange={(_, value) => updateStageModel(stage, value || '')}
-                  renderInput={params => <TextField {...params} label={`${stage.toUpperCase()} model`}
+                  renderInput={params => <TextField {...params} label="Model"
                     helperText={stage === 'stt' && provider?.id === 'sherpa'
-                      ? 'Choose Tamil or English for this agent. Automatic language switching is not enabled.'
-                      : 'Models registered by the platform administrator.'} />} />
-              </Stack>;
-            })}
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'flex-start' }}>
-              <TextField select sx={{ flex: 0.8 }} label="TTS language" value={activePreviewLanguage}
-                onChange={event => updateSelectedTtsLanguage(event.target.value)} disabled={!ttsPreviewLanguages.length}
-                helperText="Selecting a language adds it to the agent’s supported languages.">
-                {ttsPreviewLanguages.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
-              </TextField>
-              <TextField select sx={{ flex: 0.65 }} label="Gender" value={activeTtsGender}
-                onChange={event => setTtsVoiceGender(event.target.value)} disabled={!ttsVoicesForLanguage.length}>
-                <MenuItem value="all">Any gender</MenuItem>
-                {ttsGenderOptions.map(gender => <MenuItem key={gender} value={gender}>
-                  {gender.charAt(0).toUpperCase() + gender.slice(1)}
+                      ? 'Choose Tamil or English. Automatic switching is off.'
+                      : 'Managed in the platform model catalog.'} />} />
+              </div>;
+            })}</div>
+            <div className="agent-editor-field-panel agent-editor-voice-panel">
+              <div className="agent-editor-panel-heading"><div><span>VOICE</span>
+                <Typography variant="subtitle1" fontWeight={700}>Choose a voice</Typography>
+                <Typography variant="body2" color="text.secondary">Select a provider and model to load its available voices.</Typography></div></div>
+              <div className="agent-tts-provider-grid">
+                <TextField fullWidth select label="TTS provider" value={form.tts_provider}
+                  onChange={event => updateStageProvider('tts', event.target.value)}>
+                  {(query.data?.stage_providers.tts || []).map(provider =>
+                    <MenuItem key={provider.id} value={provider.id}>{provider.label}</MenuItem>)}
+                </TextField>
+                <Autocomplete fullWidth options={query.data?.stage_providers.tts.find(item => item.id === form.tts_provider)?.models || []}
+                  value={form.tts_model} getOptionLabel={model => stageModelLabel(form.tts_provider, model)}
+                  onChange={(_, value) => updateStageModel('tts', value || '')}
+                  renderInput={params => <TextField {...params} label="TTS model"
+                    helperText="Voice choices are loaded from the selected model." />} />
+              </div>
+              <div className="agent-tts-config-grid">
+              <TextField select label="Purpose" value={activeTtsPurpose}
+                onChange={event => updateSelectedTtsPurpose(event.target.value)} disabled={!ttsPurposeOptions.length}
+                helperText="Filter voices by their speaking style.">
+                {ttsPurposeOptions.map(purpose => <MenuItem key={purpose} value={purpose}>
+                  {purpose === ANY_TTS_PURPOSE ? 'Any purpose' : purpose}
                 </MenuItem>)}
               </TextField>
               <Autocomplete<AgentTTSVoice, false, false, boolean>
-                freeSolo={form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash'} sx={{ flex: 1 }}
-                options={ttsVoicesForGender} value={activeTtsVoice || null}
-                getOptionLabel={voice => typeof voice === 'string' ? voice : voice.label}
+                freeSolo={form.tts_provider === 'sarvam' && form.tts_model === 'bulbul:v4-flash'}
+                forcePopupIcon={ttsVoicesForPurpose.length > 0}
+                options={ttsVoicesForPurpose} value={activeTtsVoice || null}
+                groupBy={voice => voice.recommended_languages?.includes(activePreviewLanguage)
+                  ? `Recommended for ${activePreviewLanguageLabel}` : `Other voices for ${activePreviewLanguageLabel}`}
+                getOptionLabel={voice => typeof voice === 'string' ? voice : voice.name || voice.label}
                 isOptionEqualToValue={(option, value) => typeof value !== 'string' && option.id === value.id}
+                renderOption={(props, voice) => <li {...props}>
+                  <span className="agent-tts-voice-option-details">
+                    <span>{voice.name || voice.label}</span>
+                    {activeTtsPurpose === ANY_TTS_PURPOSE && <small>{purposeOfVoice(voice)}</small>}
+                  </span>
+                  {voice.recommended_languages?.includes(activePreviewLanguage) &&
+                    <Chip size="small" label="Recommended" className="agent-tts-recommended-chip" />}
+                </li>}
                 onChange={(_, voice) => {
-                  setTtsVoiceGender(typeof voice === 'string' ? 'all' : voice?.gender || 'all');
+                  if (typeof voice !== 'string' && voice) setTtsPreviewPurpose(purposeOfVoice(voice));
                   setForm(current => ({ ...current, tts_voice: typeof voice === 'string' ? voice : voice?.id || '' }));
                 }}
                 onInputChange={(_, value, reason) => {
@@ -714,11 +805,15 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                     setForm(current => ({ ...current, tts_voice: value }));
                   }
                 }}
-                disabled={!ttsVoicesForGender.length && !activeTtsVoice}
-                renderInput={params => <TextField {...params} label="Voice" helperText={ttsVoicesForGender.length
-                  ? `${ttsVoicesForGender.length} voices match this language and gender.`
-                  : 'No voices are registered for this model.'} />} />
-              <Button variant="outlined" startIcon={<Volume2 size={16} />} sx={{ mt: { md: 1 }, whiteSpace: 'nowrap' }}
+                disabled={!ttsVoicesForPurpose.length && !activeTtsVoice}
+                renderInput={params => <TextField {...params} label="Voice" helperText={activeTtsPurpose === ANY_TTS_PURPOSE
+                  ? `${recommendedTtsVoicesForPurpose.length} recommended for ${activePreviewLanguageLabel}; all purposes are shown.`
+                  : recommendedTtsVoicesForPurpose.length
+                  ? `${recommendedTtsVoicesForPurpose.length} recommended for ${activePreviewLanguageLabel} · ${activeTtsPurpose}.`
+                  : ttsVoicesForPurpose.length
+                    ? `${ttsVoicesForPurpose.length} voices for ${activeTtsPurpose}.`
+                    : 'No voices are registered for this model.'} />} />
+              <Button className="agent-tts-preview-button" variant="outlined" startIcon={<Volume2 size={16} />}
                 disabled={previewingAgentId !== null && previewingAgentId !== 'draft'
                   || !form.tts_model || !activeTtsVoice || !activePreviewLanguage}
                 onClick={() => {
@@ -730,62 +825,114 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 }}>
                 Preview voice
               </Button>
-            </Stack>
+              </div>
             {customTtsVoiceNeedsPreview && <Typography variant="caption" color="warning.main">
               Preview this custom voice ID successfully before saving; the provider must confirm that it exists.
             </Typography>}
-            <Autocomplete multiple freeSolo options={COMMON_LANGUAGES} value={form.languages}
-              onChange={(_, languages) => setForm({ ...form, languages, language: languages[0] || '' })}
-              renderInput={params => <TextField {...params} label="Supported languages"
-                helperText="Choose one or more languages. You can also type a custom language and press Enter." />} />
-            <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
-              loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
-              getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
-              value={(knowledgeBases.data || []).filter(base => form.knowledge_base_ids.includes(base.id))}
-              onChange={(_, bases) => setForm(current => ({ ...current, knowledge_base_ids: bases.map(base => base.id) }))}
-              renderInput={params => <TextField {...params} label="Knowledge bases" helperText={knowledgeBases.data?.length
-                ? 'Attach collections to this agent. Runtime retrieval is not connected yet.'
-                : 'Create a knowledge base first from the sidebar.'} />} />
-            <TextField label="Live prompt" multiline minRows={8} value={form.live_prompt}
-              onChange={e => setForm({ ...form, live_prompt: e.target.value })} />
-          </Stack> : <Stack spacing={2}>
-            <FormControlLabel control={<Switch checked={form.post_call_enabled}
-              onChange={e => setForm({ ...form, post_call_enabled: e.target.checked })} />} label="Enable post-call analysis" />
-            <TextField select label="Post-call provider" value={form.post_call_provider}
-              onChange={event => updatePostCallProvider(event.target.value)}>
-              {(query.data?.stage_providers.llm || []).map(provider => <MenuItem key={provider.id} value={provider.id}>{provider.label}</MenuItem>)}
-            </TextField>
-            <Autocomplete options={query.data?.post_call_models_by_provider[form.post_call_provider] || []} value={form.post_call_model || ''}
-              onChange={(_, value) => setForm(current => ({ ...current, post_call_model: value || '' }))}
-              renderInput={params => <TextField {...params} label="Post-call model"
-                helperText="Models registered by the platform administrator. Configure the matching provider endpoint in the backend environment." />} />
-            <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
-              loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
-              getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
-              value={(knowledgeBases.data || []).filter(base => form.post_call_knowledge_base_ids.includes(base.id))}
-              onChange={(_, bases) => setForm(current => ({ ...current, post_call_knowledge_base_ids: bases.map(base => base.id) }))}
-              renderInput={params => <TextField {...params} label="Post-call knowledge bases" helperText={knowledgeBases.data?.length
-                ? 'Readable text files in these collections are supplied to LangChain during evaluation. This is separate from live agent knowledge.'
-                : 'Create a knowledge base first from the sidebar.'} />} />
-            <TextField label="Post-call prompt" multiline minRows={4} value={form.post_call_prompt}
-              onChange={e => setForm({ ...form, post_call_prompt: e.target.value })} />
-            <TextField label="Evaluation criteria" multiline minRows={3} helperText="One criterion per line."
-              value={criteriaText} onChange={e => setCriteriaText(e.target.value)} />
-            <TextField label="Output JSON schema" multiline minRows={7} value={schemaText}
-              onChange={e => setSchemaText(e.target.value)} />
-            <TextField label="Completion webhook URL" placeholder="https://your-server.example/webhooks/chiefvoice"
-              value={form.post_call_webhook_url} onChange={e => setForm({ ...form, post_call_webhook_url: e.target.value })}
-              helperText={form.post_call_enabled ? 'Sent after a successful post-call evaluation. Use HTTPS; localhost is allowed for development.' : 'This webhook will not run while post-call analysis is disabled.'} />
-            <TextField label="Webhook bearer token environment variable" placeholder="CHIEFVOICE_WEBHOOK_TOKEN"
-              value={form.post_call_webhook_token_env} onChange={e => setForm({ ...form, post_call_webhook_token_env: e.target.value })}
-              helperText="Optional. Store the token in the backend environment; only this variable name is saved." />
-            <Autocomplete multiple options={mcpServers.data || []} loading={mcpServers.isPending}
-              loadingText={<LoadingState label="Loading MCP servers…" variant="compact" />}
-              getOptionLabel={(server: MCPServer) => server.name} isOptionEqualToValue={(a, b) => a.id === b.id}
-              value={(mcpServers.data || []).filter(server => form.post_call_mcp_server_ids.includes(server.id))}
-              onChange={(_, selected) => setForm(current => ({ ...current, post_call_mcp_server_ids: selected.map(server => server.id) }))}
-              renderInput={params => <TextField {...params} label="Reusable MCP servers" helperText={mcpServers.data?.length
-                ? 'Select workspace servers for LangChain post-call tools.' : 'Create reusable servers from the MCP servers page.'} />} />
+            </div>
+            <div className="agent-editor-context-grid">
+              <div className="agent-editor-field-panel">
+                <div className="agent-editor-panel-heading"><div><span>LANGUAGES</span>
+                  <Typography variant="subtitle1" fontWeight={700}>Agent languages</Typography></div></div>
+                <Autocomplete multiple freeSolo options={agentLanguageOptions} value={form.languages}
+                  onChange={(_, languages) => updateSelectedAgentLanguages(languages)}
+                  renderInput={params => <TextField {...params} label="Supported languages"
+                    helperText={`Voice recommendations follow ${activePreviewLanguageLabel}. Add or remove supported languages here.`} />} />
+              </div>
+              <div className="agent-editor-field-panel">
+                <div className="agent-editor-panel-heading"><div><span>KNOWLEDGE</span>
+                  <Typography variant="subtitle1" fontWeight={700}>Live knowledge bases</Typography></div></div>
+                <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
+                  loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
+                  getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+                  value={(knowledgeBases.data || []).filter(base => form.knowledge_base_ids.includes(base.id))}
+                  onChange={(_, bases) => setForm(current => ({ ...current, knowledge_base_ids: bases.map(base => base.id) }))}
+                  renderInput={params => <TextField {...params} label="Knowledge bases" helperText={knowledgeBases.data?.length
+                    ? 'Attach collections to this agent. Runtime retrieval is not connected yet.'
+                    : 'Create a knowledge base first from the sidebar.'} />} />
+              </div>
+            </div>
+            <div className="agent-editor-field-panel">
+              <div className="agent-editor-panel-heading"><div><span>INSTRUCTIONS</span>
+                <Typography variant="subtitle1" fontWeight={700}>Live prompt</Typography>
+                <Typography variant="body2" color="text.secondary">Define the agent’s role, tone, and response rules.</Typography></div></div>
+              <TextField label="Instructions for the live agent" multiline minRows={7} value={form.live_prompt}
+                onChange={e => setForm({ ...form, live_prompt: e.target.value })} />
+            </div>
+          </Stack>
+          <Stack className="agent-editor-section agent-editor-post-call-section" spacing={1.5}>
+            <div className="agent-editor-panel-heading"><div><span>POST-CALL</span>
+              <Typography variant="h6">Post-call analysis</Typography>
+              <Typography variant="body2" color="text.secondary">Configure an evaluation that runs after the call ends.</Typography></div></div>
+            <div className="agent-editor-enable-panel">
+              <div><Typography variant="subtitle1" fontWeight={700}>Post-call analysis</Typography>
+                <Typography variant="body2" color="text.secondary">{form.post_call_enabled
+                  ? 'Run an evaluation after a call completes.'
+                  : 'Turn this on to configure its model, evaluation, and tools.'}</Typography></div>
+              <FormControlLabel control={<Switch checked={form.post_call_enabled}
+                onChange={e => setForm({ ...form, post_call_enabled: e.target.checked })} />}
+                label={form.post_call_enabled ? 'Enabled' : 'Disabled'} />
+            </div>
+            {form.post_call_enabled && <>
+            <div className="agent-editor-form-grid">
+              <TextField fullWidth select label="Post-call provider" value={form.post_call_provider}
+                onChange={event => updatePostCallProvider(event.target.value)}>
+                {(query.data?.stage_providers.llm || []).map(provider => <MenuItem key={provider.id} value={provider.id}>{provider.label}</MenuItem>)}
+              </TextField>
+              <Autocomplete fullWidth options={query.data?.post_call_models_by_provider[form.post_call_provider] || []} value={form.post_call_model || ''}
+                onChange={(_, value) => setForm(current => ({ ...current, post_call_model: value || '' }))}
+                renderInput={params => <TextField {...params} label="Post-call model"
+                  helperText="Managed in the platform model catalog." />} />
+            </div>
+            <div className="agent-editor-field-panel">
+              <div className="agent-editor-panel-heading"><div><span>KNOWLEDGE</span>
+                <Typography variant="subtitle1" fontWeight={700}>Post-call knowledge bases</Typography></div></div>
+              <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
+                loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
+                getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+                value={(knowledgeBases.data || []).filter(base => form.post_call_knowledge_base_ids.includes(base.id))}
+                onChange={(_, bases) => setForm(current => ({ ...current, post_call_knowledge_base_ids: bases.map(base => base.id) }))}
+                renderInput={params => <TextField {...params} label="Knowledge bases" helperText={knowledgeBases.data?.length
+                  ? 'Text files in these collections are supplied during evaluation.'
+                  : 'Create a knowledge base first from the sidebar.'} />} />
+            </div>
+            <div className="agent-editor-field-panel">
+              <div className="agent-editor-panel-heading"><div><span>INSTRUCTIONS</span>
+                <Typography variant="subtitle1" fontWeight={700}>Evaluation prompt</Typography></div></div>
+              <TextField label="Post-call prompt" multiline minRows={4} value={form.post_call_prompt}
+                onChange={e => setForm({ ...form, post_call_prompt: e.target.value })} />
+            </div>
+            <div className="agent-editor-context-grid">
+              <div className="agent-editor-field-panel">
+                <div className="agent-editor-panel-heading"><div><span>SCORING</span>
+                  <Typography variant="subtitle1" fontWeight={700}>Evaluation criteria</Typography></div></div>
+                <TextField label="One criterion per line" multiline minRows={4}
+                  value={criteriaText} onChange={e => setCriteriaText(e.target.value)} />
+              </div>
+              <div className="agent-editor-field-panel">
+                <div className="agent-editor-panel-heading"><div><span>OUTPUT</span>
+                  <Typography variant="subtitle1" fontWeight={700}>Response schema</Typography></div></div>
+                <TextField label="Output JSON schema" multiline minRows={4} value={schemaText}
+                  onChange={e => setSchemaText(e.target.value)} />
+              </div>
+            </div>
+            <div className="agent-editor-field-panel">
+              <div className="agent-editor-panel-heading"><div><span>INTEGRATIONS</span>
+                <Typography variant="subtitle1" fontWeight={700}>Webhook and MCP tools</Typography>
+                <Typography variant="body2" color="text.secondary">Store credentials in backend environment variables.</Typography></div></div>
+              <TextField label="Completion webhook URL" placeholder="https://your-server.example/webhooks/chiefvoice"
+                value={form.post_call_webhook_url} onChange={e => setForm({ ...form, post_call_webhook_url: e.target.value })}
+                helperText={form.post_call_enabled ? 'Sent after a successful evaluation. HTTPS is required outside local development.' : 'This webhook will not run while post-call analysis is disabled.'} />
+              <TextField label="Webhook bearer token environment variable" placeholder="CHIEFVOICE_WEBHOOK_TOKEN"
+                value={form.post_call_webhook_token_env} onChange={e => setForm({ ...form, post_call_webhook_token_env: e.target.value })}
+                helperText="Optional. The token itself stays in the backend environment." />
+              <Autocomplete multiple options={mcpServers.data || []} loading={mcpServers.isPending}
+                loadingText={<LoadingState label="Loading MCP servers…" variant="compact" />}
+                getOptionLabel={(server: MCPServer) => server.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+                value={(mcpServers.data || []).filter(server => form.post_call_mcp_server_ids.includes(server.id))}
+                onChange={(_, selected) => setForm(current => ({ ...current, post_call_mcp_server_ids: selected.map(server => server.id) }))}
+                renderInput={params => <TextField {...params} label="Reusable MCP servers" helperText={mcpServers.data?.length
+                  ? 'Select workspace servers for LangChain post-call tools.' : 'Create reusable servers from the MCP servers page.'} />} />
             <div className="agent-mcp-editor">
               <div className="agent-mcp-heading"><div><Typography variant="subtitle1" fontWeight={650}>Custom MCP servers</Typography>
                 <Typography variant="caption" color="text.secondary">LangChain can call these tools during evaluation. Put bearer tokens in backend environment variables.</Typography></div>
@@ -812,8 +959,10 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 </div>
               </div>)}
             </div>
+            </div>
+            </>}
             {schemaError && <Alert severity="error">{schemaError}</Alert>}
-          </Stack>}
+          </Stack>
       </Stack>
       <div className="agent-editor-page-actions">
         <Button onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>Cancel</Button>
@@ -830,10 +979,8 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 0.5 }}>
           <Typography variant="body2" color="text.secondary">
-            {typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice?.label || form.tts_voice}
-            {typeof activeTtsVoice !== 'string' && activeTtsVoice?.gender
-              ? ` · ${activeTtsVoice.gender.charAt(0).toUpperCase() + activeTtsVoice.gender.slice(1)}` : ''}
-            {' · '}{stageModelLabel(form.tts_provider, form.tts_model)}
+            {typeof activeTtsVoice === 'string' ? activeTtsVoice : activeTtsVoice?.name || activeTtsVoice?.label || form.tts_voice}
+            {' · '}{activeTtsPurpose} · {stageModelLabel(form.tts_provider, form.tts_model)}
           </Typography>
           <TextField select label="Language" value={activePreviewLanguage}
             onChange={event => updateSelectedTtsLanguage(event.target.value)} disabled={!ttsPreviewLanguages.length}

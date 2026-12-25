@@ -243,7 +243,7 @@ export type TelephonyUsageRate = { number_id: string; inbound_per_minute: string
 export type UsagePricing = { currency: string; rates: TelephonyUsageRate[] };
 export type AgentProvider = { id: string; label: string; models?: string[]; default_model?: string };
 export type AgentTTSVoice = { id: string; label: string; name?: string; gender?: 'male' | 'female' | 'neutral' | 'unspecified';
-  languages: string[]; persona_language?: string; style?: string };
+  languages: string[]; recommended_languages?: string[]; persona_language?: string; purpose?: string; style?: string };
 export type AgentTTSLanguage = { code: string; label: string };
 export type AgentStageProviders = { stt: AgentProvider[]; tts: AgentProvider[]; llm: AgentProvider[] };
 export type AgentsResponse = { core_engine: AgentProvider; stage_providers: AgentStageProviders;

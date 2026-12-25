@@ -41,6 +41,11 @@ SARVAM_LANGUAGE_LABELS = {
     "te-IN": "Telugu", "kn-IN": "Kannada", "ml-IN": "Malayalam", "mr-IN": "Marathi",
     "gu-IN": "Gujarati", "pa-IN": "Punjabi", "od-IN": "Odia", "as-IN": "Assamese",
 }
+SARVAM_V4_RECOMMENDED_LANGUAGE_CODES = {
+    "en": ("en-IN",), "enhi": ("en-IN", "hi-IN"), "hi": ("hi-IN",), "bn": ("bn-IN",),
+    "gu": ("gu-IN",), "kn": ("kn-IN",), "ml": ("ml-IN",), "mr": ("mr-IN",),
+    "or": ("od-IN",), "pa": ("pa-IN",), "ta": ("ta-IN",), "te": ("te-IN",),
+}
 CHIEFVOICE_LANGUAGES = ["en-IN", "hi-IN", "bn-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN",
                         "gu-IN", "pa-IN", "od-IN", "as-IN"]
 SARVAM_VOICE_GENDERS = {
@@ -87,6 +92,13 @@ def _sarvam_v4_voice_languages(voice_id: str) -> list[str]:
     # Bulbul v4's voice IDs include persona/language tags, while the model
     # accepts every supported language with any registered persona.
     return list(SARVAM_LANGUAGES) if language_tag in SARVAM_V4_LANGUAGE_TAGS else []
+
+
+def _sarvam_v4_recommended_languages(voice_id: str) -> list[str]:
+    """Return the language(s) named by the curated persona in a Bulbul v4 voice ID."""
+    parts = voice_id.split("_")
+    language_tag = parts[1] if len(parts) > 1 else ""
+    return list(SARVAM_V4_RECOMMENDED_LANGUAGE_CODES.get(language_tag, ()))
 SARVAM_V4_VOICES = (
     ("shubh_enhi_ads", "Shubh · English/Hindi · Ads"),
     ("shubh_enhi_companion", "Shubh · English/Hindi · Companion"),
@@ -142,13 +154,16 @@ def tts_voice_options(provider_id: str, model_id: str) -> list[dict]:
         return [{
             "id": voice, "label": label, "name": label.split(" · ", 1)[0],
             "gender": _voice_gender(voice), "languages": _sarvam_v4_voice_languages(voice),
+            "recommended_languages": _sarvam_v4_recommended_languages(voice),
             "persona_language": label.split(" · ")[1],
+            "purpose": label.split(" · ")[-1],
             "style": label.split(" · ")[-1],
         }
                 for voice, label in SARVAM_V4_VOICES]
     if provider_id == "sarvam" and model_id == "bulbul:v3":
         return [{"id": voice, "label": label, "name": label.split(" · ", 1)[0],
                  "gender": _voice_gender(voice, label), "languages": list(SARVAM_LANGUAGES),
+                 "purpose": "Dramatic" if "Dramatic" in label else "General",
                  "style": "Dramatic" if "Dramatic" in label else ""}
                 for voice, label in SARVAM_V3_VOICES]
     if provider_id == "gcp":
@@ -159,10 +174,11 @@ def tts_voice_options(provider_id: str, model_id: str) -> list[dict]:
         known_gender = {"Charon": "male", "Leda": "female", "A": "male", "O": "female"}
         gender = known_gender.get(voice_name, "unspecified")
         return [{"id": model_id, "label": f"{voice_name} · {gender.title()}", "name": voice_name,
-                 "gender": gender, "languages": [language], "style": provider_voice_name.rsplit("-", 1)[0]}]
+                 "gender": gender, "languages": [language], "recommended_languages": [language],
+                 "purpose": "General", "style": provider_voice_name.rsplit("-", 1)[0]}]
     if provider_id == "chiefvoice":
         return [{"id": voice, "label": f"{voice.title()} · ChiefVoice Indic", "name": voice.title(),
-                 "gender": voice, "languages": list(CHIEFVOICE_LANGUAGES), "style": "Indic"}
+                 "gender": voice, "languages": list(CHIEFVOICE_LANGUAGES), "purpose": "General", "style": "Indic"}
                 for voice in ("female", "male")]
     return []
 

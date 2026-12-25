@@ -531,12 +531,49 @@ button:focus-visible, tr:focus-visible, .MuiButton-root:focus-visible, .MuiIconB
 .agent-detail-page.MuiPaper-root { padding: 22px; }
 .agent-detail-page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
 .agent-detail-page-heading h2 { margin: 4px 0 0; }
-.agent-editor-page.MuiPaper-root { max-width: 1040px; margin: 0 auto; padding: 24px; }
-.agent-editor-page-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 24px; }
-.agent-editor-page-heading h2 { margin: 2px 0 0; }
+.agent-editor-page.MuiPaper-root { max-width: 1160px; margin: 0 auto; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.agent-editor-page-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; margin-bottom: 22px; }
+.agent-editor-page-heading h2 { margin: 1px 0 0; }
 .agent-editor-page-heading > .MuiTypography-body2 { color: var(--cv-muted); }
-.agent-editor-page-content { max-width: 900px; }
-.agent-editor-page-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--cv-border); }
+.agent-editor-page-content { width: 100%; max-width: 1040px; }
+.agent-editor-page-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; padding: 14px 0; border-top: 1px solid var(--cv-border); background: var(--cv-canvas); }
+.agent-editor-name-row { display: grid; grid-template-columns: minmax(0, .8fr) minmax(260px, 1.2fr); align-items: center; gap: 20px; padding: 0 0 22px; border-bottom: 1px solid var(--cv-border); }
+.agent-editor-name-row .MuiTypography-body2 { margin-top: 3px; color: var(--cv-muted); }
+.agent-editor-section { min-width: 0; padding: 0 0 26px; border-bottom: 1px solid var(--cv-border); }
+.agent-editor-section:last-child { padding-bottom: 0; border-bottom: 0; }
+.agent-editor-connection-section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.agent-editor-connection-section > * { min-width: 0; margin: 0 !important; }
+.agent-editor-connection-section > .agent-editor-panel-heading,
+.agent-editor-connection-section > .agent-editor-notices,
+.agent-editor-connection-section > .MuiTypography-root { grid-column: 1 / -1; }
+.agent-editor-section > .agent-editor-panel-heading { padding-bottom: 12px; border-bottom: 1px solid var(--cv-border); }
+.agent-editor-panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 2px; }
+.agent-editor-panel-heading > div { display: grid; gap: 3px; min-width: 0; }
+.agent-editor-panel-heading > div > span { color: var(--cv-violet-bright); font-size: 10px; font-weight: 750; letter-spacing: .09em; }
+.agent-editor-panel-heading .MuiTypography-h6 { margin: 0; font: 650 19px/1.3 "Space Grotesk", sans-serif; }
+.agent-editor-panel-heading .MuiTypography-body2 { max-width: 720px; color: var(--cv-muted); }
+.agent-stage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 12px; }
+.agent-stage-config-card { display: grid; min-width: 0; align-content: start; gap: 13px; padding: 14px; border: 1px solid var(--cv-border); border-radius: 13px; background: var(--cv-surface); }
+.agent-stage-card-heading { display: flex; align-items: center; gap: 10px; min-height: 38px; }
+.agent-stage-card-heading > span { display: grid; width: 36px; height: 32px; flex: 0 0 36px; place-items: center; border: 1px solid color-mix(in srgb, var(--cv-violet) 26%, var(--cv-border)); border-radius: 9px; color: var(--cv-violet-bright); background: color-mix(in srgb, var(--cv-violet) 10%, var(--cv-surface)); font-size: 10px; font-weight: 750; letter-spacing: .04em; }
+.agent-stage-card-heading > div { display: grid; gap: 1px; min-width: 0; }
+.agent-stage-card-heading .MuiTypography-subtitle1 { font-size: 14px; line-height: 1.3; }
+.agent-stage-card-heading .MuiTypography-caption { color: var(--cv-muted); }
+.agent-editor-field-panel { display: grid; min-width: 0; gap: 14px; padding: 16px; border: 1px solid var(--cv-border); border-radius: 13px; background: var(--cv-surface); }
+.agent-editor-context-grid, .agent-editor-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.agent-tts-provider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.agent-editor-enable-panel { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 16px; border: 1px solid var(--cv-border); border-radius: 12px; background: var(--cv-surface); }
+.agent-editor-enable-panel .MuiTypography-body2 { margin-top: 2px; color: var(--cv-muted); }
+.agent-editor-enable-panel .MuiFormControlLabel-root { margin-right: 0; }
+.agent-tts-config-grid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, .9fr) minmax(0, 1.45fr); align-items: start; gap: 12px; }
+.agent-tts-config-grid .MuiAutocomplete-option { justify-content: space-between; gap: 12px; }
+.agent-tts-voice-option-details { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.agent-tts-voice-option-details > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tts-voice-option-details > small { color: var(--cv-muted); font-size: 11px; line-height: 1.35; }
+.agent-tts-recommended-chip.MuiChip-root { height: 22px; color: var(--cv-violet-bright); background: color-mix(in srgb, var(--cv-violet) 13%, var(--cv-surface)); font-size: 10px; }
+.agent-tts-preview-button.MuiButton-root { grid-column: 3; justify-self: end; min-height: 38px; margin-top: -4px; white-space: nowrap; }
+.agent-editor-inline-note { padding: 11px 13px; border: 1px solid var(--cv-border); border-radius: 10px; color: var(--cv-muted); background: var(--cv-surface-soft); font-size: 12px; line-height: 1.55; }
+.agent-editor-notices { display: grid; gap: 9px; }
 .agent-detail-kicker { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid var(--cv-border); border-radius: 999px; color: var(--cv-text); background: var(--cv-surface-soft); font-size: 11px; font-weight: 650; letter-spacing: .055em; text-transform: uppercase; }
 .agent-detail-kicker svg { color: var(--cv-violet-bright); }
 .agent-detail-description.MuiTypography-root { margin-top: 7px; color: var(--cv-muted); }
@@ -609,8 +646,14 @@ button:focus-visible, tr:focus-visible, .MuiButton-root:focus-visible, .MuiIconB
   .agent-detail-page.MuiPaper-root { padding: 16px; }
   .agent-detail-page-heading { align-items: stretch; flex-direction: column; }
   .agent-detail-page-actions { flex-wrap: wrap; }
-  .agent-editor-page.MuiPaper-root { padding: 16px; }
-  .agent-editor-page-actions { position: sticky; bottom: 0; padding: 14px 0; background: var(--cv-canvas); }
+  .agent-editor-page.MuiPaper-root { padding: 0; }
+  .agent-editor-page-actions { position: sticky; bottom: 0; z-index: 4; padding: 14px 0; background: var(--cv-canvas); }
+  .agent-editor-connection-section { grid-template-columns: 1fr; }
+  .agent-editor-field-panel { padding: 13px; }
+  .agent-editor-name-row, .agent-editor-context-grid, .agent-editor-form-grid, .agent-tts-provider-grid, .agent-tts-config-grid { grid-template-columns: 1fr; }
+  .agent-editor-name-row { gap: 12px; }
+  .agent-tts-preview-button.MuiButton-root { grid-column: auto; justify-self: stretch; margin-top: 0; }
+  .agent-editor-enable-panel { align-items: flex-start; flex-direction: column; gap: 7px; }
   .websocket-create-page.MuiPaper-root { padding: 16px; }
   .websocket-create-page-actions { position: sticky; bottom: 0; padding: 14px 0; background: var(--cv-canvas); }
   .agent-mcp-url, .agent-mcp-token { grid-column: auto; }
@@ -2142,6 +2185,7 @@ html[data-theme="light"] body::before { opacity: 0; }
 .metric.MuiPaper-root:hover,
 .agent-card.MuiPaper-root:hover,
 .provider-card.MuiPaper-root:hover { border-color: var(--cv-border-strong); }
+.panel.agent-editor-page.MuiPaper-root { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .hero { overflow: hidden; }
 .hero::after { display: none; }
 .hero-kicker,
