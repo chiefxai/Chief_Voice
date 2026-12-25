@@ -115,6 +115,8 @@ def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: 
 class ManagedRealtimeRuntime:
     """Run turn based dialogue using the agent's configured speech/model providers."""
 
+    configure_timeout_seconds = 105
+
     def __init__(self, *, profile: dict, llm_credentials: dict[str, str],
                  tts_credentials: dict[str, str],
                  stt_url: str, tts_url: str, on_event: Callable[..., None] | None = None) -> None:
@@ -136,6 +138,7 @@ class ManagedRealtimeRuntime:
         self.messages: list[dict[str, str]] = []
         self.worker: asyncio.Task | None = None
         self.response_task: asyncio.Task | None = None
+        self.startup_ready: asyncio.Future[None] | None = None
         self.response_generation = 0
         self.closing = False
 
@@ -155,12 +158,40 @@ class ManagedRealtimeRuntime:
             raise ProtocolError("runtime_llm_credentials_unavailable")
         self.messages = [{"role": "system", "content": instructions.strip()}]
         self.worker = asyncio.create_task(self._transcribe_worker())
-        # Generate the configured opening greeting asynchronously so runtime setup
-        # remains quick enough for the media handshake timeout.
+        self.startup_ready = asyncio.get_running_loop().create_future()
+        stt_warmup = asyncio.create_task(self._warm_stt())
+        # Prepare the opening response before the bridge marks the session live.
         self.response_task = asyncio.create_task(self._respond(
             "Start with the opening greeting requested by the system instructions. Do not mention this instruction.",
             add_to_history=False,
         ))
+        try:
+            await asyncio.gather(stt_warmup, self.startup_ready)
+        except BaseException:
+            if not stt_warmup.done():
+                stt_warmup.cancel()
+            self._interrupt_response()
+            if self.startup_ready and not self.startup_ready.done():
+                self.startup_ready.cancel()
+            await asyncio.gather(stt_warmup, return_exceptions=True)
+            raise
+
+    async def _warm_stt(self) -> None:
+        model = str(self.profile.get("stt_model") or "indicconformer-ta-ctc-int8")
+        silence = bytes(24_000)  # 500 ms of mono PCM16 at 24 kHz.
+        result = await self._run_stage(
+            "sherpa.ready_check", "sherpa", model,
+            lambda: _speech_post_json(
+                _safe_url(self.stt_url, "/api/transcribe"),
+                {"model": model, "sample_rate": 24_000, "encoding": "pcm_s16le",
+                 "audio_base64": base64.b64encode(silence).decode("ascii")}, self.stt_url,
+            ),
+            input_duration_ms=500, **self._pcm_metrics(silence),
+        )
+        if not isinstance(result, dict) or result.get("model") != model:
+            raise ProtocolError("runtime_stt_warmup_invalid_response")
+        self._emit_event("runtime_stage_result", stage="sherpa.ready_check", provider="sherpa",
+                         model=model, outcome="ready")
 
     async def send_audio(self, pcm: bytes) -> None:
         if self.closing or not pcm:
@@ -310,6 +341,10 @@ class ManagedRealtimeRuntime:
             if not self.pending_audio:
                 self.pending_response_id = None
                 self._emit(AgentDone(response_id, "completed"))
+                if self.startup_ready and not self.startup_ready.done():
+                    self.startup_ready.set_exception(ProtocolError("runtime_tts_empty_audio"))
+            elif self.startup_ready and not self.startup_ready.done():
+                self.startup_ready.set_result(None)
         except asyncio.CancelledError:
             if self.pending_response_id == response_id:
                 self.pending_response_id = None
@@ -320,11 +355,20 @@ class ManagedRealtimeRuntime:
                 self._emit_event("runtime_response_cancelled", response_id=response_id,
                                  reason="response_task_cancelled")
                 self._emit(AgentDone(response_id, "cancelled"))
+            if self.startup_ready and not self.startup_ready.done():
+                self.startup_ready.cancel()
             return
         except ProtocolError as exc:
-            self._emit(exc)
+            if self.startup_ready and not self.startup_ready.done():
+                self.startup_ready.set_exception(exc)
+            else:
+                self._emit(exc)
         except Exception as exc:
-            self._emit(ProtocolError("runtime_response_failed"))
+            error = ProtocolError("runtime_response_failed")
+            if self.startup_ready and not self.startup_ready.done():
+                self.startup_ready.set_exception(error)
+            else:
+                self._emit(error)
 
     def _synthesize(self, text: str) -> bytes:
         provider = str(self.profile.get("tts_provider") or "chiefvoice").lower()

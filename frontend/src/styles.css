@@ -450,6 +450,10 @@ body::before {
 .studio > .MuiTextField-root { width: min(100%, 420px); }
 .studio > .MuiAlert-root { width: min(100%, 560px); text-align: left; }
 .studio > .MuiFormControlLabel-root { margin: 2px 0 12px; }
+.agent-test-dialog .MuiDialog-paper { max-height: min(90vh, 900px); }
+.agent-test-dialog-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 22px 12px !important; }
+.agent-test-dialog-title .MuiTypography-overline { color: var(--cv-violet); font-weight: 700; letter-spacing: .12em; }
+.agent-test-dialog .studio { min-height: 0; padding: 12px 8px 18px; }
 .footer { color: #80798f; }
 .incoming-banner { color: #d4ffef; border-color: rgba(94, 217, 184, .25); background: rgba(43, 139, 111, .12); }
 .incoming-icon { color: #70e1c4; background: rgba(94, 217, 184, .13); }
@@ -651,6 +655,8 @@ button:focus-visible, tr:focus-visible, .MuiButton-root:focus-visible, .MuiIconB
   .agent-detail-page.MuiPaper-root { padding: 16px; }
   .agent-detail-page-heading { align-items: stretch; flex-direction: column; }
   .agent-detail-page-actions { flex-wrap: wrap; }
+  .agent-test-dialog-title { padding: 14px 16px 9px !important; }
+  .agent-test-dialog .studio { padding: 10px 2px 14px; }
   .agent-editor-page.MuiPaper-root { padding: 0; }
   .agent-editor-page-actions { position: sticky; bottom: 0; z-index: 4; padding: 14px 0; background: var(--cv-canvas); }
   .agent-editor-connection-section { grid-template-columns: 1fr; }

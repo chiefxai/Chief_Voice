@@ -6,6 +6,7 @@ There are no WAV headers or Base64 wrappers. Clients should send roughly
 20 ms of audio per message for low latency.
 
 The server can also send JSON text messages:
+    {"type": "ready"}
     {"type": "checkpoint", "name": "<opaque checkpoint>"}
     {"type": "clear"}
 
@@ -145,6 +146,10 @@ class DirectMedia:
 
     async def clear(self) -> None:
         await self._send_control({"type": "clear"})
+
+    async def send_ready(self) -> None:
+        """Tell the client the configured runtime pipeline can accept live audio."""
+        await self._send_control({"type": "ready"})
 
     async def _send_control(self, message: dict[str, str]) -> None:
         try:

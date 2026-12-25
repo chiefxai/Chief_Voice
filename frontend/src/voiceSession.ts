@@ -14,16 +14,18 @@ export class VoiceSession {
   private traceSpan?: Span;
   private traceStartedAt = 0;
   private traceFrameSent = false;
+  private pipelineReady = false;
   private traceFinished = false;
   private startGeneration = 0;
   constructor(private onClosed: (reason?: string) => void) {}
 
-  async start(url: string): Promise<boolean> {
+  async start(url: string, waitForPipelineReady = false): Promise<boolean> {
     const generation = ++this.startGeneration;
     this.stopped = false;
     this.traceSpan = startUiOperation('agents', 'voice_session');
     this.traceStartedAt = performance.now();
     this.traceFrameSent = false;
+    this.pipelineReady = !waitForPipelineReady;
     this.traceFinished = false;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -44,16 +46,21 @@ export class VoiceSession {
       source.connect(capture).connect(silent).connect(this.context.destination);
       const socket = this.socket = new WebSocket(url);
       socket.binaryType = 'arraybuffer';
+      let resolvePipelineReady!: () => void;
+      const pipelineReady = new Promise<void>(resolve => { resolvePipelineReady = resolve; });
       capture.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-        // The backend uses this first control frame to link the media span.
-        // Do not allow worklet audio to race ahead of it.
-        if (this.traceFrameSent && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 96000) socket.send(event.data);
+        // The backend links the trace first, then explicitly signals that its
+        // speech pipeline is ready before caller audio is allowed through.
+        if (this.traceFrameSent && this.pipelineReady && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 96000) socket.send(event.data);
       };
       socket.onmessage = event => {
         if (event.data instanceof ArrayBuffer) this.play(event.data);
         else if (typeof event.data === 'string') {
           const message = JSON.parse(event.data) as { type: string; name?: string };
-          if (message.type === 'clear') {
+          if (message.type === 'ready') {
+            this.pipelineReady = true;
+            resolvePipelineReady();
+          } else if (message.type === 'clear') {
             this.clearPlayback();
             this.send({ type: 'audio_cleared' });
           } else if (message.type === 'checkpoint' && message.name) {
@@ -67,8 +74,8 @@ export class VoiceSession {
           }
         }
       };
-      socket.onclose = () => { if (this.isCurrent(generation)) { this.endTrace('failed'); this.stop(); this.onClosed('Voice connection ended.'); } };
-      socket.onerror = () => { if (this.isCurrent(generation)) { this.endTrace('failed'); this.stop(); this.onClosed('Voice connection failed.'); } };
+      socket.onclose = () => { resolvePipelineReady(); if (this.isCurrent(generation)) { this.endTrace('failed'); this.stop(); this.onClosed('Voice connection ended.'); } };
+      socket.onerror = () => { resolvePipelineReady(); if (this.isCurrent(generation)) { this.endTrace('failed'); this.stop(); this.onClosed('Voice connection failed.'); } };
       await new Promise<void>((resolve, reject) => {
         socket.onopen = () => {
           if (!this.isCurrent(generation)) { socket.close(); resolve(); return; }
@@ -80,6 +87,20 @@ export class VoiceSession {
         socket.addEventListener('close', () => reject(new Error('Voice connection closed before opening.')), { once: true });
         socket.addEventListener('error', () => reject(new Error('Voice connection failed.')), { once: true });
       });
+      if (waitForPipelineReady) {
+        let readinessTimer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            pipelineReady,
+            new Promise<never>((_, reject) => {
+              readinessTimer = setTimeout(() => reject(new Error('Speech pipeline did not become ready.')), 110_000);
+            }),
+          ]);
+        } finally {
+          if (readinessTimer) clearTimeout(readinessTimer);
+        }
+        if (!this.pipelineReady) throw new Error('Voice connection ended before the speech pipeline was ready.');
+      }
       return this.isCurrent(generation);
     } catch (error) {
       if (!this.stopped) {

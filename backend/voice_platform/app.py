@@ -1371,6 +1371,7 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
         "session_id": record.session_id,
         "websocket_url": f"{origin}/media/direct/{record.session_id}/{settings.ticket(record.session_id)}",
         "expires_in_seconds": 45, "encoding": "pcm_s16le", "sample_rate": 24000, "channels": 1,
+        "runtime_ready_signal": True,
     }
 
 
@@ -2498,6 +2499,53 @@ async def preview_agent_voice(customer_id: str, agent_id: str, request: Request)
     return _voice_preview_response(audio)
 
 
+@app.post("/customers/{customer_id}/agents/{agent_id}/pipeline-readiness")
+async def check_agent_pipeline_readiness(customer_id: str, agent_id: str, request: Request) -> dict:
+    """Verify the managed speech path before a test phone call is dispatched."""
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    require_feature(request, "outbound")
+    state = request.app.state
+    agent = await asyncio.to_thread(state.agents.get, customer_id, agent_id)
+    if agent is None:
+        raise HTTPException(404, "Agent not found")
+    if agent.get("connection_type") != "telephony" or not agent.get("outbound_number_id"):
+        raise HTTPException(422, "Assign an outbound phone number to this telephony agent before testing")
+    if state.settings.runtime_provider != "chiefvoice-managed":
+        raise HTTPException(503, "Pipeline preflight is unavailable for the configured runtime")
+
+    llm_provider = str(agent.get("llm_provider") or "gcp")
+    tts_provider = str(agent.get("tts_provider") or "chiefvoice")
+    llm_credentials = await asyncio.to_thread(
+        state.platform_credentials.get_secret_values, "llm", llm_provider,
+    )
+    tts_credentials = (
+        await asyncio.to_thread(state.platform_credentials.get_secret_values, "tts", tts_provider)
+        if tts_provider in {"gcp", "sarvam"} else {}
+    )
+    def report_preflight(event: str, **fields: object) -> None:
+        log_event(event, source="agent_pipeline_preflight", **fields)
+
+    runtime = ManagedRealtimeRuntime(
+        profile=agent, llm_credentials=llm_credentials, tts_credentials=tts_credentials,
+        stt_url=state.settings.speech_stt_url, tts_url=state.settings.speech_tts_url,
+        on_event=report_preflight,
+    )
+    try:
+        with span("voice.agent.pipeline_preflight", {"voice.agent.id": agent_id}):
+            async with asyncio.timeout(runtime.configure_timeout_seconds):
+                await runtime.configure(agent.get("live_prompt") or state.settings.instructions)
+    except TimeoutError as exc:
+        raise HTTPException(503, "Speech pipeline did not become ready before the preflight timed out") from exc
+    except ProtocolError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(503, "Speech pipeline preflight failed") from exc
+    finally:
+        await runtime.aclose()
+    return {"status": "ready", "stages": ["stt", "llm", "tts"]}
+
+
 async def validate_agent_stages(body: AgentBody, request: Request) -> AgentBody:
     catalog = await asyncio.to_thread(request.app.state.platform_models.catalog)
     updates: dict[str, str] = {}
@@ -2957,10 +3005,12 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                 configure_started = time.monotonic()
                 try:
                     with span("voice.runtime.configure", {"voice.session.id": sid, "voice.runtime": route.runtime}):
-                        async with asyncio.timeout(4):
+                        async with asyncio.timeout(getattr(runtime, "configure_timeout_seconds", 4)):
                             await runtime.configure(instructions or settings.instructions)
                     observe("voice.runtime.configure.duration", max(0, (time.monotonic() - configure_started) * 1000),
                             attributes={"voice.runtime": route.runtime})
+                    if isinstance(media, DirectMedia):
+                        await media.send_ready()
                     log_event("agent_ready", session_id=sid)
                     state.live_events.publish(record.customer_id, "call.media_connected", sid)
                     transcript = TranscriptCapture(postcall, record.customer_id, sid)
