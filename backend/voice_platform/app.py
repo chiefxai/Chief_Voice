@@ -1390,7 +1390,18 @@ async def customer_capacity(customer_id: str, request: Request) -> dict:
             "direction": state.directory.numbers[route.number_id].direction if route.number_id else None,
             "customer": status["scopes"]["customer"], "available": status["available"],
         })
-    return {"customer_id": customer_id, "routes": result}
+    runtime_host = (urlsplit(state.settings.runtime_url).hostname or "").lower()
+    runtime_endpoint_configured = runtime_host not in {"localhost", "127.0.0.1", "::1"}
+    return {
+        "customer_id": customer_id,
+        "routes": result,
+        "live_runtime": {
+            "enabled": runtime_endpoint_configured and state.settings.runtime_max_calls > 0,
+            "provider": state.settings.runtime_provider,
+            "max_calls": state.settings.runtime_max_calls,
+            "endpoint_configured": runtime_endpoint_configured,
+        },
+    }
 
 
 class NumberSettingsBody(BaseModel):

@@ -169,7 +169,9 @@ export type Call = {
 };
 export type Route = { channel: string; number_id: string | null; number?: string | null; available: number;
   direction?: CallDirection | null; customer: { used: number; limit: number | string } };
-export type Capacity = { customer_id: string; routes: Route[] };
+export type Capacity = { customer_id: string; routes: Route[]; live_runtime?: {
+  enabled: boolean; provider: string; max_calls: number; endpoint_configured: boolean;
+} };
 export type ProviderAccount = {
   id: string; provider: string; provider_label: string; limit: number | string;
   provider_recording: boolean; outbound: boolean;
@@ -276,7 +278,19 @@ export const getUsagePricing = async () => (await api.get<UsagePricing>(`${custo
 export function errorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     const detail = error.response?.data?.detail;
-    return typeof detail === 'string' ? detail : error.response ? `Request failed (${error.response.status})` : 'Cannot reach the voice backend.';
+    if (typeof detail === 'string') return detail;
+    if (detail && typeof detail === 'object') {
+      const reason = (detail as { reason?: unknown }).reason;
+      const scope = (detail as { scope?: unknown }).scope;
+      if (reason === 'capacity_unavailable') {
+        const scopes = Array.isArray(scope) ? scope : typeof scope === 'string' ? [scope] : [];
+        if (scopes.includes('runtime')) {
+          return 'Live voice is unavailable because no speech runtime is configured. Configure a hosted WebSocket runtime to test this agent.';
+        }
+        return `No call capacity is available${scopes.length ? ` (${scopes.join(', ')})` : ''}. Check the call capacity settings and try again.`;
+      }
+    }
+    return error.response ? `Request failed (${error.response.status})` : 'Cannot reach the voice backend.';
   }
   return error instanceof Error ? error.message : 'Something went wrong.';
 }

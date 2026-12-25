@@ -388,16 +388,18 @@ function CallListToolbar({ eyebrow, title, search, onSearch, channel, onChannelC
     </MuiMenu>
   </div>;
 }
-function CapacityPanel({ routes }: { routes: Route[] }) {
+function CapacityPanel({ routes, runtimeEnabled }: { routes: Route[]; runtimeEnabled: boolean }) {
   return <Paper className="panel capacity-panel" elevation={0}>
     <div className="panel-heading"><div><div className="eyebrow">Resource monitor</div><h3>Call capacity</h3></div><div className="small-icon"><Activity size={18} /></div></div>
     {routes.length ? routes.map((route, i) => {
       const limit = typeof route.customer.limit === 'number' ? route.customer.limit : null;
       const percent = limit ? Math.min(100, route.customer.used / limit * 100) : 0;
       return <div className="capacity-row" key={i}><div className="capacity-label"><span>{route.channel === 'telephony' ? 'Telephony' : 'Direct WebSocket'}</span>
-        <strong>{route.customer.used} / {limit ?? route.customer.limit}</strong></div>
-        {limit !== null && <LinearProgress variant="determinate" value={percent} />}
-        <div className="capacity-caption">{route.available} available on this route{route.number_id ? ' · ' + route.number_id : ''}</div></div>;
+        <strong>{runtimeEnabled ? `${route.available} available` : 'Unavailable'}</strong></div>
+        {runtimeEnabled && limit !== null && <LinearProgress variant="determinate" value={percent} />}
+        <div className="capacity-caption">{runtimeEnabled
+          ? `${route.customer.used} in use · ${limit ?? route.customer.limit} customer limit`
+          : 'No speech runtime is configured. Live calls are disabled.'}{route.number_id ? ' · ' + route.number_id : ''}</div></div>;
     }) : <Typography variant="body2" color="text.secondary">Capacity data is unavailable.</Typography>}
   </Paper>;
 }
@@ -483,8 +485,9 @@ function OverviewStackedBar({ total, segments }: { total: number; segments: Over
     </div>
   </Paper>;
 }
-function Overview({ calls, routes, connected, recording, navigate, select }: {
-  calls: Call[]; routes: Route[]; connected: boolean; recording?: string; navigate: (p: Destination) => void; select: (c: Call) => void;
+function Overview({ calls, routes, connected, recording, runtimeEnabled, navigate, select }: {
+  calls: Call[]; routes: Route[]; connected: boolean; recording?: string; runtimeEnabled: boolean;
+  navigate: (p: Destination) => void; select: (c: Call) => void;
 }) {
   const finished = calls.filter(c => c.duration_seconds != null);
   const avg = finished.length ? Math.round(finished.reduce((n, c) => n + (c.duration_seconds || 0), 0) / finished.length) : null;
@@ -514,10 +517,18 @@ function Overview({ calls, routes, connected, recording, navigate, select }: {
     { label: 'Recording mode', value: recording ? (recording === 'provider' ? 'Provider' : recording[0].toUpperCase() + recording.slice(1)) : '—', note: 'Telephony default' },
   ];
   return <>
+    {connected && !runtimeEnabled && <Alert severity="warning" sx={{ mb: 2 }}>
+      Live browser and phone sessions are disabled because this environment has no hosted speech runtime. Configure a reachable WebSocket runtime and set its call capacity above zero to enable agent testing.
+    </Alert>}
     <section className="hero" aria-label="Session monitor"><div className="hero-copy">
-      <div className="hero-kicker"><span className="live-dot" /> {connected ? 'API connected' : 'API unavailable'}</div>
+      <div className="hero-kicker"><span className="live-dot" /> {connected
+        ? runtimeEnabled ? 'API connected' : 'API connected · live voice unavailable'
+        : 'API unavailable'}</div>
       <h2>Session monitor</h2>
-      <p>{connected ? `${active} active ${active === 1 ? 'session' : 'sessions'} in the latest session list` : 'Connect the API to view session activity'}</p>
+      <p>{connected ? runtimeEnabled
+        ? `${active} active ${active === 1 ? 'session' : 'sessions'} in the latest session list`
+        : 'The API is connected, but live voice is disabled until a speech runtime is configured.'
+        : 'Connect the API to view session activity'}</p>
       <div className="hero-actions"><Button variant="contained" onClick={() => navigate('Voice studio')} startIcon={<Mic size={17} />}>Open voice studio</Button>
         <Button className="hero-secondary" onClick={() => navigate('Call history')}>Call history <ChevronRight size={16} /></Button></div>
     </div><DurationChart calls={calls} /></section>
@@ -533,7 +544,7 @@ function Overview({ calls, routes, connected, recording, navigate, select }: {
       <div className="panel-heading"><div><div className="eyebrow">Session activity</div><h3>Recent calls</h3></div>
         <Button size="small" onClick={() => navigate('Call history')}>View all <ChevronRight size={16} /></Button></div>
       <CallTable calls={calls.slice(0, 6)} onSelect={select} />
-    </Paper><CapacityPanel routes={routes} /></div>
+    </Paper><CapacityPanel routes={routes} runtimeEnabled={runtimeEnabled} /></div>
   </>;
 }
 
@@ -918,7 +929,9 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       </div>}
       {page === 'Overview' && (calls.isPending || capacity.isPending || recording.isPending
         ? <LoadingState label="Loading overview…" variant="page" />
-        : <Overview calls={calls.data || []} routes={capacity.data?.routes || []} connected={connected} recording={recording.data?.mode} navigate={navigate} select={select} />)}
+        : <Overview calls={calls.data || []} routes={capacity.data?.routes || []} connected={connected}
+          recording={recording.data?.mode} runtimeEnabled={capacity.data?.live_runtime?.enabled ?? true}
+          navigate={navigate} select={select} />)}
       {page === 'Call history' && (selectedCallId ? selectedCallQuery.isPending
         ? <LoadingState label="Loading call…" variant="page" />
         : selectedCallQuery.isError || !selectedCallQuery.data
