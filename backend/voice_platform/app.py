@@ -1317,6 +1317,7 @@ class DirectSessionRequest(BaseModel):
     recording: str = "platform"
     agent_id: str | None = None
     websocket_connection_id: str | None = None
+    test_mode: bool = False
 
 
 @app.post("/customers/{customer_id}/direct-sessions")
@@ -1332,7 +1333,7 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
         profile = await asyncio.to_thread(state.agents.get, customer_id, body.agent_id)
         if profile is None:
             raise HTTPException(404, "Agent not found")
-        if profile.get("connection_type", "websocket") != "websocket":
+        if profile.get("connection_type", "websocket") != "websocket" and not body.test_mode:
             raise HTTPException(422, "This agent is configured for telephony and cannot start a direct WebSocket session")
         if body.websocket_connection_id and body.websocket_connection_id != profile.get("websocket_connection_id"):
             raise HTTPException(422, "Choose the WebSocket connection configured for this agent")

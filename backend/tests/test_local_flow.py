@@ -118,6 +118,31 @@ class LocalFlowTests(unittest.IsolatedAsyncioTestCase):
                     status, raw = await request(prefix + "/capacity")
                     self.assertEqual(status, 200)
                     self.assertTrue(any(r["number"] == "+14155550100" for r in json.loads(raw)["routes"]))
+                    agent_body = {
+                        "name": "Tamil Attendance Manager",
+                        "connection_type": "telephony", "call_direction": "outbound",
+                        "outbound_number_id": number["id"],
+                        "stt_provider": "sherpa", "stt_model": "indicconformer-ta-ctc-int8",
+                        "tts_provider": "chiefvoice", "tts_model": "chiefvoice-indic-onnx-v1",
+                        "tts_voice": "female", "llm_provider": "gcp", "llm_model": "gemini-3.5-flash-lite",
+                        "languages": ["Tamil"], "language": "Tamil",
+                        "live_prompt": "தமிழில் மட்டும் பேசுங்கள்.", "post_call_enabled": False,
+                        "post_call_prompt": "சுருக்கமாக பதிவு செய்யுங்கள்.",
+                        "post_call_provider": "gcp", "post_call_model": "gemini-3.5-flash-lite",
+                        "criteria": [], "output_schema": {"type": "object", "properties": {}},
+                    }
+                    status, raw = await request(prefix + "/agents", "POST", agent_body)
+                    self.assertEqual(status, 200, raw)
+                    attendance_agent_id = json.loads(raw)["id"]
+                    status, _ = await request(prefix + "/direct-sessions", "POST", {
+                        "channel": "web", "recording": "off", "agent_id": attendance_agent_id,
+                    })
+                    self.assertEqual(status, 422)
+                    status, raw = await request(prefix + "/direct-sessions", "POST", {
+                        "channel": "web", "recording": "off", "agent_id": attendance_agent_id,
+                        "test_mode": True,
+                    })
+                    self.assertEqual(status, 200, raw)
                     status, raw = await request(prefix + "/direct-sessions", "POST",
                                                 {"channel": "web", "recording": "platform"})
                     self.assertEqual(status, 200, raw)

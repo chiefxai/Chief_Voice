@@ -445,6 +445,11 @@ body::before {
 .studio-visual { background: radial-gradient(circle, rgba(139, 92, 246, .22), rgba(139, 92, 246, .04) 68%); }
 .studio-orb { color: #171126; background: linear-gradient(145deg, #c4b5fd, #8765e4); box-shadow: 0 0 38px rgba(139, 92, 246, .26); }
 .is-live .studio-orb { outline-color: #c4b5fd; }
+.agent-test-modes { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin: 7px 0 16px; }
+.agent-test-modes .MuiButton-root { min-width: 180px; }
+.studio > .MuiTextField-root { width: min(100%, 420px); }
+.studio > .MuiAlert-root { width: min(100%, 560px); text-align: left; }
+.studio > .MuiFormControlLabel-root { margin: 2px 0 12px; }
 .footer { color: #80798f; }
 .incoming-banner { color: #d4ffef; border-color: rgba(94, 217, 184, .25); background: rgba(43, 139, 111, .12); }
 .incoming-icon { color: #70e1c4; background: rgba(94, 217, 184, .13); }
