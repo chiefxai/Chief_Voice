@@ -21,6 +21,7 @@ from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
 from .contracts import (
+    BYTES_PER_MS,
     AgentAudio, AgentDone, AgentStarted, CallerStarted, EndCallRequested, ProtocolError, TranscriptFinal,
 )
 from .speech_adapters import stt_adapter, synthesize_with_text_recovery, tts_adapter
@@ -31,10 +32,9 @@ from .stage_providers import (
 )
 
 
-_TURN_SILENCE_MS = 800
+_TURN_SILENCE_MS = 640
+_STT_TAIL_MS = 160
 _NO_INPUT_TIMEOUT_MS = 5_000
-_AUDIO_FRAME_MS = 20
-_SILENCE_FRAMES = _TURN_SILENCE_MS // _AUDIO_FRAME_MS
 _NO_INPUT_TIMEOUT_SECONDS = _NO_INPUT_TIMEOUT_MS / 1_000
 _NO_INPUT_MAX_REMINDERS = 3
 _PRE_ROLL_FRAMES = 10
@@ -243,7 +243,7 @@ class ManagedRealtimeRuntime:
         self.pending_audio: deque[tuple[str, bytes]] = deque()
         self.pending_response_id: str | None = None
         self.segment = bytearray()
-        self.silence_frames = 0
+        self.silence_bytes = 0
         self.segment_frames = 0
         self.messages: list[dict[str, str]] = []
         self.empty_transcript_turns = 0
@@ -287,7 +287,8 @@ class ManagedRealtimeRuntime:
         speech_instructions = (
             f"\n\nSpeech output compatibility: the selected TTS model accepts {language_names}. "
             "Use only those languages and their native writing systems in spoken replies. "
-            "Do not use a language or writing system that is outside this list."
+            "Write names and borrowed words phonetically in an accepted script when needed. "
+            "For routine turns, give one short acknowledgment or question and pause for the caller."
         )
         tool_instructions = (
             "\n\nCall the end_call tool only when the caller clearly wants to end the conversation, "
@@ -360,18 +361,24 @@ class ManagedRealtimeRuntime:
                              **self._pcm_metrics(onset_pcm))
             self._interrupt_response()
             self._emit(CallerStarted())
-            self.silence_frames = 0
+            self.silence_bytes = 0
         else:
             self.segment.extend(pcm)
             self.segment_frames += 1
             if voiced:
-                self.silence_frames = 0
+                self.silence_bytes = 0
             else:
-                self.silence_frames += 1
-        if self.segment and (self.silence_frames >= _SILENCE_FRAMES or self.segment_frames >= _MAX_UTTERANCE_FRAMES):
-            utterance = bytes(self.segment)
+                self.silence_bytes += len(pcm)
+        if self.segment and (
+            self.silence_bytes >= _TURN_SILENCE_MS * BYTES_PER_MS or self.segment_frames >= _MAX_UTTERANCE_FRAMES
+        ):
+            # The silence used to detect the turn end need not all go through
+            # the recognizer. Keep a short tail for quiet final sounds.
+            trimmed_bytes = max(0, self.silence_bytes - _STT_TAIL_MS * BYTES_PER_MS)
+            end = len(self.segment) - trimmed_bytes
+            utterance = bytes(self.segment[:end])
             self.segment.clear()
-            self.silence_frames = self.segment_frames = 0
+            self.silence_bytes = self.segment_frames = 0
             self.pre_roll.clear()
             self._emit_event("speech_segment_queued", input_duration_ms=round(len(utterance) / 48),
                              vad_threshold=_VAD_RMS_THRESHOLD, **self._pcm_metrics(utterance))
@@ -624,18 +631,23 @@ class ManagedRealtimeRuntime:
             self._emit_usage("tts", tts_provider, tts_model, "characters_1000", len(text[:1800]) / 1000)
             if generation != self.response_generation or self.closing:
                 return
+            processing_started = time.perf_counter()
+            audio, applied_gain, source_audio_metrics, output_metrics = await asyncio.to_thread(
+                self._prepare_tts_audio, audio,
+            )
+            if generation != self.response_generation or self.closing:
+                return
             if add_to_history:
                 self.messages.append({"role": "assistant", "content": text})
                 self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]
             self._emit(TranscriptFinal(str(uuid.uuid4()), "assistant", text, response_id=response_id))
-            source_audio_metrics = self._pcm_metrics(audio)
-            audio, applied_gain = self._normalize_tts_audio(audio, source_audio_metrics)
             self._emit_event("tts_audio_quality", stage="tts.audio_output", provider=tts_provider,
                              model=tts_model, response_id=response_id,
+                             duration_ms=round((time.perf_counter() - processing_started) * 1_000),
                              audio_duration_ms=round(len(audio) / 48), applied_gain=round(applied_gain, 3),
                              source_audio_rms=source_audio_metrics["audio_rms"],
                              source_audio_peak=source_audio_metrics["audio_peak"],
-                             **self._pcm_metrics(audio))
+                             **output_metrics)
             self._emit(AgentStarted(response_id))
             self.pending_response_id = response_id
             for offset in range(0, len(audio), _TTS_FRAME_BYTES):
@@ -696,12 +708,12 @@ class ManagedRealtimeRuntime:
 
     @staticmethod
     def _pcm_rms(pcm: bytes) -> float:
-        samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
+        samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
         return math.sqrt(sum(sample * sample for sample in samples) / len(samples)) if samples else 0.0
 
     @staticmethod
     def _pcm_metrics(pcm: bytes) -> dict[str, int | float]:
-        samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
+        samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
         if not samples:
             return {"audio_sample_count": 0, "audio_rms": 0.0, "audio_peak": 0, "audio_clip_samples": 0}
         return {
@@ -710,6 +722,12 @@ class ManagedRealtimeRuntime:
             "audio_peak": max(abs(sample) for sample in samples),
             "audio_clip_samples": sum(abs(sample) >= 32760 for sample in samples),
         }
+
+    @classmethod
+    def _prepare_tts_audio(cls, pcm: bytes) -> tuple[bytes, float, dict[str, int | float], dict[str, int | float]]:
+        source_metrics = cls._pcm_metrics(pcm)
+        audio, gain = cls._normalize_tts_audio(pcm, source_metrics)
+        return audio, gain, source_metrics, source_metrics if audio is pcm else cls._pcm_metrics(audio)
 
     @staticmethod
     def _normalize_tts_audio(pcm: bytes, metrics: dict[str, int | float]) -> tuple[bytes, float]:
@@ -721,10 +739,11 @@ class ManagedRealtimeRuntime:
         gain = min(_TTS_MAX_GAIN, _TTS_TARGET_RMS / rms, _TTS_PEAK_LIMIT / peak)
         if abs(gain - 1.0) < 0.001:
             return pcm, 1.0
-        samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
+        samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+        # The gain cap above guarantees that every rounded sample fits.
         normalized = struct.pack(
-            "<" + "h" * len(samples),
-            *(max(-_TTS_PEAK_LIMIT, min(_TTS_PEAK_LIMIT, round(sample * gain))) for sample in samples),
+            f"<{len(samples)}h",
+            *(round(sample * gain) for sample in samples),
         )
         return normalized, gain
 
