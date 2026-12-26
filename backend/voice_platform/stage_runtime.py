@@ -28,7 +28,7 @@ from websockets.exceptions import ConnectionClosed
 from .contracts import AgentAudio, AgentDone, AgentStarted, CallerStarted, ProtocolError, TranscriptFinal
 
 
-_SILENCE_FRAMES = 26  # about 520 ms at 20 ms per frame
+_SILENCE_FRAMES = 36  # 720 ms at 20 ms per frame; tolerate natural speech pauses
 _PRE_ROLL_FRAMES = 10
 _MAX_UTTERANCE_FRAMES = 750  # 15 seconds
 _FRAME_BYTES = 960  # 20 ms, mono PCM16 at 24 kHz

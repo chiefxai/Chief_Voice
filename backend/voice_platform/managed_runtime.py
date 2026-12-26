@@ -30,7 +30,9 @@ from .stage_runtime import _get_wav, _language_codes, _post_json as _speech_post
 from .tts_preview import synthesize_voice_preview
 
 
-_SILENCE_FRAMES = 26
+# Keep a caller turn open across natural pauses. At 20 ms per frame, 36 frames
+# gives Indic speech a 720 ms endpointing window instead of splitting at 520 ms.
+_SILENCE_FRAMES = 36
 _PRE_ROLL_FRAMES = 10
 _MAX_UTTERANCE_FRAMES = 750
 _TTS_FRAME_BYTES = 960
