@@ -66,7 +66,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
   const [message, setMessage] = useState('');
   const [mode, setMode] = useState<'choose' | 'web' | 'phone'>('choose');
   const [destination, setDestination] = useState('');
-  const [recording, setRecording] = useState<'' | 'off' | 'platform'>('off');
+  const [recording, setRecording] = useState<'off' | 'platform'>('off');
   const [recordingNoticeAccepted, setRecordingNoticeAccepted] = useState(false);
   const [phoneBatch, setPhoneBatch] = useState<Outbound | null>(null);
   const [muted, setMuted] = useState(false);
@@ -151,7 +151,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
 
   async function start() {
     if (mode === 'choose') return;
-    if (mode === 'web' && (!recording || (recording === 'platform' && !recordingNoticeAccepted))) return;
+    if (recording === 'platform' && !recordingNoticeAccepted) return;
     if (mode === 'phone') {
       if (!validDestination || !agent.outbound_number_id) return;
       const generation = ++startGeneration.current;
@@ -163,7 +163,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
         setMessage('Pipeline ready. Placing your test call…');
         const result = await api.post<Outbound>(customerPath + '/outbound', {
           number_id: agent.outbound_number_id, agent_id: agent.id, destinations: [validDestination],
-          mode: 'immediate', recording_mode: 'off',
+          mode: 'immediate', recording_mode: recording,
         }, { headers: { 'Idempotency-Key': crypto.randomUUID() } });
         if (generation !== startGeneration.current) {
           const job = result.data.jobs[0];
@@ -278,7 +278,23 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
           error={!!destination && !validDestination}
           helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'} />
-        <Typography className="studio-call-note" variant="caption">Carrier charges may apply. Recording is off.</Typography>
+        <TextField select label="Recording" value={recording}
+          onChange={event => { setRecording(event.target.value as 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
+          disabled={phase !== 'idle'} className="studio-recording-select">
+          <MenuItem value="off">Off</MenuItem>
+          <MenuItem value="platform">Platform recording</MenuItem>
+        </TextField>
+        <Typography className="studio-call-note" variant="caption">
+          Carrier charges may apply. Recordings are saved with the call and follow workspace retention settings.
+        </Typography>
+        {recording === 'platform' && <>
+          <Typography className="studio-call-note" variant="caption">
+            Tell the person before calling. The platform also announces that recording is on when the call connects.
+          </Typography>
+          <FormControlLabel control={<Switch checked={recordingNoticeAccepted}
+            onChange={event => setRecordingNoticeAccepted(event.target.checked)} disabled={phase !== 'idle'} />}
+            label="I have notified the person about recording" />
+        </>}
         {phase === 'connecting' ? <>
           <Typography className="studio-progress-note" variant="body2">{message || 'Preparing your call…'}</Typography>
           <Button variant="outlined" onClick={() => { startGeneration.current++; setPhase('idle'); setMessage('Call setup cancelled.'); }}>Cancel setup</Button>
@@ -286,11 +302,12 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           disabled={endingCall || !phoneJob?.provider_call_id} onClick={() => void stop()}>
           {endingCall ? 'Ending call…' : 'End call'}
         </Button> : <Button variant="contained" startIcon={<Phone size={17} />} onClick={() => void start()}
-          disabled={readOnly || !canPhoneTest || !validDestination}>Start call</Button>}
+          disabled={readOnly || !canPhoneTest || !validDestination
+            || (recording === 'platform' && !recordingNoticeAccepted)}>Start call</Button>}
         {phoneBatch && <Typography className="studio-progress-note" variant="body2">{message}</Typography>}
       </> : <>
         <TextField select label="Recording" value={recording}
-          onChange={event => { setRecording(event.target.value as '' | 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
+          onChange={event => { setRecording(event.target.value as 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
           disabled={phase !== 'idle'} className="studio-recording-select">
           <MenuItem value="off">Off</MenuItem>
           <MenuItem value="platform">Platform recording</MenuItem>
@@ -316,7 +333,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           </Button>
         </div> : phase === 'connecting' ? <Button variant="outlined" onClick={() => void stop()}>Cancel</Button>
           : <Button variant="contained" startIcon={<Mic size={17} />} onClick={() => void start()}
-            disabled={readOnly || !recording || (recording === 'platform' && !recordingNoticeAccepted)}>
+            disabled={readOnly || (recording === 'platform' && !recordingNoticeAccepted)}>
             Start
           </Button>}
       </>}
