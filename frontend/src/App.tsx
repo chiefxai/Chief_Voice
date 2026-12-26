@@ -934,6 +934,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       onClick={refreshData}><RefreshCw size={16} /></IconButton></div>
     <div className="mobile-workspace-switcher"><WorkspaceSwitcher compact /></div>
     <div className="top-meta">
+      {page === 'Agents' && agentPageMode === 'detail' && <div id="agent-detail-header-actions" className="agent-detail-header-actions" />}
       {featureEnabled('copilot') && <Tooltip title="Copilot" arrow><IconButton className="copilot-launcher"
         aria-label="Open Copilot" onClick={() => setCopilotOpen(true)}><Sparkles size={18} /></IconButton></Tooltip>}
       {canWrite && page === 'Agents' && agentPageMode === 'list' && <Button className="agent-header-create" variant="contained" size="small" aria-label="Create agent"

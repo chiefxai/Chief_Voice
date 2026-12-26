@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, Menu as MuiMenu,
+  Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, Menu as MuiMenu, Skeleton,
   InputAdornment, MenuItem, Paper, Stack, TablePagination, TextField, Typography,
 } from '@mui/material';
 import { ArrowLeft, Check, Eye, Filter, MoreVertical, Pencil, Phone, Plus, Search, ShieldCheck, Trash2, Workflow } from 'lucide-react';
@@ -214,6 +214,8 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
   const lastTablePage = Math.max(0, Math.ceil(filtered.length / tableLimit) - 1);
   const visibleTablePage = Math.min(tablePage, lastTablePage);
   const visibleNumbers = filtered.slice(visibleTablePage * tableLimit, visibleTablePage * tableLimit + tableLimit);
+  const providerInventoryLoading = telephonyProfiles.some((profile, index) =>
+    Boolean(profile.account_id && providerNumberQueries[index]?.isFetching));
   useEffect(() => {
     setTablePage(0);
   }, [search, view, selectedProfile?.id]);
@@ -371,8 +373,6 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
       {query.data.accounts.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>
         Connect a telephony provider before adding phone numbers.
       </Alert>}
-      {telephonyProfiles.some((profile, index) => profile.account_id && providerNumberQueries[index]?.isFetching) &&
-        <LoadingState className="phone-number-inventory-loading" label="Fetching phone numbers from connected providers…" variant="compact" />}
       {providerNumberQueries.some(result => result.isError) && <Alert severity="warning" sx={{ mb: 1.5 }}
         action={<Button size="small" onClick={() => providerNumberQueries.forEach(result => { void result.refetch(); })}>
           Retry
@@ -380,7 +380,7 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
         Some provider phone numbers could not be loaded. Your saved routing settings are still available.
       </Alert>}
       <div className="table-frame table-frame-data phone-number-table-frame">
-        <div className="phone-number-table-scroll">
+        <div className="phone-number-table-scroll" aria-busy={providerInventoryLoading}>
           <ResizableTable id="phone-numbers" className="phone-number-table" minWidth={880} columns={[
             { id: 'number', label: 'Number', width: 140, minWidth: 110 },
             { id: 'provider-account', label: 'Provider account', width: 150, minWidth: 120 },
@@ -409,8 +409,17 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
                   setEditor('new');
                 }}>Configure</Button>}</td>
             </tr>;
-          })}</tbody></ResizableTable>
-        {filtered.length === 0 && <div className="phone-number-empty">
+          })}{providerInventoryLoading && Array.from({ length: visibleNumbers.length ? 2 : 4 }, (_, row) =>
+            <tr key={`phone-number-loading-${row}`} className="phone-number-loading-row" aria-hidden="true">
+              <td><Skeleton variant="text" width="72%" /></td>
+              <td><Skeleton variant="text" width="82%" /><Skeleton variant="text" width="58%" /></td>
+              <td><Skeleton variant="rounded" width={82} height={22} /></td>
+              <td><Skeleton variant="text" width="75%" /></td>
+              <td><Skeleton variant="text" width="86%" /></td>
+              <td><Skeleton variant="text" width="30%" /></td>
+              <td><Skeleton variant="circular" width={24} height={24} /></td>
+            </tr>)}</tbody></ResizableTable>
+        {filtered.length === 0 && !providerInventoryLoading && <div className="phone-number-empty">
           <span className="phone-number-empty-icon"><Phone size={20} /></span>
           <Typography fontWeight={650}>{connectionNumbers.length ? 'No matching phone numbers' :
             providerNumberQueries.some(result => result.isError) ? 'Provider numbers could not be loaded' : 'No phone numbers yet'}</Typography>

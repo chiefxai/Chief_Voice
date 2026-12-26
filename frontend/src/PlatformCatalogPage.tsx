@@ -200,6 +200,23 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
           </details>;
         })}
       </section>}
+      {category === 'STT' && <section className="platform-tts-registry">
+        <div className="platform-tts-registry-heading"><strong>Speech language registry</strong>
+          <span>Shared with agent creation and runtime validation</span></div>
+        {provider.models.map(model => {
+          const languages = provider.language_catalog?.[model] || [];
+          return <details className="platform-tts-model-registry" key={model}>
+            <summary><span>{stageModelLabel(provider.id, model)}</span><span>{languages.length} languages</span></summary>
+            <div className="platform-tts-registry-languages">
+              <span>Supported languages</span>
+              {languages.map(language => <Chip key={language.code} size="small" label={language.label} />)}
+            </div>
+            {!languages.length && <span className="platform-tts-registry-empty">
+              No model language capabilities are registered. Managed agents cannot use this model until they are added.
+            </span>}
+          </details>;
+        })}
+      </section>}
       {stage && credentialFields.length > 0 && <>
         <Dialog open={credentialsOpen} onClose={() => !saveCredentials.isPending && setCredentialsOpen(false)} fullWidth maxWidth="sm">
           <DialogTitle>{credentialStatus?.configured ? 'Update' : 'Add'} {provider.label} credentials</DialogTitle>
