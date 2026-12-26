@@ -24,6 +24,7 @@ from .telephony_providers import (
 
 
 PCM_RATE = 24_000
+VOBIZ_PLAYBACK_RATE = 16_000
 LINEAR_PCM = "audio/x-l16"
 MULAW = "audio/x-mulaw"
 INPUT_FORMATS = {(LINEAR_PCM, 8000), (LINEAR_PCM, 16_000), (MULAW, 8000)}
@@ -254,6 +255,25 @@ def _decode_mulaw(code: int) -> int:
 MULAW_SAMPLES = tuple(_decode_mulaw(code) for code in range(256))
 
 
+def _resample_linear_pcm16le(pcm: bytes, source_rate: int, target_rate: int) -> bytes:
+    """Resample internal mono PCM16LE at the Vobiz playback boundary."""
+    if len(pcm) % 2 or source_rate <= 0 or target_rate <= 0:
+        raise ProtocolError("vobiz_invalid_playback_frame_size")
+    if source_rate == target_rate or not pcm:
+        return pcm
+
+    samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+    output_count = len(samples) * target_rate // source_rate
+    output: list[int] = []
+    for output_index in range(output_count):
+        position, fraction = divmod(output_index * source_rate, target_rate)
+        left = samples[min(position, len(samples) - 1)]
+        right = samples[min(position + 1, len(samples) - 1)]
+        value = left + round((right - left) * fraction / target_rate)
+        output.append(max(-32768, min(32767, value)))
+    return struct.pack(f"<{len(output)}h", *output)
+
+
 class _InputAudio:
     """Convert Vobiz source audio to signed little endian PCM at 24 kHz."""
 
@@ -354,13 +374,15 @@ class VobizMedia:
     async def send_audio(self, pcm: bytes) -> None:
         if not pcm or len(pcm) % 2:
             raise ProtocolError("vobiz_invalid_playback_frame_size")
-        # Vobiz inbound L16 is big endian. Playback L16 is little endian.
+        # Keep 24 kHz PCM inside the app, then send the phone-facing stream at
+        # Vobiz's widely supported 16 kHz L16 rate.
+        playback_pcm = _resample_linear_pcm16le(pcm, PCM_RATE, VOBIZ_PLAYBACK_RATE)
         await self._send(
             "playAudio",
             media={
                 "contentType": LINEAR_PCM,
-                "sampleRate": PCM_RATE,
-                "payload": base64.b64encode(pcm).decode("ascii"),
+                "sampleRate": VOBIZ_PLAYBACK_RATE,
+                "payload": base64.b64encode(playback_pcm).decode("ascii"),
             },
         )
 
