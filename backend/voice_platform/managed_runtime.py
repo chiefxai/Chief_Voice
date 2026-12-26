@@ -30,10 +30,11 @@ from .stage_runtime import _get_wav, _language_codes, _post_json as _speech_post
 from .tts_preview import synthesize_voice_preview
 
 
-_TURN_SILENCE_MS = 5_000
+_TURN_SILENCE_MS = 800
+_NO_INPUT_TIMEOUT_MS = 5_000
 _AUDIO_FRAME_MS = 20
 _SILENCE_FRAMES = _TURN_SILENCE_MS // _AUDIO_FRAME_MS
-_NO_INPUT_TIMEOUT_SECONDS = _TURN_SILENCE_MS / 1_000
+_NO_INPUT_TIMEOUT_SECONDS = _NO_INPUT_TIMEOUT_MS / 1_000
 _NO_INPUT_MAX_REMINDERS = 3
 _PRE_ROLL_FRAMES = 10
 _MAX_UTTERANCE_FRAMES = 750
@@ -477,7 +478,7 @@ class ManagedRealtimeRuntime:
             end_call = self.no_input_reminders > _NO_INPUT_MAX_REMINDERS
             self._emit_event(
                 "runtime_turn_recovery", reason="no_caller_audio", attempt=self.no_input_reminders,
-                recovery="end_call" if end_call else "ask_repeat", timeout_ms=_TURN_SILENCE_MS,
+                recovery="end_call" if end_call else "ask_repeat", timeout_ms=_NO_INPUT_TIMEOUT_MS,
             )
             instruction = (
                 "The caller remained silent for five seconds after three reminders. In the current "
