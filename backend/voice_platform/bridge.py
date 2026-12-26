@@ -38,7 +38,8 @@ _SAFE_LOG_FIELDS = {
     "codec", "sample_rate", "channel", "field", "failure", "storage", "outcome",
     "response_id", "active_response_count", "input_duration_ms", "audio_duration_ms",
     "audio_rms", "audio_peak", "audio_clip_samples", "audio_sample_count", "vad_threshold",
-    "text_characters",
+    "text_characters", "input_buffer_ms", "incoming_audio_ms", "queued_audio_ms",
+    "dropped_audio_ms", "dropped_audio_frames", "queue_depth", "audio_age_ms",
 }
 _SAFE_LOG_VALUE = re.compile(r"^[A-Za-z0-9_.:/-]{1,128}$")
 
@@ -85,7 +86,7 @@ class Bridge:
         media: MediaAdapter,
         runtime: RuntimeAdapter,
         *,
-        input_buffer_ms: int = 400,
+        input_buffer_ms: int = 5_000,
         output_buffer_ms: int = 3000,
         capture: Callable[[str, bytes], None] | None = None,
         transcript: Callable[[TranscriptFinal], None] | None = None,
@@ -103,12 +104,14 @@ class Bridge:
         self.provider = provider
         self.input_limit = input_buffer_ms * BYTES_PER_MS
         self.output_limit = output_buffer_ms * BYTES_PER_MS
-        self.inbound: asyncio.Queue[tuple[bytes, float]] = asyncio.Queue(maxsize=128)
+        self.inbound: asyncio.Queue[tuple[bytes, float]] = asyncio.Queue(maxsize=512)
         self.outbound: asyncio.Queue[Outbound] = asyncio.Queue(maxsize=512)
         self.input_bytes = 0
         self.output_bytes = 0
         self.max_input_bytes = self.max_output_bytes = 0
         self.input_frames = self.output_frames = self.interruptions = 0
+        self.dropped_input_frames = 0
+        self.dropped_input_ms = 0
         self.tail = bytearray()
         self.response_id: str | None = None
         self.sent_response_id: str | None = None
@@ -199,6 +202,9 @@ class Bridge:
                 "bridge_ended",
                 reason=reason,
                 caller_frames_forwarded=self.input_frames,
+                dropped_audio_frames=self.dropped_input_frames,
+                dropped_audio_ms=self.dropped_input_ms,
+                input_buffer_ms=round(self.max_input_bytes / BYTES_PER_MS),
                 agent_frames_sent=self.output_frames,
                 interruptions=self.interruptions,
                 pending_checkpoints=len(self.checkpoints),
@@ -212,8 +218,26 @@ class Bridge:
             if isinstance(event, CallerAudio):
                 if self.capture is not None:
                     self.capture("caller", event.pcm)
-                if self.input_bytes + len(event.pcm) > self.input_limit or self.inbound.full():
-                    raise ProtocolError("caller_audio_buffer_overflow")
+                incoming_ms = max(1, round(len(event.pcm) / BYTES_PER_MS))
+                if len(event.pcm) > self.input_limit:
+                    self._log_dropped_input(len(event.pcm), 1, reason="frame_over_capacity",
+                                            incoming_audio_ms=incoming_ms)
+                    continue
+                dropped_frames = 0
+                dropped_bytes = 0
+                while self.input_bytes + len(event.pcm) > self.input_limit or self.inbound.full():
+                    try:
+                        stale_pcm, _ = self.inbound.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                    self.input_bytes -= len(stale_pcm)
+                    dropped_frames += 1
+                    dropped_bytes += len(stale_pcm)
+                if dropped_frames:
+                    self._log_dropped_input(
+                        dropped_bytes, dropped_frames, reason="buffer_capacity",
+                        incoming_audio_ms=incoming_ms,
+                    )
                 self.input_bytes += len(event.pcm)
                 self.max_input_bytes = max(self.max_input_bytes, self.input_bytes)
                 self.inbound.put_nowait((event.pcm, self.clock()))
@@ -241,16 +265,39 @@ class Bridge:
     async def _forward_caller(self) -> None:
         while True:
             pcm, queued_at = await self.inbound.get()
-            if (self.clock() - queued_at) * 1000 > self.input_limit / BYTES_PER_MS:
-                raise ProtocolError("caller_audio_too_old")
+            self.input_bytes -= len(pcm)
+            audio_age_ms = round((self.clock() - queued_at) * 1000)
+            if audio_age_ms > self.input_limit / BYTES_PER_MS:
+                self._log_dropped_input(len(pcm), 1, reason="stale_frame", audio_age_ms=audio_age_ms)
+                continue
             async with asyncio.timeout(1):
                 await self.runtime.send_audio(pcm)
-            self.input_bytes -= len(pcm)
             self.input_frames += 1
             if self.input_frames == 1:
                 self.event("first_caller_audio_forwarded")
                 observe("voice.media.first_audio.duration", max(0, (self.clock() - self.started_at) * 1000),
                         attributes={"voice.channel": self.channel, "voice.audio.direction": "caller_to_agent"})
+
+    def _log_dropped_input(self, dropped_bytes: int, dropped_frames: int, *, reason: str,
+                           incoming_audio_ms: int | None = None, audio_age_ms: int | None = None) -> None:
+        dropped_ms = max(1, round(dropped_bytes / BYTES_PER_MS))
+        self.dropped_input_frames += dropped_frames
+        self.dropped_input_ms += dropped_ms
+        fields: dict[str, object] = {
+            "reason": reason,
+            "dropped_audio_frames": dropped_frames,
+            "dropped_audio_ms": dropped_ms,
+            "queued_audio_ms": round(self.input_bytes / BYTES_PER_MS),
+            "queue_depth": self.inbound.qsize(),
+        }
+        if incoming_audio_ms is not None:
+            fields["incoming_audio_ms"] = incoming_audio_ms
+        if audio_age_ms is not None:
+            fields["audio_age_ms"] = audio_age_ms
+        self.event("caller_audio_buffer_recovered", **fields)
+        count("voice.bridge.input_audio.dropped_frames", dropped_frames, attributes={
+            "voice.channel": self.channel, "voice.provider": self.provider,
+        })
 
     async def _read_agent(self) -> None:
         while True:
