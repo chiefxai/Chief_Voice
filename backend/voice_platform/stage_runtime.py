@@ -15,18 +15,16 @@ import json
 import math
 import struct
 import uuid
-import wave
 from collections.abc import Callable
-from io import BytesIO
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
-
-from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.oauth2.id_token import fetch_id_token
 from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed
 
 from .contracts import AgentAudio, AgentDone, AgentStarted, CallerStarted, ProtocolError, TranscriptFinal
+from .speech_adapters import stt_adapter, synthesize_with_text_recovery, tts_adapter
+from .stage_providers import (
+    agent_model_languages, language_codes, select_tts_language, stage_model_languages,
+    tts_recovery_text, unsupported_text_scripts,
+)
 
 
 _SILENCE_FRAMES = 40  # 800 ms at 20 ms per frame for responsive turn completion.
@@ -36,74 +34,11 @@ _FRAME_BYTES = 960  # 20 ms, mono PCM16 at 24 kHz
 _TTS_FRAME_BYTES = 960
 
 
-def _safe_url(base: str, path: str) -> str:
-    if not base.startswith("https://"):
-        raise ProtocolError("speech_service_url_unavailable")
-    return base.rstrip("/") + path
-
-
-def _post_json(url: str, body: dict, audience: str, timeout: float = 35) -> dict:
-    try:
-        token = fetch_id_token(GoogleAuthRequest(), audience)
-        request = Request(url, data=json.dumps(body, separators=(",", ":")).encode(), headers={
-            "Content-Type": "application/json", "Authorization": f"Bearer {token}",
-        }, method="POST")
-        with urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read(8_000_000))
-    except HTTPError as exc:
-        # Keep the upstream status visible in structured stage logs without
-        # recording the response body or any request credentials.
-        raise ProtocolError(f"speech_service_http_{exc.code}") from exc
-    except Exception as exc:
-        raise ProtocolError("speech_service_request_failed") from exc
-
-
-def _get_wav(url: str, body: dict, audience: str, timeout: float = 60) -> bytes:
-    try:
-        token = fetch_id_token(GoogleAuthRequest(), audience)
-        request = Request(url, data=json.dumps(body, separators=(",", ":")).encode(), headers={
-            "Content-Type": "application/json", "Authorization": f"Bearer {token}",
-        }, method="POST")
-        with urlopen(request, timeout=timeout) as response:
-            return response.read(8_000_000)
-    except HTTPError as exc:
-        raise ProtocolError(f"speech_service_http_{exc.code}") from exc
-    except Exception as exc:
-        raise ProtocolError("speech_service_request_failed") from exc
-
-
 def _pcm_rms(pcm: bytes) -> float:
     samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
     if not samples:
         return 0.0
     return math.sqrt(sum(sample * sample for sample in samples) / len(samples))
-
-
-def _language_code(value: str) -> str:
-    normalized = value.strip().lower().replace("_", "-")
-    codes = {
-        "english": "en", "hindi": "hi", "bengali": "bn", "tamil": "ta", "telugu": "te",
-        "kannada": "kn", "malayalam": "ml", "marathi": "mr", "gujarati": "gu",
-        "punjabi": "pa", "odia": "or", "oriya": "or", "assamese": "as",
-    }
-    if normalized in codes:
-        return codes[normalized]
-    code = normalized.split("-", 1)[0]
-    return code if code in set(codes.values()) else "en"
-
-
-def _language_codes(value: str | tuple[str, ...] | list[str]) -> tuple[str, ...]:
-    values = [value] if isinstance(value, str) else value
-    return tuple(dict.fromkeys(_language_code(item) for item in values if isinstance(item, str))) or ("en",)
-
-
-def _tts_language(text: str, supported: tuple[str, ...]) -> str:
-    # Prefer the matching script for the Tamil/English bilingual configuration.
-    if "ta" in supported and any("\u0b80" <= char <= "\u0bff" for char in text):
-        return "ta"
-    if "en" in supported and any(char.isascii() and char.isalpha() for char in text):
-        return "en"
-    return supported[0]
 
 
 class StageAwareRuntime:
@@ -135,9 +70,14 @@ class StageAwareRuntime:
         self.llm_model = llm_model
         self.tts_provider = tts_provider
         self.tts_voice = tts_voice
-        self.languages = _language_codes(language)
+        self.languages = language_codes(language)
+        self.tts_languages = agent_model_languages(stage_model_languages("tts", tts_provider, tts_model),
+                                                   self.languages)
+        self.stt_provider = "sherpa"
         self.use_sherpa = use_sherpa
         self.use_chiefvoice_tts = use_chiefvoice_tts
+        self.stt_adapter = stt_adapter("sherpa") if use_sherpa else None
+        self.tts_adapter = tts_adapter(tts_provider) if use_chiefvoice_tts else None
         self.on_event = on_event
         self.events: asyncio.Queue[object] = asyncio.Queue(maxsize=1024)
         self.utterances: asyncio.Queue[bytes] = asyncio.Queue(maxsize=4)
@@ -153,6 +93,15 @@ class StageAwareRuntime:
         self.duplicate_audio_events = 0
 
     async def configure(self, instructions: str) -> None:
+        if self.use_chiefvoice_tts:
+            if not self.tts_languages:
+                raise ProtocolError("runtime_tts_model_capabilities_unavailable")
+            instructions = (
+                instructions.rstrip() +
+                "\n\nSpeech output rule: use only a language and writing system accepted by the selected TTS model. "
+                "Use only the listed model languages in their native writing systems. Do not mix in an "
+                "unsupported language or writing system."
+            )
         pcm = {"type": "audio/pcm", "rate": 24000}
         modalities = ["text"] if self.use_chiefvoice_tts else ["audio"]
         await self.socket.send(json.dumps({
@@ -225,19 +174,17 @@ class StageAwareRuntime:
             pcm = await self.utterances.get()
             try:
                 if self.on_event:
-                    self.on_event("runtime_stage", stage="sherpa.transcribe", provider="sherpa",
+                    self.on_event("runtime_stage", stage=f"{self.stt_provider}.transcribe", provider=self.stt_provider,
                                   model=self.stt_model)
-                result = await asyncio.to_thread(
-                    _post_json,
-                    _safe_url(self.stt_url, "/api/transcribe"),
-                    {"model": self.stt_model, "sample_rate": 24000,
-                     "encoding": "pcm_s16le", "audio_base64": base64.b64encode(pcm).decode("ascii")},
-                    self.stt_url,
+                if self.stt_adapter is None:
+                    raise ProtocolError("runtime_stt_adapter_unavailable")
+                text = await asyncio.to_thread(
+                    self.stt_adapter.transcribe, pcm=pcm, model=self.stt_model,
+                    service_url=self.stt_url, credentials={},
                 )
                 if self.on_event:
-                    self.on_event("runtime_usage", category="stt", provider="sherpa", model=self.stt_model,
+                    self.on_event("runtime_usage", category="stt", provider=self.stt_provider, model=self.stt_model,
                                   metric="audio_minute", quantity=len(pcm) / 2_880_000)
-                text = result.get("text") if isinstance(result, dict) else None
                 if not isinstance(text, str) or not text.strip():
                     continue
                 self.events.put_nowait(TranscriptFinal(str(uuid.uuid4()), "caller", text.strip()))
@@ -335,29 +282,48 @@ class StageAwareRuntime:
                     text = self.text_by_response.get(response_id, "")
                 if text.strip():
                     if self.use_chiefvoice_tts:
-                        self.events.put_nowait(TranscriptFinal(
-                            str(uuid.uuid4()), "assistant", text.strip(), response_id=response_id,
-                        ))
-                        if self.on_event:
-                            self.on_event("runtime_stage", stage="chiefvoice.synthesize", provider="chiefvoice",
-                                          model=self.tts_model)
-                        audio = await asyncio.to_thread(
-                            _get_wav, _safe_url(self.tts_url, "/api/tts"),
-                            {"model": self.tts_model, "text": text.strip()[:1000],
-                             "language": _tts_language(text, self.languages),
-                             "voice": self.tts_voice, "speed": 1.0}, self.tts_url,
+                        if self.tts_adapter is None:
+                            raise ProtocolError("runtime_tts_adapter_unavailable")
+                        if not self.tts_languages:
+                            raise ProtocolError("runtime_tts_model_capabilities_unavailable")
+                        spoken_text = text.strip()
+                        if unsupported_text_scripts(spoken_text, self.tts_languages):
+                            spoken_text = tts_recovery_text(self.tts_languages) or ""
+                            if not spoken_text:
+                                raise ProtocolError("runtime_tts_output_language_unsupported")
+                            if self.on_event:
+                                self.on_event("runtime_tts_language_recovery", provider=self.tts_provider,
+                                              model=self.tts_model, outcome="fallback")
+                        async def synthesize_candidate(candidate: str) -> bytes:
+                            if self.on_event:
+                                self.on_event(
+                                    "runtime_stage", stage=f"{self.tts_provider}.synthesize",
+                                    provider=self.tts_provider, model=self.tts_model,
+                                )
+                            return await asyncio.to_thread(
+                                self.tts_adapter.synthesize, text=candidate[:1000], model=self.tts_model,
+                                language=select_tts_language(candidate, self.tts_languages), voice=self.tts_voice,
+                                service_url=self.tts_url, credentials={},
+                            )
+
+                        def report_tts_recovery() -> None:
+                            if self.on_event:
+                                self.on_event(
+                                    "runtime_tts_provider_recovery", provider=self.tts_provider,
+                                    model=self.tts_model, cause="provider_rejected_text", outcome="fallback",
+                                )
+
+                        pcm, spoken_text, _ = await synthesize_with_text_recovery(
+                            spoken_text[:1000], tts_recovery_text(self.tts_languages),
+                            synthesize_candidate, on_recovery=report_tts_recovery,
                         )
                         if self.on_event:
-                            self.on_event("runtime_usage", category="tts", provider="chiefvoice",
+                            self.on_event("runtime_usage", category="tts", provider=self.tts_provider,
                                           model=self.tts_model, metric="characters_1000",
-                                          quantity=len(text.strip()[:1000]) / 1000)
-                        try:
-                            with wave.open(BytesIO(audio), "rb") as wav:
-                                if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != 24000:
-                                    raise ProtocolError("tts_audio_format_unsupported")
-                                pcm = wav.readframes(wav.getnframes())
-                        except (wave.Error, EOFError) as exc:
-                            raise ProtocolError("tts_audio_format_unsupported") from exc
+                                          quantity=len(spoken_text[:1000]) / 1000)
+                        self.events.put_nowait(TranscriptFinal(
+                            str(uuid.uuid4()), "assistant", spoken_text, response_id=response_id,
+                        ))
                         for offset in range(0, len(pcm), _TTS_FRAME_BYTES):
                             frame = pcm[offset:offset + _TTS_FRAME_BYTES]
                             if len(frame) < _TTS_FRAME_BYTES:
@@ -365,7 +331,7 @@ class StageAwareRuntime:
                             self.pending_audio.append((response_id, frame))
                     else:
                         self._emit_tts_usage(response_id, text)
-                    self.text_by_response[response_id] = text.strip()
+                    self.text_by_response[response_id] = spoken_text if self.use_chiefvoice_tts else text.strip()
                 continue
             if kind == "response.output_audio.delta" and not self.use_chiefvoice_tts:
                 response_id = event.get("response_id")

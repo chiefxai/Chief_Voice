@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 from collections import deque
 from dataclasses import dataclass
-import io
 import json
 import math
 import os
 import struct
 import time
 import uuid
-import wave
 from collections.abc import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -26,8 +23,12 @@ from google.oauth2 import service_account
 from .contracts import (
     AgentAudio, AgentDone, AgentStarted, CallerStarted, EndCallRequested, ProtocolError, TranscriptFinal,
 )
-from .stage_runtime import _get_wav, _language_codes, _post_json as _speech_post_json, _safe_url, _tts_language
-from .tts_preview import synthesize_voice_preview
+from .speech_adapters import stt_adapter, synthesize_with_text_recovery, tts_adapter
+from .stage_providers import (
+    agent_model_languages, language_codes, language_label, select_tts_language,
+    stage_model_languages, tts_recovery_text,
+    unsupported_agent_languages, unsupported_text_scripts,
+)
 
 
 _TURN_SILENCE_MS = 800
@@ -216,15 +217,25 @@ class ManagedRealtimeRuntime:
     configure_timeout_seconds = 105
 
     def __init__(self, *, profile: dict, llm_credentials: dict[str, str],
-                 tts_credentials: dict[str, str],
+                 stt_credentials: dict[str, str], tts_credentials: dict[str, str],
                  stt_url: str, tts_url: str, on_event: Callable[..., None] | None = None) -> None:
         self.profile = profile
         self.llm_credentials = llm_credentials
+        self.stt_credentials = stt_credentials
         self.tts_credentials = tts_credentials
         self.stt_url = stt_url
         self.tts_url = tts_url
         self.on_event = on_event
-        self.languages = _language_codes(profile.get("languages") or profile.get("language") or "en")
+        self.languages = language_codes(profile.get("languages") or profile.get("language") or "en")
+        self.stt_provider = str(profile.get("stt_provider") or "sherpa").lower()
+        self.tts_provider = str(profile.get("tts_provider") or "chiefvoice").lower()
+        self.stt_model = str(profile.get("stt_model") or "indicconformer-ta-ctc-int8")
+        self.tts_model = str(profile.get("tts_model") or "chiefvoice-indic-onnx-v1")
+        self.stt_adapter = None
+        self.tts_adapter = None
+        self.stt_model_languages = stage_model_languages("stt", self.stt_provider, self.stt_model)
+        self.tts_model_languages = stage_model_languages("tts", self.tts_provider, self.tts_model)
+        self.tts_languages = agent_model_languages(self.tts_model_languages, self.languages)
         self.events: asyncio.Queue[object] = asyncio.Queue(maxsize=2048)
         self.utterances: asyncio.Queue[bytes] = asyncio.Queue(maxsize=4)
         self.pre_roll: deque[bytes] = deque(maxlen=_PRE_ROLL_FRAMES)
@@ -247,25 +258,43 @@ class ManagedRealtimeRuntime:
         self.no_input_reminders = 0
 
     async def configure(self, instructions: str) -> None:
-        stt_provider = str(self.profile.get("stt_provider") or "sherpa").lower()
         llm_provider = str(self.profile.get("llm_provider") or "gcp").lower()
-        tts_provider = str(self.profile.get("tts_provider") or "chiefvoice").lower()
-        if stt_provider != "sherpa":
-            raise ProtocolError("runtime_stt_provider_unsupported")
         if llm_provider not in {"gcp", "sarvam"}:
             raise ProtocolError("runtime_llm_provider_unsupported")
-        if tts_provider not in {"chiefvoice", "gcp", "sarvam"}:
-            raise ProtocolError("runtime_tts_provider_unsupported")
+        self.stt_adapter = stt_adapter(self.stt_provider)
+        self.tts_adapter = tts_adapter(self.tts_provider)
+        if self.stt_model_languages is None:
+            raise ProtocolError("runtime_stt_model_capabilities_unavailable")
+        if self.tts_model_languages is None:
+            raise ProtocolError("runtime_tts_model_capabilities_unavailable")
+        unsupported_stt = unsupported_agent_languages(
+            "stt", self.stt_provider, self.stt_model, self.profile.get("languages") or [self.profile.get("language", "")],
+        )
+        unsupported_tts = unsupported_agent_languages(
+            "tts", self.tts_provider, self.tts_model, self.profile.get("languages") or [self.profile.get("language", "")],
+        )
+        if unsupported_stt:
+            raise ProtocolError("runtime_stt_model_language_mismatch")
+        if unsupported_tts:
+            raise ProtocolError("runtime_tts_model_language_mismatch")
+        if not self.tts_languages:
+            raise ProtocolError("runtime_tts_agent_language_unsupported")
         if not self.stt_url:
             raise ProtocolError("speech_service_url_unavailable")
         if llm_provider == "sarvam" and not self.llm_credentials.get("api_key"):
             raise ProtocolError("runtime_llm_credentials_unavailable")
+        language_names = ", ".join(language_label(code) for code in self.tts_languages)
+        speech_instructions = (
+            f"\n\nSpeech output compatibility: the selected TTS model accepts {language_names}. "
+            "Use only those languages and their native writing systems in spoken replies. "
+            "Do not use a language or writing system that is outside this list."
+        )
         tool_instructions = (
             "\n\nCall the end_call tool only when the caller clearly wants to end the conversation, "
             "or the task is fully complete and you have a brief final goodbye ready. The tool speaks "
             "its farewell_text before disconnecting. Never call it to wait, pause, or ask another question."
         )
-        self.messages = [{"role": "system", "content": instructions.strip() + tool_instructions}]
+        self.messages = [{"role": "system", "content": instructions.strip() + speech_instructions + tool_instructions}]
         self.worker = asyncio.create_task(self._transcribe_worker())
         self.startup_ready = asyncio.get_running_loop().create_future()
         stt_warmup = asyncio.create_task(self._warm_stt())
@@ -286,20 +315,20 @@ class ManagedRealtimeRuntime:
             raise
 
     async def _warm_stt(self) -> None:
-        model = str(self.profile.get("stt_model") or "indicconformer-ta-ctc-int8")
+        model = self.stt_model
         silence = bytes(24_000)  # 500 ms of mono PCM16 at 24 kHz.
+        if self.stt_adapter is None:
+            raise ProtocolError("runtime_stt_adapter_unavailable")
         result = await self._run_stage(
-            "sherpa.ready_check", "sherpa", model,
-            lambda: _speech_post_json(
-                _safe_url(self.stt_url, "/api/transcribe"),
-                {"model": model, "sample_rate": 24_000, "encoding": "pcm_s16le",
-                 "audio_base64": base64.b64encode(silence).decode("ascii")}, self.stt_url,
+            f"{self.stt_provider}.ready_check", self.stt_provider, model,
+            lambda: self.stt_adapter.transcribe(
+                pcm=silence, model=model, service_url=self.stt_url, credentials=self.stt_credentials,
             ),
             input_duration_ms=500, **self._pcm_metrics(silence),
         )
-        if not isinstance(result, dict) or result.get("model") != model:
+        if not isinstance(result, str):
             raise ProtocolError("runtime_stt_warmup_invalid_response")
-        self._emit_event("runtime_stage_result", stage="sherpa.ready_check", provider="sherpa",
+        self._emit_event("runtime_stage_result", stage=f"{self.stt_provider}.ready_check", provider=self.stt_provider,
                          model=model, outcome="ready")
 
     async def send_audio(self, pcm: bytes) -> None:
@@ -388,22 +417,22 @@ class ManagedRealtimeRuntime:
         while True:
             pcm = await self.utterances.get()
             try:
-                model = str(self.profile.get("stt_model") or "indicconformer-ta-ctc-int8")
+                model = self.stt_model
+                if self.stt_adapter is None:
+                    raise ProtocolError("runtime_stt_adapter_unavailable")
                 result = await self._run_stage(
-                    "sherpa.transcribe", "sherpa", model,
-                    lambda: _speech_post_json(
-                        _safe_url(self.stt_url, "/api/transcribe"),
-                        {"model": model, "sample_rate": 24000, "encoding": "pcm_s16le",
-                         "audio_base64": base64.b64encode(pcm).decode("ascii")}, self.stt_url,
+                    f"{self.stt_provider}.transcribe", self.stt_provider, model,
+                    lambda: self.stt_adapter.transcribe(
+                        pcm=pcm, model=model, service_url=self.stt_url, credentials=self.stt_credentials,
                     ),
                     input_duration_ms=round(len(pcm) / 48), **self._pcm_metrics(pcm),
                 )
-                self._emit_usage("stt", "sherpa", model, "audio_minute", len(pcm) / 2_880_000)
-                text = result.get("text") if isinstance(result, dict) else None
+                self._emit_usage("stt", self.stt_provider, model, "audio_minute", len(pcm) / 2_880_000)
+                text = result if isinstance(result, str) else None
                 if not isinstance(text, str) or not text.strip():
                     self.empty_transcript_turns += 1
                     final_attempt = self.empty_transcript_turns > 3
-                    self._emit_event("runtime_stage_result", stage="sherpa.transcribe", provider="sherpa",
+                    self._emit_event("runtime_stage_result", stage=f"{self.stt_provider}.transcribe", provider=self.stt_provider,
                                      model=model, outcome="empty")
                     self._emit_event(
                         "runtime_turn_recovery", reason="empty_transcript",
@@ -428,7 +457,7 @@ class ManagedRealtimeRuntime:
                     continue
                 text = text.strip()
                 self.empty_transcript_turns = 0
-                self._emit_event("runtime_stage_result", stage="sherpa.transcribe", provider="sherpa",
+                self._emit_event("runtime_stage_result", stage=f"{self.stt_provider}.transcribe", provider=self.stt_provider,
                                  model=model, outcome="recognized", text_characters=len(text))
                 self._emit(TranscriptFinal(str(uuid.uuid4()), "caller", text))
                 self.messages.append({"role": "user", "content": text})
@@ -530,33 +559,75 @@ class ManagedRealtimeRuntime:
             )
             if not isinstance(result, CompletionResult) or not result.text.strip():
                 raise ProtocolError("runtime_llm_invalid_response")
-            if result.input_tokens is not None:
-                self._emit_usage("llm", llm_provider, llm_model, "input_tokens_1m", result.input_tokens)
-            else:
-                self._emit_event("runtime_usage_unavailable", category="llm", provider=llm_provider,
-                                 model=llm_model, metric="input_tokens_1m")
-            if result.output_tokens is not None:
-                self._emit_usage("llm", llm_provider, llm_model, "output_tokens_1m", result.output_tokens)
-            else:
-                self._emit_event("runtime_usage_unavailable", category="llm", provider=llm_provider,
-                                 model=llm_model, metric="output_tokens_1m")
-            text = result.text
+            self._record_llm_usage(result, llm_provider, llm_model)
+            end_call = result.end_call
+            text = result.text.strip()
+            unsupported_scripts = unsupported_text_scripts(text, self.tts_languages)
+            if unsupported_scripts:
+                self._emit_event("runtime_tts_language_recovery", provider=self.tts_provider,
+                                 model=self.tts_model, unsupported_scripts=unsupported_scripts, attempt=1)
+                supported_names = ", ".join(language_label(code) for code in self.tts_languages)
+                recovery_messages = [
+                    *messages,
+                    {"role": "assistant", "content": text},
+                    {"role": "user", "content": (
+                        f"Rewrite your previous response with the same meaning using only {supported_names} "
+                        "and the native writing systems accepted by the selected speech voice. Do not use "
+                        "unsupported foreign-script words, romanization, or Latin-script words unless English "
+                        "is one of the accepted languages. Return only the revised spoken response."
+                    )},
+                ]
+                result = await self._run_stage(
+                    "llm.rewrite_for_tts_language", llm_provider, llm_model,
+                    lambda: complete(llm_model, recovery_messages, self.llm_credentials),
+                )
+                if not isinstance(result, CompletionResult) or not result.text.strip():
+                    raise ProtocolError("runtime_llm_invalid_response")
+                self._record_llm_usage(result, llm_provider, llm_model)
+                text = result.text.strip()
+                unsupported_scripts = unsupported_text_scripts(text, self.tts_languages)
+                if unsupported_scripts:
+                    recovery_text = tts_recovery_text(
+                        self.tts_languages, goodbye=end_call or end_call_after_response,
+                    )
+                    self._emit_event("runtime_tts_language_recovery", provider=self.tts_provider,
+                                     model=self.tts_model, unsupported_scripts=unsupported_scripts,
+                                     attempt=2, outcome="fallback" if recovery_text else "failed")
+                    if not recovery_text:
+                        raise ProtocolError("runtime_tts_output_language_unsupported")
+                    text = recovery_text
+                self._emit_event("runtime_tts_language_recovery", provider=self.tts_provider,
+                                 model=self.tts_model, attempt=1, outcome="rewritten")
             if generation != self.response_generation or self.closing:
                 return
-            if result.end_call or end_call_after_response:
+            if end_call or end_call_after_response:
                 self.end_call_response_id = response_id
-            if add_to_history:
-                self.messages.append({"role": "assistant", "content": text})
-                self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]
-            self._emit(TranscriptFinal(str(uuid.uuid4()), "assistant", text, response_id=response_id))
-            tts_provider = str(self.profile.get("tts_provider") or "chiefvoice")
-            tts_model = str(self.profile.get("tts_model") or "chiefvoice-indic-onnx-v1")
-            audio = await self._run_stage(
-                "tts.synthesize", tts_provider, tts_model, lambda: self._synthesize(text),
+            tts_provider = self.tts_provider
+            tts_model = self.tts_model
+            recovery_text = tts_recovery_text(
+                self.tts_languages, goodbye=end_call or end_call_after_response,
+            )
+
+            async def synthesize_candidate(candidate: str) -> bytes:
+                return await self._run_stage(
+                    f"{tts_provider}.synthesize", tts_provider, tts_model,
+                    lambda: self._synthesize(candidate),
+                )
+
+            def report_tts_recovery() -> None:
+                self._emit_event("runtime_tts_provider_recovery", provider=tts_provider,
+                                 model=tts_model, cause="provider_rejected_text", outcome="fallback")
+
+            audio, text, _ = await synthesize_with_text_recovery(
+                text, recovery_text, synthesize_candidate, on_recovery=report_tts_recovery,
             )
             self._emit_usage("tts", tts_provider, tts_model, "characters_1000", len(text[:1800]) / 1000)
             if generation != self.response_generation or self.closing:
                 return
+            if add_to_history:
+                self.messages.append({"role": "assistant", "content": text})
+                self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]
+            self._emit(TranscriptFinal(str(uuid.uuid4()), "assistant", text, response_id=response_id))
             source_audio_metrics = self._pcm_metrics(audio)
             audio, applied_gain = self._normalize_tts_audio(audio, source_audio_metrics)
             self._emit_event("tts_audio_quality", stage="tts.audio_output", provider=tts_provider,
@@ -604,29 +675,24 @@ class ManagedRealtimeRuntime:
             else:
                 self._emit(error)
 
+    def _record_llm_usage(self, result: CompletionResult, provider: str, model: str) -> None:
+        for metric, quantity in (("input_tokens_1m", result.input_tokens),
+                                 ("output_tokens_1m", result.output_tokens)):
+            if quantity is None:
+                self._emit_event("runtime_usage_unavailable", category="llm", provider=provider,
+                                 model=model, metric=metric)
+            else:
+                self._emit_usage("llm", provider, model, metric, quantity)
+
     def _synthesize(self, text: str) -> bytes:
-        provider = str(self.profile.get("tts_provider") or "chiefvoice").lower()
-        model = str(self.profile.get("tts_model") or "chiefvoice-indic-onnx-v1")
         voice = str(self.profile.get("tts_voice") or "female")
-        language = _tts_language(text, self.languages)
-        if provider == "chiefvoice":
-            wav_bytes = _get_wav(_safe_url(self.tts_url, "/api/tts"), {
-                "model": model, "text": text[:1800], "language": language, "voice": voice, "speed": 1.0,
-            }, self.tts_url)
-        else:
-            language_code = {"ta": "ta-IN", "en": "en-IN", "hi": "hi-IN"}.get(language, language)
-            wav_bytes = synthesize_voice_preview(provider, model, voice, text[:1800], language_code,
-                                                 self.tts_url, self.tts_credentials).content
-        try:
-            with wave.open(io.BytesIO(wav_bytes), "rb") as wav:
-                if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != 24000:
-                    raise ProtocolError("tts_audio_format_unsupported")
-                pcm = wav.readframes(wav.getnframes())
-        except (wave.Error, EOFError) as exc:
-            raise ProtocolError("tts_audio_format_unsupported") from exc
-        if not pcm or len(pcm) % 2:
-            raise ProtocolError("tts_audio_format_unsupported")
-        return pcm
+        if self.tts_adapter is None:
+            raise ProtocolError("runtime_tts_adapter_unavailable")
+        return self.tts_adapter.synthesize(
+            text=text[:1800], model=self.tts_model, voice=voice,
+            language=select_tts_language(text, self.tts_languages or ()),
+            service_url=self.tts_url, credentials=self.tts_credentials,
+        )
 
     @staticmethod
     def _pcm_rms(pcm: bytes) -> float:
