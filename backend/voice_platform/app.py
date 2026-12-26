@@ -1010,7 +1010,8 @@ async def _retrieve_recording(session_id: UUID, request: Request, customer_id: s
         path = recording_path(settings.recording_directory, str(session_id))
         if await asyncio.to_thread(path.is_file):
             log_event("recording_accessed", session_id=str(session_id), source="platform")
-            return FileResponse(path, media_type="audio/wav", filename=path.name, headers=headers)
+            return FileResponse(path, media_type="audio/wav", filename=path.name,
+                                content_disposition_type="inline", headers=headers)
     raise HTTPException(404, "Recording unavailable")
 
 

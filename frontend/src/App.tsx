@@ -718,15 +718,22 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
   const transcript = useQuery({ queryKey: ['transcript', call.session_id], queryFn: async () => (await api.get(path + '/transcript')).data });
   const analysis = useQuery({ queryKey: ['analysis', call.session_id], queryFn: async () => (await api.get(path + '/postcall')).data,
     refetchInterval: query => ['waiting', 'queued', 'running'].includes(query.state.data?.status) ? 5000 : false });
-  return <Paper className="panel form-panel" elevation={0}><div className="panel-heading"><div><div className="eyebrow">SESSION DETAIL</div><h3>{call.session_id.slice(0, 12)}</h3></div>
+  return <Paper className="panel form-panel call-detail-panel" elevation={0}><div className="panel-heading"><div><div className="eyebrow">SESSION DETAIL</div><h3>{call.session_id.slice(0, 12)}</h3></div>
     <Button onClick={close}>Close</Button></div>
     <div className="detail-grid">{[
       ['Status', <Status value={call.outcome || call.state} />], ['Channel', call.channel],
       ['Call duration', duration(call.duration_seconds)], ['Billable duration', duration(call.bill_duration_seconds)],
       ['Recording', call.recording.mode + ' · ' + call.recording.status],
     ].map(([label, value], i) => <div key={i}><small>{label}</small><strong>{value}</strong></div>)}</div>
-    {call.recording.status === 'ready' && <Button variant="outlined" component="a" href={apiUrl(path + '/recording')}
-      target="_blank" rel="noreferrer">Open recording</Button>}
+    {call.recording.status === 'ready' && <div className="call-recording-player-wrap">
+      <Typography component="label" htmlFor={`call-recording-${call.session_id}`} variant="body2" fontWeight={600}>
+        Recording playback
+      </Typography>
+      <audio id={`call-recording-${call.session_id}`} className="call-recording-player" controls preload="metadata"
+        src={apiUrl(path + '/recording')}>
+        Audio playback is not supported by this browser.
+      </audio>
+    </div>}
     <Divider sx={{ my: 3 }} />
     <Typography fontWeight={700}>Transcript</Typography>
     {transcript.isPending ? <LoadingState label="Loading transcript…" variant="inline" /> : transcript.isError ? <Typography color="text.secondary">Transcript unavailable.</Typography>
