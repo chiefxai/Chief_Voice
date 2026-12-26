@@ -2,6 +2,24 @@ import workletUrl from './capture-worklet.js?url';
 import type { Span } from '@opentelemetry/api';
 import { finishSpan, makeTraceContext, recordWebSocketConnection, startUiOperation } from './telemetry';
 
+export type VoiceWaveSpeaker = 'you' | 'agent';
+
+const WAVE_BARS = 32;
+
+function pcmWaveform(bytes: ArrayBuffer): number[] {
+  const samples = new DataView(bytes);
+  const total = Math.floor(bytes.byteLength / 2);
+  return Array.from({ length: WAVE_BARS }, (_, bar) => {
+    const start = Math.floor(bar * total / WAVE_BARS);
+    const end = Math.max(start + 1, Math.floor((bar + 1) * total / WAVE_BARS));
+    let peak = 0;
+    for (let index = start; index < Math.min(end, total); index += 1) {
+      peak = Math.max(peak, Math.abs(samples.getInt16(index * 2, true) / 32768));
+    }
+    return Math.min(1, peak * 1.35);
+  });
+}
+
 export class VoiceSession {
   private context?: AudioContext;
   private stream?: MediaStream;
@@ -17,7 +35,15 @@ export class VoiceSession {
   private pipelineReady = false;
   private traceFinished = false;
   private startGeneration = 0;
-  constructor(private onClosed: (reason?: string) => void) {}
+  private inputAnalyser?: AnalyserNode;
+  private waveformFrame = 0;
+  private lastMeterAt = 0;
+  private lastWaveformAt = 0;
+  private assistantAudioUntil = 0;
+  constructor(
+    private onClosed: (reason?: string) => void,
+    private onWaveform?: (speaker: VoiceWaveSpeaker, levels: number[]) => void,
+  ) {}
 
   async start(url: string, waitForPipelineReady = false): Promise<boolean> {
     const generation = ++this.startGeneration;
@@ -40,6 +66,10 @@ export class VoiceSession {
       await this.context.audioWorklet.addModule(workletUrl);
       if (!this.isCurrent(generation)) return false;
       const source = this.context.createMediaStreamSource(stream);
+      this.inputAnalyser = this.context.createAnalyser();
+      this.inputAnalyser.fftSize = 256;
+      source.connect(this.inputAnalyser);
+      this.monitorInput(generation);
       const capture = new AudioWorkletNode(this.context, 'voice-capture');
       const silent = this.context.createGain();
       silent.gain.value = 0;
@@ -120,6 +150,12 @@ export class VoiceSession {
   private play(bytes: ArrayBuffer) {
     const ctx = this.context;
     if (!ctx || bytes.byteLength % 2) return;
+    const now = performance.now();
+    this.assistantAudioUntil = now + 360;
+    if (this.onWaveform && now - this.lastWaveformAt > 55) {
+      this.lastWaveformAt = now;
+      this.onWaveform('agent', pcmWaveform(bytes));
+    }
     const view = new DataView(bytes);
     const buffer = ctx.createBuffer(1, bytes.byteLength / 2, 24000);
     const samples = buffer.getChannelData(0);
@@ -133,6 +169,32 @@ export class VoiceSession {
     node.onended = () => { this.nodes.delete(node); node.disconnect(); };
     node.start(start);
   }
+  private monitorInput(generation: number) {
+    const analyser = this.inputAnalyser;
+    const onWaveform = this.onWaveform;
+    if (!analyser || !onWaveform) return;
+    const samples = new Uint8Array(analyser.fftSize);
+    const update = (now: number) => {
+      if (this.stopped || generation !== this.startGeneration || !this.context) return;
+      if (now - this.lastMeterAt >= 70 && now > this.assistantAudioUntil) {
+        this.lastMeterAt = now;
+        analyser.getByteTimeDomainData(samples);
+        const levels = Array.from({ length: WAVE_BARS }, (_, bar) => {
+          const start = Math.floor(bar * samples.length / WAVE_BARS);
+          const end = Math.max(start + 1, Math.floor((bar + 1) * samples.length / WAVE_BARS));
+          let energy = 0;
+          for (let index = start; index < Math.min(end, samples.length); index += 1) {
+            const amplitude = (samples[index] - 128) / 128;
+            energy += amplitude * amplitude;
+          }
+          return Math.min(1, Math.sqrt(energy / Math.max(1, end - start)) * 2.8);
+        });
+        onWaveform('you', levels);
+      }
+      this.waveformFrame = requestAnimationFrame(update);
+    };
+    this.waveformFrame = requestAnimationFrame(update);
+  }
   private clearPlayback() {
     this.generation++;
     for (const node of this.nodes) { try { node.stop(); } catch { /* already ended */ } }
@@ -145,6 +207,9 @@ export class VoiceSession {
     this.startGeneration++;
     this.stopped = true;
     this.endTrace('closed');
+    if (this.waveformFrame) cancelAnimationFrame(this.waveformFrame);
+    this.waveformFrame = 0;
+    this.inputAnalyser = undefined;
     this.clearPlayback();
     this.socket?.close();
     this.stream?.getTracks().forEach(track => track.stop());

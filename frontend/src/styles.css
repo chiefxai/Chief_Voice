@@ -2903,3 +2903,57 @@ html[data-theme="light"] .phone-number-table tbody { background: transparent; }
   .provider-usage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ai-usage-breakdown > div { align-items: flex-start; flex-direction: column; gap: 3px; }
 }
+
+.agent-detail-page.MuiPaper-root,
+html[data-theme="light"] .agent-detail-page.MuiPaper-root {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.studio-wave-panel {
+  display: grid;
+  width: min(100%, 600px);
+  gap: 11px;
+  padding: 15px 18px 13px;
+  margin-bottom: 15px;
+  border: 1px solid var(--cv-border);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--cv-surface-raised) 65%, transparent);
+}
+.studio-wave-status { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--cv-muted); font-size: 11px; font-weight: 600; }
+.studio-wave-status > span { width: 7px; height: 7px; border-radius: 50%; background: var(--cv-muted); }
+.studio-wave-status > span.is-live { background: #35c99a; box-shadow: 0 0 10px rgba(53, 201, 154, .5); }
+.studio-waveform { display: flex; height: 60px; align-items: center; justify-content: center; gap: 4px; overflow: hidden; }
+.studio-waveform > span { width: 5px; min-height: 4px; flex: 0 1 5px; border-radius: 999px; background: linear-gradient(180deg, #bca7ff, #7854d7); transition: height 65ms linear; }
+.studio-wave-panel.is-live .studio-waveform > span { box-shadow: 0 0 10px rgba(139, 92, 246, .2); }
+.studio-wave-panel.is-connecting .studio-waveform > span { animation: studio-wave-idle 720ms ease-in-out infinite alternate; }
+.studio-wave-panel.is-connecting .studio-waveform > span:nth-child(3n) { animation-delay: -360ms; }
+.studio-wave-panel.is-connecting .studio-waveform > span:nth-child(2n) { animation-delay: -180ms; }
+.studio-wave-caption.MuiTypography-root { color: var(--cv-muted); }
+@keyframes studio-wave-idle { from { transform: scaleY(.45); opacity: .55; } to { transform: scaleY(1); opacity: 1; } }
+.audio-wave-player { display: grid; grid-template-columns: 38px minmax(0, 1fr) 24px; align-items: center; gap: 10px; width: min(100%, 760px); padding: 11px 12px; border: 1px solid var(--cv-border); border-radius: 13px; background: var(--cv-surface-raised); }
+.audio-wave-player audio { display: none; }
+.audio-wave-play.MuiIconButton-root { width: 38px; height: 38px; color: #fff; background: var(--cv-violet); }
+.audio-wave-play.MuiIconButton-root:hover { background: var(--cv-violet-bright); }
+.audio-wave-play.MuiIconButton-root.Mui-disabled { color: var(--cv-muted); background: var(--cv-surface-soft); }
+.audio-wave-main { display: grid; min-width: 0; gap: 5px; }
+.audio-wave-track { display: flex; height: 50px; align-items: center; justify-content: space-between; gap: 3px; min-width: 0; padding: 5px 3px; border-radius: 7px; cursor: pointer; touch-action: none; }
+.audio-wave-track:focus-visible { outline: 2px solid var(--cv-violet); outline-offset: 2px; }
+.audio-wave-track > span { display: block; min-width: 2px; flex: 1; border-radius: 999px; background: color-mix(in srgb, var(--cv-muted) 36%, transparent); transition: background-color 100ms linear; }
+.audio-wave-track > span.is-played { background: var(--cv-violet-bright); }
+.audio-wave-track > span.audio-wave-placeholder { width: 100%; height: 2px !important; background: var(--cv-border-strong); }
+.audio-wave-footer { display: flex; justify-content: space-between; gap: 12px; color: var(--cv-muted); font-size: 10px; }
+.audio-wave-footer i { margin-inline: 3px; font-style: normal; opacity: .65; }
+.audio-wave-volume { justify-self: center; color: var(--cv-muted); }
+.audio-wave-error { color: var(--cv-muted); }
+html[data-theme="light"] .studio-wave-panel { background: #f8f6fc; }
+html[data-theme="light"] .audio-wave-player { background: #f8f6fc; }
+html[data-theme="light"] .audio-wave-track > span { background: #d5d1de; }
+html[data-theme="light"] .audio-wave-track > span.is-played { background: #7957ce; }
+@media (max-width: 600px) {
+  .studio-wave-panel { padding-inline: 12px; }
+  .studio-waveform { gap: 3px; }
+  .studio-waveform > span { width: 4px; flex-basis: 4px; }
+  .audio-wave-player { grid-template-columns: 36px minmax(0, 1fr); gap: 8px; }
+  .audio-wave-volume { display: none; }
+}

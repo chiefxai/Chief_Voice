@@ -10,7 +10,7 @@ import {
   ArrowLeft, ArrowRight, CircleDollarSign, Filter, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, Waves, Wifi, X,
 } from 'lucide-react';
 import {
-  api, apiUrl, AgentProfile, Call, customer, customerPath, errorMessage, getAgents, getCall, getCalls, getCapacity, getWorkspaces,
+  api, AgentProfile, Call, customer, customerPath, errorMessage, getAgents, getCall, getCalls, getCapacity, getWorkspaces,
   getFeatureFlags, getRecording, Outbound, Route,
 } from './api';
 import { useLiveCalls } from './useLiveCalls';
@@ -19,6 +19,7 @@ import WebSocketPage from './WebSocketPage';
 import UsagePage from './UsagePage';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { AudioWavePlayer } from './AudioWavePlayer';
 import KnowledgeBasePage from './KnowledgeBasePage';
 import MCPServersPage from './MCPServersPage';
 import PlatformPricingPage from './PlatformPricingPage';
@@ -754,13 +755,10 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
       No stage usage was captured for this call.
     </Typography>}
     {call.recording.status === 'ready' && <div className="call-recording-player-wrap">
-      <Typography component="label" htmlFor={`call-recording-${call.session_id}`} variant="body2" fontWeight={600}>
+      <Typography variant="body2" fontWeight={600}>
         Recording playback
       </Typography>
-      <audio id={`call-recording-${call.session_id}`} className="call-recording-player" controls preload="metadata"
-        src={apiUrl(path + '/recording')}>
-        Audio playback is not supported by this browser.
-      </audio>
+      <AudioWavePlayer src={path + '/recording'} />
     </div>}
     <Divider sx={{ my: 3 }} />
     <Typography fontWeight={700}>Transcript</Typography>

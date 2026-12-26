@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import { ArrowLeft, AudioLines, BookOpen, Mic, Pencil, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
 import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile, Outbound } from './api';
-import { VoiceSession } from './voiceSession';
+import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
@@ -60,6 +60,8 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
   const notify = useToast();
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
   const [phase, setPhase] = useState<'idle' | 'connecting' | 'live'>('idle');
+  const [waveSpeaker, setWaveSpeaker] = useState<VoiceWaveSpeaker>('you');
+  const [waveform, setWaveform] = useState<number[]>(() => Array.from({ length: 32 }, () => 0.035));
   const [message, setMessage] = useState('');
   const [sessionId, setSessionId] = useState('');
   const [mode, setMode] = useState<'web' | 'phone'>('web');
@@ -105,6 +107,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
     }
     const generation = ++startGeneration.current;
     setPhase('connecting'); setMessage(''); setSessionId('');
+    setWaveSpeaker('you'); setWaveform(Array.from({ length: 32 }, () => 0.035));
     try {
       const response = await api.post<{ session_id: string; websocket_url: string; runtime_ready_signal?: boolean }>(customerPath + '/direct-sessions', {
         channel: 'web', agent_id: agent.id, websocket_connection_id: agent.websocket_connection_id, recording,
@@ -114,7 +117,10 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
       setSessionId(response.data.session_id);
       const url = new URL(response.data.websocket_url);
       if (import.meta.env.DEV) { url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; url.host = location.host; }
-      const session = new VoiceSession(reason => { setPhase('idle'); setMessage(reason || 'Session ended.'); });
+      const session = new VoiceSession(
+        reason => { setPhase('idle'); setMessage(reason || 'Session ended.'); },
+        (speaker, levels) => { setWaveSpeaker(speaker); setWaveform(levels); },
+      );
       liveSession.current = session;
       const connected = await session.start(url.toString(), response.data.runtime_ready_signal === true);
       if (generation !== startGeneration.current || !connected) return;
@@ -127,11 +133,26 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
   function stop() {
     startGeneration.current++;
     liveSession.current?.stop(); liveSession.current = null;
-    setPhase('idle'); setMessage('Session ended.'); notify('Session ended.', 'info');
+    setPhase('idle'); setMessage('Session ended.');
+    setWaveSpeaker('you'); setWaveform(Array.from({ length: 32 }, () => 0.035));
+    notify('Session ended.', 'info');
   }
   const canPhoneTest = agent.connection_type === 'telephony' && !!agent.outbound_number_id;
   return <Stack className="studio">
-    <div className={'studio-visual ' + (phase === 'live' ? 'is-live' : '')}><div className="studio-orb"><Mic size={35} /></div></div>
+    <div className={`studio-wave-panel ${phase === 'live' ? 'is-live' : phase === 'connecting' ? 'is-connecting' : ''}`}>
+      <div className="studio-wave-status"><span className={phase === 'live' ? 'is-live' : ''} />
+        {phase === 'live' ? waveSpeaker === 'agent' ? 'Agent speaking' : 'Listening to you'
+          : phase === 'connecting' ? 'Preparing audio pipeline' : 'Live audio test'}</div>
+      <div className="studio-waveform" role="img" aria-label={phase === 'live'
+        ? `${waveSpeaker === 'agent' ? 'Agent' : 'Microphone'} audio waveform` : 'Audio waveform preview'}>
+        {waveform.map((level, index) => <span key={index} style={{ height: `${Math.max(5, Math.round(level * 100))}%` }} />)}
+      </div>
+      <Typography className="studio-wave-caption" variant="caption">
+        {phase === 'live' ? 'Voice activity updates as the conversation moves between you and the agent.'
+          : phase === 'connecting' ? 'The waveform will respond when the microphone and agent audio are active.'
+            : 'Start a browser session to see live microphone and agent audio.'}
+      </Typography>
+    </div>
     <Typography variant="h5" fontWeight={750}>Test {agent.name}</Typography>
     <Typography color="text.secondary" sx={{ maxWidth: 510, mb: 2 }}>
       Core engine: {agent.core_engine} · STT: {stageModelLabel(agent.stt_provider, agent.stt_model)} · TTS: {stageModelLabel(agent.tts_provider, agent.tts_model)} · LLM: {stageModelLabel(agent.llm_provider, agent.llm_model)} · {languagesOf(agent).join(', ')}
