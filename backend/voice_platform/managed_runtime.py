@@ -231,6 +231,7 @@ class ManagedRealtimeRuntime:
         self.silence_frames = 0
         self.segment_frames = 0
         self.messages: list[dict[str, str]] = []
+        self.empty_transcript_turns = 0
         self.worker: asyncio.Task | None = None
         self.response_task: asyncio.Task | None = None
         self.startup_ready: asyncio.Future[None] | None = None
@@ -388,20 +389,33 @@ class ManagedRealtimeRuntime:
                 self._emit_usage("stt", "sherpa", model, "audio_minute", len(pcm) / 2_880_000)
                 text = result.get("text") if isinstance(result, dict) else None
                 if not isinstance(text, str) or not text.strip():
+                    self.empty_transcript_turns += 1
+                    final_attempt = self.empty_transcript_turns > 3
                     self._emit_event("runtime_stage_result", stage="sherpa.transcribe", provider="sherpa",
                                      model=model, outcome="empty")
                     self._emit_event(
                         "runtime_turn_recovery", reason="empty_transcript",
+                        attempt=self.empty_transcript_turns,
+                        recovery="end_call" if final_attempt else "ask_repeat",
                         input_duration_ms=round(len(pcm) / 48), **self._pcm_metrics(pcm),
                     )
                     self._start_response(
-                        "The caller spoke, but their last answer could not be understood. "
-                        "Briefly ask them to repeat it in the same language. Do not mention "
-                        "speech recognition or a technical problem.",
+                        (
+                            "After three attempts to understand the caller, their latest audio "
+                            "is still unclear. Briefly apologize, say you could not hear them, "
+                            "and give a polite goodbye in the caller's language. Do not ask "
+                            "another question."
+                            if final_attempt else
+                            "The caller spoke, but their last answer could not be understood. "
+                            "Briefly ask them to repeat it in the same language. Do not mention "
+                            "speech recognition or a technical problem."
+                        ),
                         add_to_history=False,
+                        end_call_after_response=final_attempt,
                     )
                     continue
                 text = text.strip()
+                self.empty_transcript_turns = 0
                 self._emit_event("runtime_stage_result", stage="sherpa.transcribe", provider="sherpa",
                                  model=model, outcome="recognized", text_characters=len(text))
                 self._emit(TranscriptFinal(str(uuid.uuid4()), "caller", text))
@@ -418,10 +432,15 @@ class ManagedRealtimeRuntime:
                 self.utterances.task_done()
 
     def _start_response(self, initial_instruction: str | None = None, *,
-                        add_to_history: bool = True) -> None:
+                        add_to_history: bool = True,
+                        end_call_after_response: bool = False) -> None:
         self._interrupt_response()
         self.response_task = asyncio.create_task(
-            self._respond(initial_instruction, add_to_history=add_to_history)
+            self._respond(
+                initial_instruction,
+                add_to_history=add_to_history,
+                end_call_after_response=end_call_after_response,
+            )
         )
 
     def _interrupt_response(self) -> None:
@@ -438,7 +457,9 @@ class ManagedRealtimeRuntime:
                              reason="caller_interruption")
             self._emit(AgentDone(response_id, "cancelled"))
 
-    async def _respond(self, initial_instruction: str | None = None, *, add_to_history: bool = True) -> None:
+    async def _respond(self, initial_instruction: str | None = None, *,
+                       add_to_history: bool = True,
+                       end_call_after_response: bool = False) -> None:
         generation = self.response_generation
         response_id = str(uuid.uuid4())
         llm_provider = str(self.profile.get("llm_provider") or "gcp").lower()
@@ -467,7 +488,7 @@ class ManagedRealtimeRuntime:
             text = result.text
             if generation != self.response_generation or self.closing:
                 return
-            if result.end_call:
+            if result.end_call or end_call_after_response:
                 self.end_call_response_id = response_id
             if add_to_history:
                 self.messages.append({"role": "assistant", "content": text})
