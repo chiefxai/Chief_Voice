@@ -19,6 +19,13 @@ class WorkspaceStore:
             return [{"id": row[0], "label": row[1]} for row in db.execute(
                 "SELECT id, label FROM console_workspaces ORDER BY label, id")]
 
+    def list_page(self, limit: int, offset: int) -> tuple[list[dict], int]:
+        with closing(db_connect(self.path)) as db:
+            total = int(db.execute("SELECT COUNT(*) FROM console_workspaces").fetchone()[0])
+            rows = db.execute("SELECT id, label FROM console_workspaces ORDER BY label, id LIMIT ? OFFSET ?",
+                              (limit, offset)).fetchall()
+        return [{"id": row[0], "label": row[1]} for row in rows], total
+
     def create(self, label: str) -> dict:
         workspace = {"id": str(uuid4()), "label": label}
         with closing(db_connect(self.path, timeout=5)) as db, db:

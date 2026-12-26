@@ -60,6 +60,16 @@ class UsagePricingStore:
             """, (customer_id,)).fetchall()
             return {"currency": row["currency"] if row else "USD", "rates": [dict(rate) for rate in rates]}
 
+    def get_page(self, customer_id: str, limit: int, offset: int) -> tuple[dict, int]:
+        with self._connection() as db:
+            row = db.execute("SELECT currency FROM usage_pricing WHERE customer_id = ?", (customer_id,)).fetchone()
+            total = int(db.execute("SELECT COUNT(*) FROM telephony_usage_rates WHERE customer_id = ?",
+                                   (customer_id,)).fetchone()[0])
+            rates = db.execute("""SELECT number_id, inbound_per_minute, outbound_per_minute, updated_at
+                FROM telephony_usage_rates WHERE customer_id = ? ORDER BY number_id LIMIT ? OFFSET ?""",
+                               (customer_id, limit, offset)).fetchall()
+        return {"currency": row["currency"] if row else "USD", "rates": [dict(rate) for rate in rates]}, total
+
     def save(self, customer_id: str, currency: str, rates: list[dict]) -> dict:
         currency = currency.strip().upper()
         if not re.fullmatch(r"[A-Z]{3}", currency):

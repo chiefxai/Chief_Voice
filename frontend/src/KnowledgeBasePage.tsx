@@ -44,7 +44,9 @@ export default function KnowledgeBasePage({ createRequest, onCreateHandled }: {
   const [url, setUrl] = useState('');
   const [urlLabel, setUrlLabel] = useState('');
   const detail = useQuery({ queryKey: ['knowledge-base', activeId],
-    queryFn: async () => (await api.get<KnowledgeBaseDetail>(`${customerPath}/knowledge-bases/${activeId}`)).data,
+    queryFn: async () => (await api.get<KnowledgeBaseDetail>(`${customerPath}/knowledge-bases/${activeId}`, {
+      params: { limit: 100, offset: 0 },
+    })).data,
     enabled: !!activeId });
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ['knowledge-bases'] });

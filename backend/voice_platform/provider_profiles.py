@@ -56,6 +56,20 @@ class ProviderProfiles:
                 (customer_id,),
             )]
 
+    def list_page(self, customer_id: str, limit: int, offset: int) -> tuple[list[dict], int]:
+        with closing(db_connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            total = int(db.execute("SELECT COUNT(*) FROM provider_profiles WHERE customer_id=?", (customer_id,)).fetchone()[0])
+            rows = db.execute(
+                "SELECT id, label, kind, provider, account_id, account_source, setup, security "
+                "FROM provider_profiles WHERE customer_id=? ORDER BY label, id LIMIT ? OFFSET ?",
+                (customer_id, limit, offset),
+            ).fetchall()
+        items = [{**dict(row), "setup": json.loads(row["setup"]) if row["setup"] else None,
+                  "security": json.loads(row["security"] or "{}") if row["kind"] == "web" else None}
+                 for row in rows]
+        return items, total
+
     def get(self, customer_id: str, profile_id: str) -> dict | None:
         with closing(db_connect(self.path)) as db:
             db.row_factory = sqlite3.Row

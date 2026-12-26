@@ -353,16 +353,19 @@ class PostCallStore:
             )
             return result.rowcount == 1
 
-    def get_transcript(self, customer_id: str, session_id: str) -> list[TranscriptEntry]:
+    def get_transcript(self, customer_id: str, session_id: str, limit: int | None = None,
+                       offset: int = 0) -> list[TranscriptEntry]:
         with self._connection() as db:
+            paging = " LIMIT ? OFFSET ?" if limit is not None else ""
+            params: tuple = (customer_id, session_id, limit, offset) if limit is not None else (customer_id, session_id)
             rows = db.execute(
                 """
                 SELECT entries.event_id, entries.speaker, entries.text, entries.item_id,
                     entries.response_id, entries.observed_at, entries.sequence
                 FROM transcript_entries AS entries JOIN transcript_sessions AS sessions USING (session_id)
                 WHERE sessions.customer_id = ? AND session_id = ? ORDER BY entries.sequence
-                """,
-                (customer_id, session_id),
+                """ + paging,
+                params,
             )
             return [
                 TranscriptEntry(
@@ -370,6 +373,13 @@ class PostCallStore:
                 )
                 for row in rows
             ]
+
+    def count_transcript(self, customer_id: str, session_id: str) -> int:
+        with self._connection() as db:
+            row = db.execute("""SELECT COUNT(*) FROM transcript_entries AS entries
+                JOIN transcript_sessions AS sessions USING (session_id)
+                WHERE sessions.customer_id = ? AND session_id = ?""", (customer_id, session_id)).fetchone()
+            return int(row[0])
 
     def finish_session(self, customer_id: str, session_id: str, capture_error: str | None = None) -> str | None:
         """Seal final events and enqueue at most one evaluation in the same transaction."""

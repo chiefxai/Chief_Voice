@@ -59,6 +59,15 @@ class MCPServerStore:
             return [self._profile(row) for row in db.execute(
                 "SELECT * FROM mcp_servers WHERE customer_id = ? ORDER BY name COLLATE NOCASE", (customer_id,))]
 
+    def list_page(self, customer_id: str, limit: int, offset: int) -> tuple[list[dict], int]:
+        with self._connection() as db:
+            total = int(db.execute("SELECT COUNT(*) FROM mcp_servers WHERE customer_id = ?", (customer_id,)).fetchone()[0])
+            rows = db.execute(
+                "SELECT * FROM mcp_servers WHERE customer_id = ? ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?",
+                (customer_id, limit, offset),
+            ).fetchall()
+            return [self._profile(row) for row in rows], total
+
     def get(self, customer_id: str, server_id: str) -> dict | None:
         with self._connection() as db:
             row = db.execute("SELECT * FROM mcp_servers WHERE customer_id = ? AND id = ?",

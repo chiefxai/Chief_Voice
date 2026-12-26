@@ -7,9 +7,10 @@ import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
 
 export default function PlatformAnalyticsPage() {
-  const query = useQuery({ queryKey: ['platform-analytics'], queryFn: getPlatformAnalytics });
   const [userPage, setUserPage] = useState(0);
   const [userLimit, setUserLimit] = useState(10);
+  const query = useQuery({ queryKey: ['platform-analytics', userPage, userLimit],
+    queryFn: () => getPlatformAnalytics(userLimit, userPage * userLimit) });
   const data = query.data;
   const maxCalls = Math.max(1, ...(data?.daily_calls.map(day => day.calls) || []));
   const userRows = data?.user_usage || [];
@@ -49,21 +50,21 @@ export default function PlatformAnalyticsPage() {
       </Paper>
       <Paper className="platform-admin-panel platform-user-usage-panel" elevation={0}>
         <div className="platform-admin-panel-heading"><div><span className="eyebrow">Accounts</span>
-          <Typography component="h2">User usage</Typography></div><span>{userRows.length} users</span></div>
+          <Typography component="h2">User usage</Typography></div><span>{data.users.toLocaleString()} users</span></div>
         <div className="platform-admin-table-wrap"><ResizableTable id="platform-user-usage" className="platform-user-usage-table" minWidth={760} columns={[
           { id: 'user', label: 'User', width: 250, minWidth: 180 },
           { id: 'workspaces', label: 'Workspaces', width: 110, minWidth: 90 },
           { id: 'calls', label: 'User-initiated calls', width: 150, minWidth: 120 },
           { id: 'billable', label: 'Billable time', width: 125, minWidth: 105 },
           { id: 'last-activity', label: 'Last activity', width: 165, minWidth: 135 },
-        ]}><tbody>{userRows.slice(userPage * userLimit, userPage * userLimit + userLimit).map(user => <tr key={user.user_id}>
+        ]}><tbody>{userRows.map(user => <tr key={user.user_id}>
           <td><span className="platform-user-cell"><strong>{user.display_name}</strong><small>{user.email}</small></span></td>
           <td>{user.workspace_count}</td><td>{user.call_sessions.toLocaleString()}</td>
           <td>{formatHours(user.billable_seconds)}</td>
           <td>{user.last_activity_at ? new Date(user.last_activity_at).toLocaleString() : '—'}</td>
         </tr>)}</tbody></ResizableTable></div>
         {userRows.length === 0 && <div className="platform-user-usage-empty">No users are registered yet.</div>}
-        <TablePagination className="table-pagination" component="div" count={userRows.length} page={Math.min(userPage, Math.max(0, Math.ceil(userRows.length / userLimit) - 1))}
+        <TablePagination className="table-pagination" component="div" count={data.users} page={userPage}
           rowsPerPage={userLimit} rowsPerPageOptions={[10, 25, 50]} labelRowsPerPage="Limit:"
           onPageChange={(_, nextPage) => setUserPage(nextPage)}
           onRowsPerPageChange={event => { setUserLimit(Number(event.target.value)); setUserPage(0); }} />

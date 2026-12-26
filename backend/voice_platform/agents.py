@@ -146,6 +146,15 @@ class AgentStore:
             rows = db.execute("SELECT * FROM agent_profiles WHERE customer_id = ? ORDER BY updated_at DESC, name", (customer_id,))
             return [self._profile(row) for row in rows]
 
+    def list_page(self, customer_id: str, limit: int, offset: int) -> tuple[list[dict], int]:
+        with self._connection() as db:
+            total = int(db.execute("SELECT COUNT(*) FROM agent_profiles WHERE customer_id = ?", (customer_id,)).fetchone()[0])
+            rows = db.execute(
+                "SELECT * FROM agent_profiles WHERE customer_id = ? ORDER BY updated_at DESC, name, id LIMIT ? OFFSET ?",
+                (customer_id, limit, offset),
+            ).fetchall()
+            return [self._profile(row) for row in rows], total
+
     def get(self, customer_id: str, agent_id: str) -> dict | None:
         with self._connection() as db:
             row = db.execute("SELECT * FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, agent_id)).fetchone()

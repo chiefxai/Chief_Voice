@@ -7,10 +7,10 @@ import {
 import {
   Activity, AudioLines, Check, ChevronDown, ChevronRight,
   BookOpen, Cable, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
-  ArrowLeft, ArrowRight, CircleDollarSign, Filter, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, Waves, Wifi, X,
+  CircleDollarSign, Filter, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, Waves, Wifi, X,
 } from 'lucide-react';
 import {
-  api, AgentProfile, Call, customer, customerPath, errorMessage, getAgents, getCall, getCalls, getCapacity, getWorkspaces,
+  api, AgentProfile, Call, customer, customerPath, errorMessage, getAgents, getCall, getCalls, getCallsPage, getCapacity, getWorkspaces, type PageInfo,
   getFeatureFlags, getRecording, Outbound, Route,
 } from './api';
 import { useLiveCalls } from './useLiveCalls';
@@ -305,14 +305,19 @@ function duration(seconds: number | null) {
   return Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's';
 }
 function CallTable({ calls, onSelect, scrollClassName, emptyTitle = 'No calls yet',
-  emptyText = 'Completed and active sessions will appear here.' }: {
+  emptyText = 'Completed and active sessions will appear here.', pagination, offset, limit, onPageChange, onLimitChange }: {
   calls: Call[]; onSelect: (call: Call) => void; scrollClassName?: string; emptyTitle?: string; emptyText?: string;
+  pagination?: PageInfo; offset?: number; limit?: number;
+  onPageChange?: (offset: number) => void; onLimitChange?: (limit: number) => void;
 }) {
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
-  const lastPage = Math.max(0, Math.ceil(calls.length / rowsPerPage) - 1);
+  const [localPage, setLocalPage] = useState(0);
+  const [localRowsPerPage, setLocalRowsPerPage] = useState(10);
+  const rowsPerPage = pagination ? (limit || pagination.limit) : localRowsPerPage;
+  const page = pagination ? Math.floor((offset || 0) / rowsPerPage) : localPage;
+  const count = pagination?.total ?? calls.length;
+  const lastPage = Math.max(0, Math.ceil(count / rowsPerPage) - 1);
   const visiblePage = Math.min(page, lastPage);
-  const visibleCalls = calls.slice(visiblePage * rowsPerPage, visiblePage * rowsPerPage + rowsPerPage);
+  const visibleCalls = pagination ? calls : calls.slice(visiblePage * rowsPerPage, visiblePage * rowsPerPage + rowsPerPage);
   return <div className="table-frame table-frame-data"><div className={'table-scroll table-data-scroll ' + (scrollClassName || '')}>
     <ResizableTable id="call-history" minWidth={680} columns={[
       { id: 'session', label: 'Session', width: 124, minWidth: 90 },
@@ -332,18 +337,21 @@ function CallTable({ calls, onSelect, scrollClassName, emptyTitle = 'No calls ye
     <Empty title={emptyTitle} text={emptyText} />
   </td></tr>}</tbody></ResizableTable>
   </div>
-    <TablePagination className="table-pagination" component="div" count={calls.length} page={visiblePage}
+    <TablePagination className="table-pagination" component="div" count={count} page={visiblePage}
       rowsPerPage={rowsPerPage} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Limit:"
-      onPageChange={(_, nextPage) => setPage(nextPage)}
-      onRowsPerPageChange={event => { setRowsPerPage(Number(event.target.value)); setPage(0); }} />
+      onPageChange={(_, nextPage) => pagination ? onPageChange?.(nextPage * rowsPerPage) : setLocalPage(nextPage)}
+      onRowsPerPageChange={event => {
+        const nextLimit = Number(event.target.value);
+        if (pagination) onLimitChange?.(nextLimit);
+        else { setLocalRowsPerPage(nextLimit); setLocalPage(0); }
+      }} />
   </div>;
 }
 function CallListToolbar({ eyebrow, title, search, onSearch, channel, onChannelChange, status, onStatusChange,
-  onRefresh, onClearFilters, extraActions }: {
+  onRefresh, onClearFilters }: {
   eyebrow: string; title: string; search: string; onSearch: (value: string) => void;
   channel: string; onChannelChange: (value: string) => void; status: string; onStatusChange: (value: string) => void;
   onRefresh: () => void; onClearFilters: () => void;
-  extraActions?: { label: string; onClick: () => void; disabled?: boolean }[];
 }) {
   const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
   const [actionsAnchor, setActionsAnchor] = useState<HTMLElement | null>(null);
@@ -382,10 +390,6 @@ function CallListToolbar({ eyebrow, title, search, onSearch, channel, onChannelC
       <MenuItem disabled={!search && channel === 'all' && status === 'all'} onClick={() => {
         setActionsAnchor(null); onClearFilters();
       }}><X size={16} /> Clear filters</MenuItem>
-      {!!extraActions?.length && <><Divider />{extraActions.map(action => <MenuItem key={action.label} disabled={action.disabled}
-        onClick={() => { setActionsAnchor(null); action.onClick(); }}>
-        {action.label === 'Newer calls' ? <ArrowLeft size={16} /> : <ArrowRight size={16} />}{action.label}
-      </MenuItem>)}</>}
     </MuiMenu>
   </div>;
 }
@@ -811,6 +815,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   const [filter, setFilter] = useState('');
   const [historyOffset, setHistoryOffset] = useState(0);
   const [inboundOffset, setInboundOffset] = useState(0);
+  const [historyLimit, setHistoryLimit] = useState(100);
+  const [inboundLimit, setInboundLimit] = useState(100);
   const [phoneNumberCreateRequest, setPhoneNumberCreateRequest] = useState(0);
   const [knowledgeCreateRequest, setKnowledgeCreateRequest] = useState(0);
   const [mcpCreateRequest, setMcpCreateRequest] = useState(0);
@@ -823,11 +829,11 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   const calls = useQuery({ queryKey: ['calls'], queryFn: () => getCalls(), refetchInterval: 30000,
     enabled: (page === 'Overview' && featureEnabled('overview')) || (page === 'Usage' && featureEnabled('usage')) ||
       (page === 'Inbound' && featureEnabled('inbound')) || (page === 'Outbound' && featureEnabled('outbound')) });
-  const historyCalls = useQuery({ queryKey: ['call-history-page', historyOffset],
-    queryFn: () => getCalls(100, historyOffset), refetchInterval: 30000,
+  const historyCalls = useQuery({ queryKey: ['call-history-page', historyLimit, historyOffset],
+    queryFn: () => getCallsPage(historyLimit, historyOffset), refetchInterval: 30000,
     enabled: page === 'Call history' && !location.pathname.startsWith(`${pagePaths['Call history']}/`) });
-  const inboundHistoryCalls = useQuery({ queryKey: ['inbound-call-history-page', inboundOffset],
-    queryFn: () => getCalls(100, inboundOffset, 'inbound'), refetchInterval: 30000,
+  const inboundHistoryCalls = useQuery({ queryKey: ['inbound-call-history-page', inboundLimit, inboundOffset],
+    queryFn: () => getCallsPage(inboundLimit, inboundOffset, 'inbound'), refetchInterval: 30000,
     enabled: page === 'Inbound' && featureEnabled('inbound') });
   const selectedCallId = location.pathname.startsWith(`${pagePaths['Call history']}/`)
     ? decodeURIComponent(location.pathname.slice(pagePaths['Call history'].length + 1)) : null;
@@ -977,18 +983,14 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
           <CallListToolbar eyebrow="Session log" title="Call history" search={filter} onSearch={setFilter}
             channel={callChannelFilter} onChannelChange={setCallChannelFilter} status={callStatusFilter}
             onStatusChange={setCallStatusFilter} onRefresh={() => { void historyCalls.refetch(); }}
-            onClearFilters={() => { setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all'); }}
-            extraActions={[
-              { label: 'Newer calls', disabled: historyOffset === 0 || historyCalls.isFetching,
-                onClick: () => setHistoryOffset(offset => Math.max(0, offset - 100)) },
-              { label: 'Older calls', disabled: (historyCalls.data?.length || 0) < 100 || historyCalls.isFetching,
-                onClick: () => setHistoryOffset(offset => offset + 100) },
-            ]} />
+            onClearFilters={() => { setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all'); }} />
           {historyCalls.isError ? <Alert severity="error">{errorMessage(historyCalls.error)}</Alert>
             : <>
               {historyCalls.isPending ? <LoadingState label="Loading calls…" variant="section" />
-                : <CallTable key={historyOffset} calls={filterCallRows(historyCalls.data || [])}
+                : <CallTable calls={filterCallRows(historyCalls.data?.items || [])}
                   onSelect={select} scrollClassName="call-list-scroll"
+                  pagination={historyCalls.data?.pagination} offset={historyOffset} limit={historyLimit}
+                  onPageChange={setHistoryOffset} onLimitChange={limit => { setHistoryLimit(limit); setHistoryOffset(0); }}
                   emptyTitle={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all' ? 'No matching calls' : 'No calls yet'}
                   emptyText={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all'
                     ? 'Try another search or filter.' : 'Completed and active sessions will appear here.'} />}
@@ -1001,18 +1003,14 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
         <CallListToolbar eyebrow="Inbound activity" title="Recent inbound calls" search={filter} onSearch={setFilter}
           channel={callChannelFilter} onChannelChange={setCallChannelFilter} status={callStatusFilter}
           onStatusChange={setCallStatusFilter} onRefresh={() => { void inboundHistoryCalls.refetch(); }}
-          onClearFilters={() => { setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all'); }}
-          extraActions={[
-            { label: 'Newer calls', disabled: inboundOffset === 0 || inboundHistoryCalls.isFetching,
-              onClick: () => setInboundOffset(offset => Math.max(0, offset - 100)) },
-            { label: 'Older calls', disabled: (inboundHistoryCalls.data?.length || 0) < 100 || inboundHistoryCalls.isFetching,
-              onClick: () => setInboundOffset(offset => offset + 100) },
-          ]} />
+          onClearFilters={() => { setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all'); }} />
         {inboundHistoryCalls.isError ? <Alert severity="error">{errorMessage(inboundHistoryCalls.error)}</Alert>
           : <>
             {inboundHistoryCalls.isPending ? <LoadingState label="Loading inbound calls…" variant="section" />
-              : <CallTable key={inboundOffset} calls={filterCallRows(inboundHistoryCalls.data || [])}
+              : <CallTable calls={filterCallRows(inboundHistoryCalls.data?.items || [])}
                 onSelect={select} scrollClassName="call-list-scroll"
+                pagination={inboundHistoryCalls.data?.pagination} offset={inboundOffset} limit={inboundLimit}
+                onPageChange={setInboundOffset} onLimitChange={limit => { setInboundLimit(limit); setInboundOffset(0); }}
                 emptyTitle={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all' ? 'No matching inbound calls' : 'No inbound calls yet'}
                 emptyText={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all'
                   ? 'Try another search or filter.' : 'Completed inbound calls will appear here.'} />}

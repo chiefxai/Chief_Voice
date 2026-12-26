@@ -79,8 +79,22 @@ from .telemetry import (
 )
 
 VOBIZ_PROVIDER = "vobiz"
+DEFAULT_PAGE_LIMIT = 50
+MAX_PAGE_LIMIT = 100
+MAX_RATE_PAGE_LIMIT = 500
+MAX_PAGE_OFFSET = 1_000_000
 MEDIA_PATH = "/telephony/media"
 LEGACY_MEDIA_PATH = "/vobiz/media"
+
+
+def page_metadata(total: int, limit: int, offset: int) -> dict:
+    has_more = offset + limit < total
+    return {"limit": limit, "offset": offset, "total": total, "has_more": has_more,
+            "next_offset": offset + limit if has_more else None}
+
+
+def paged_collection(key: str, items: list, total: int, limit: int, offset: int, **extra) -> dict:
+    return {key: items, "pagination": page_metadata(total, limit, offset), **extra}
 ANSWER_PATH = "/vobiz/answer"
 HANGUP_PATH = "/vobiz/hangup"
 RECORDING_PATH = "/vobiz/recording-ready"
@@ -1112,13 +1126,17 @@ class UpdateWorkspaceMemberBody(BaseModel):
     role: str
 
 
-def current_session(request: Request) -> dict:
+def current_session(request: Request, workspace_limit: int = MAX_PAGE_LIMIT, workspace_offset: int = 0) -> dict:
     token = request.cookies.get(AUTH_COOKIE, "")
     session = request.app.state.auth_provider.resolve_session(token)
     if session is None:
         raise HTTPException(401, "Sign in to continue")
     email = session["user"]["email"].strip().lower()
-    return {**session, "workspaces": request.app.state.workspace_access.memberships(session["user"]["id"]),
+    workspaces, workspace_total = request.app.state.workspace_access.memberships_page(
+        session["user"]["id"], workspace_limit, workspace_offset,
+    )
+    return {**session, "workspaces": workspaces,
+            "workspace_pagination": page_metadata(workspace_total, workspace_limit, workspace_offset),
             "is_super_admin": email in request.app.state.settings.super_admin_emails}
 
 
@@ -1152,16 +1170,15 @@ async def register_account(body: RegisterBody, request: Request) -> JSONResponse
         raise HTTPException(409, "An account with this email already exists") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    workspaces = [workspace]
     if first_account:
-        configured = {item["id"]: item["label"] for item in await asyncio.to_thread(request.app.state.workspace_store.list)}
         for workspace_id in filter(None, (value.strip() for value in os.getenv("VOICE_AUTH_BOOTSTRAP_WORKSPACE_IDS", "").split(","))):
             if workspace_id == workspace["id"] or workspace_id not in request.app.state.directory.customers:
                 continue
             access.add_workspace(workspace_id, user["id"], "owner")
-            workspaces.append({"id": workspace_id, "label": configured.get(workspace_id, workspace_id), "role": "owner"})
+    workspaces, workspace_total = access.memberships_page(user["id"], MAX_PAGE_LIMIT, 0)
     token, expires_at = auth.create_session(user["id"])
     response = JSONResponse({"user": user, "workspaces": workspaces, "expires_at": expires_at,
+                             "workspace_pagination": page_metadata(workspace_total, MAX_PAGE_LIMIT, 0),
                              "is_super_admin": user["email"].strip().lower() in request.app.state.settings.super_admin_emails})
     set_auth_cookie(response, request, token)
     return response
@@ -1173,16 +1190,20 @@ async def login_account(body: LoginBody, request: Request) -> JSONResponse:
     user = auth.authenticate(body.email, body.password)
     if user is None:
         raise HTTPException(401, "Email or password is incorrect")
+    workspaces, workspace_total = request.app.state.workspace_access.memberships_page(user["id"], MAX_PAGE_LIMIT, 0)
     token, expires_at = auth.create_session(user["id"])
-    response = JSONResponse({"user": user, "workspaces": request.app.state.workspace_access.memberships(user["id"]), "expires_at": expires_at,
+    response = JSONResponse({"user": user, "workspaces": workspaces, "expires_at": expires_at,
+                             "workspace_pagination": page_metadata(workspace_total, MAX_PAGE_LIMIT, 0),
                              "is_super_admin": user["email"].strip().lower() in request.app.state.settings.super_admin_emails})
     set_auth_cookie(response, request, token)
     return response
 
 
 @app.get("/auth/me")
-async def auth_me(request: Request) -> dict:
-    session = current_session(request)
+async def auth_me(request: Request,
+                  limit: int = Query(MAX_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                  offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
+    session = current_session(request, limit, offset)
     return session
 
 
@@ -1194,25 +1215,21 @@ async def logout_account(request: Request) -> JSONResponse:
     return response
 
 
-def workspace_member_details(request: Request, customer_id: str) -> list[dict]:
-    access: WorkspaceAccessStore = request.app.state.workspace_access
-    identity: AuthProvider = request.app.state.auth_provider
-    details = []
-    for membership in access.members(customer_id):
-        user = identity.user_by_id(membership["user_id"])
-        if user is not None:
-            details.append({**user, "role": membership["role"]})
-    return details
-
-
 @app.get("/workspaces/{customer_id}/members")
-async def list_workspace_members(customer_id: str, request: Request) -> dict:
+async def list_workspace_members(customer_id: str, request: Request,
+                                 limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                                 offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     if request.state.workspace_role not in {"owner", "admin"}:
         raise HTTPException(403, "Only workspace owners and admins can view the member list")
     session = current_session(request)
-    return {"members": workspace_member_details(request, customer_id),
-            "current_user_id": session["user"]["id"], "current_role": request.state.workspace_role}
+    access: WorkspaceAccessStore = request.app.state.workspace_access
+    memberships, total = await asyncio.to_thread(access.members_page, customer_id, limit, offset)
+    identity: AuthProvider = request.app.state.auth_provider
+    members = [{**user, "role": membership["role"]} for membership in memberships
+               if (user := identity.user_by_id(membership["user_id"])) is not None]
+    return paged_collection("members", members, total, limit, offset,
+                            current_user_id=session["user"]["id"], current_role=request.state.workspace_role)
 
 
 @app.post("/workspaces/{customer_id}/members")
@@ -1245,12 +1262,13 @@ async def update_workspace_member(customer_id: str, user_id: str, body: UpdateWo
         raise HTTPException(403, "Only workspace owners and admins can manage members")
     if body.role not in ROLES[1:]:
         raise HTTPException(422, "Choose admin, member, or viewer")
-    existing = next((m for m in workspace_member_details(request, customer_id) if m["id"] == user_id), None)
-    if existing is None:
+    existing_user = request.app.state.auth_provider.user_by_id(user_id)
+    existing_role = request.app.state.workspace_access.role_for(user_id, customer_id)
+    if existing_user is None or existing_role is None:
         raise HTTPException(404, "Workspace member unavailable")
-    if existing["role"] == "owner":
+    if existing_role == "owner":
         raise HTTPException(403, "The workspace owner role cannot be changed")
-    if actor_role == "admin" and (existing["role"] == "admin" or body.role == "admin"):
+    if actor_role == "admin" and (existing_role == "admin" or body.role == "admin"):
         raise HTTPException(403, "Only the owner can manage admin roles")
     member = request.app.state.workspace_access.update_role(customer_id, user_id, body.role)
     updated_user = request.app.state.auth_provider.user_by_id(user_id)
@@ -1263,30 +1281,37 @@ async def remove_workspace_member(customer_id: str, user_id: str, request: Reque
     actor_role: Role = request.state.workspace_role
     if actor_role not in {"owner", "admin"}:
         raise HTTPException(403, "Only workspace owners and admins can manage members")
-    existing = next((m for m in workspace_member_details(request, customer_id) if m["id"] == user_id), None)
-    if existing is None:
+    existing_user = request.app.state.auth_provider.user_by_id(user_id)
+    existing_role = request.app.state.workspace_access.role_for(user_id, customer_id)
+    if existing_user is None or existing_role is None:
         raise HTTPException(404, "Workspace member unavailable")
-    if existing["role"] == "owner" or (actor_role == "admin" and existing["role"] == "admin"):
+    if existing_role == "owner" or (actor_role == "admin" and existing_role == "admin"):
         raise HTTPException(403, "You cannot remove this workspace member")
     request.app.state.workspace_access.remove_member(customer_id, user_id)
     return {"removed": True}
 
 
 @app.get("/workspaces")
-async def list_workspaces(request: Request) -> dict:
+async def list_workspaces(request: Request, limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                          offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     session_token = request.cookies.get(AUTH_COOKIE, "")
     if session_token:
         session = current_session(request)
-        return {"workspaces": request.app.state.workspace_access.memberships(session["user"]["id"])}
-    labels = {w["id"]: w["label"] for w in await asyncio.to_thread(request.app.state.workspace_store.list)}
-    workspaces = []
+        items, total = await asyncio.to_thread(
+            request.app.state.workspace_access.memberships_page, session["user"]["id"], limit, offset,
+        )
+        return paged_collection("workspaces", items, total, limit, offset)
+    stored = await asyncio.to_thread(request.app.state.workspace_store.list)
+    labels = {w["id"]: w["label"] for w in stored}
+    all_workspaces = []
     for customer_id in request.app.state.directory.customers:
         try:
             require_customer(customer_id, request)
         except HTTPException:
             continue
-        workspaces.append({"id": customer_id, "label": labels.get(customer_id, customer_id)})
-    return {"workspaces": workspaces}
+        all_workspaces.append({"id": customer_id, "label": labels.get(customer_id, customer_id)})
+    items = all_workspaces[offset:offset + limit]
+    return paged_collection("workspaces", items, len(all_workspaces), limit, offset)
 
 
 class WorkspaceBody(BaseModel):
@@ -1387,13 +1412,18 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
 
 
 @app.get("/customers/{customer_id}/capacity")
-async def customer_capacity(customer_id: str, request: Request) -> dict:
+async def customer_capacity(customer_id: str, request: Request,
+                            limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                            offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_any_feature(request, "overview", "phone_numbers", "agents", "websocket", "inbound", "outbound")
     state = request.app.state
-    routes = [state.directory.direct_route(customer_id, "web", state.settings.runtime_provider)]
-    routes.extend(binding.route(state.settings.runtime_provider) for binding in state.directory.numbers.values()
-                  if binding.customer.customer_id == customer_id)
+    all_routes = [state.directory.direct_route(customer_id, "web", state.settings.runtime_provider)]
+    all_routes.extend(binding.route(state.settings.runtime_provider) for binding in sorted(
+        state.directory.numbers.values(), key=lambda item: item.number_id
+    ) if binding.customer.customer_id == customer_id)
+    route_total = len(all_routes)
+    routes = all_routes[offset:offset + limit]
     result = []
     for route in routes:
         status = await capacity_call(state.capacity, "status", route)
@@ -1412,6 +1442,7 @@ async def customer_capacity(customer_id: str, request: Request) -> dict:
     return {
         "customer_id": customer_id,
         "routes": result,
+        "pagination": page_metadata(route_total, limit, offset),
         "live_runtime": {
             "enabled": (runtime_stages_configured if managed_runtime else runtime_endpoint_configured)
             and state.settings.runtime_max_calls > 0,
@@ -1528,24 +1559,38 @@ async def apply_provider_numbers(customer_id: str, body: ProviderProfileBody, re
 
 
 @app.get("/customers/{customer_id}/provider-profiles")
-async def get_provider_profiles(customer_id: str, request: Request) -> dict:
+async def get_provider_profiles(customer_id: str, request: Request,
+                                limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                                offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET),
+                                number_offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_any_feature(request, "phone_numbers", "websocket", "agents")
-    profiles = await asyncio.to_thread(request.app.state.provider_profiles.list, customer_id)
-    accounts = [{"id": a.capacity.reference, "provider": a.capacity.provider,
-                 "source": "platform" if a.owner_customer_id is None else "customer",
-                 "limit": a.capacity.limit,
-                 "numbers": [{"number": b.number, "direction": b.direction, "channels": b.limit,
-                              "route_limit": b.route_limit}
-                             for b in request.app.state.directory.numbers.values()
-                             if b.account == a and b.customer.customer_id == customer_id and b.number]}
-                for a in request.app.state.directory.accounts.values()
-                if a.owner_customer_id in (None, customer_id)]
+    profiles, profile_total = await asyncio.to_thread(
+        request.app.state.provider_profiles.list_page, customer_id, limit, offset,
+    )
+    all_accounts = []
+    for account in request.app.state.directory.accounts.values():
+        if account.owner_customer_id not in (None, customer_id):
+            continue
+        number_items = [{"number": binding.number, "direction": binding.direction, "channels": binding.limit,
+                         "route_limit": binding.route_limit}
+                        for binding in request.app.state.directory.numbers.values()
+                        if binding.account == account and binding.customer.customer_id == customer_id and binding.number]
+        all_accounts.append({"id": account.capacity.reference, "provider": account.capacity.provider,
+                             "source": "platform" if account.owner_customer_id is None else "customer",
+                             "limit": account.capacity.limit, "number_count": len(number_items),
+                             "numbers": number_items[number_offset:number_offset + limit],
+                             "numbers_pagination": page_metadata(len(number_items), limit, number_offset)})
+    all_accounts.sort(key=lambda item: (item["provider"], item["id"]))
+    account_total = len(all_accounts)
+    accounts = all_accounts[offset:offset + limit]
     for profile in profiles:
         if profile["kind"] == "telephony" and profile["account_source"] is None:
             account = request.app.state.directory.accounts.get(profile["account_id"])
             profile["account_source"] = "customer" if account and account.owner_customer_id else "platform"
-    return {"catalog": provider_catalog(), "profiles": profiles, "accounts": accounts}
+    return paged_collection("profiles", profiles, profile_total, limit, offset,
+                            catalog=provider_catalog(), accounts=accounts,
+                            accounts_pagination=page_metadata(account_total, limit, offset))
 
 
 @app.post("/customers/{customer_id}/provider-profiles/connect-vobiz")
@@ -1592,7 +1637,8 @@ async def connect_vobiz_provider(customer_id: str, body: VobizConnectionBody, re
         "profile": profile,
         "fetched_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "number_count": len(numbers),
-        "numbers": [asdict(number) for number in numbers],
+        "numbers": [asdict(number) for number in numbers[:MAX_PAGE_LIMIT]],
+        "pagination": page_metadata(len(numbers), MAX_PAGE_LIMIT, 0),
         "account_snapshot": asdict(account_snapshot) if account_snapshot else None,
         "account_snapshot_visibility": "workspace",
     }
@@ -1712,7 +1758,9 @@ def workspace_provider_numbers(customer_id: str, account: Account, request: Requ
 
 
 @app.get("/customers/{customer_id}/provider-profiles/{profile_id}/numbers")
-async def fetch_provider_numbers(customer_id: str, profile_id: UUID, request: Request) -> dict:
+async def fetch_provider_numbers(customer_id: str, profile_id: UUID, request: Request,
+                                 limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                                 offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "phone_numbers")
     profile, account, adapter = await provider_details_context(customer_id, str(profile_id), request)
@@ -1738,10 +1786,12 @@ async def fetch_provider_numbers(customer_id: str, profile_id: UUID, request: Re
             # is temporarily unavailable. The provider adapter normally returns
             # a partial snapshot with safe issue identifiers instead.
             account_snapshot = None
+    total = len(numbers)
+    numbers = numbers[offset:offset + limit]
     return {
         "profile_id": profile["id"], "provider": profile["provider"], "account_id": account.capacity.reference,
         "fetched_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-        "numbers": [asdict(number) for number in numbers],
+        "numbers": [asdict(number) for number in numbers], "pagination": page_metadata(total, limit, offset),
         "account_snapshot": asdict(account_snapshot) if account_snapshot else None,
         "account_snapshot_visibility": "workspace" if account.owner_customer_id == customer_id else "platform-managed",
     }
@@ -1749,7 +1799,9 @@ async def fetch_provider_numbers(customer_id: str, profile_id: UUID, request: Re
 
 @app.get("/customers/{customer_id}/provider-profiles/{profile_id}/usage")
 async def fetch_provider_usage(customer_id: str, profile_id: UUID, request: Request,
-                               start_date: date, end_date: date) -> dict:
+                               start_date: date, end_date: date,
+                               limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                               offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "phone_numbers")
     if end_date < start_date or (end_date - start_date).days > 90:
@@ -1833,6 +1885,8 @@ async def fetch_provider_usage(customer_id: str, profile_id: UUID, request: Requ
         if record.cost is not None:
             currency = (record.currency or "UNKNOWN").upper()
             costs[currency] = costs.get(currency, 0) + record.cost
+    total_records = len(enriched_records)
+    page_records = enriched_records[offset:offset + limit]
     return {
         "profile_id": profile["id"], "provider": profile["provider"], "account_id": account.capacity.reference,
         "start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
@@ -1853,7 +1907,7 @@ async def fetch_provider_usage(customer_id: str, profile_id: UUID, request: Requ
                     "ai_customer_price_per_minute": (sum(ai_customer_prices) / (sum(ai_customer_durations) / 60)
                                                      if ai_customer_prices and ai_customer_durations and ai_customer_pricing_complete
                                                      and len(ai_currencies) == 1 else None)},
-        "records": enriched_records,
+        "records": page_records, "pagination": page_metadata(total_records, limit, offset),
     }
 
 
@@ -1868,22 +1922,32 @@ def number_settings_view(binding: NumberBinding) -> dict:
 
 
 @app.get("/customers/{customer_id}/telephony-config")
-async def get_telephony_config(customer_id: str, request: Request) -> dict:
+async def get_telephony_config(customer_id: str, request: Request,
+                               limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                               offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_any_feature(request, "phone_numbers", "agents")
     directory = request.app.state.directory
-    accounts = [{"id": a.capacity.reference, "provider": a.capacity.provider,
-                 "provider_label": provider_label(a.capacity.provider), "limit": a.capacity.limit,
-                 "provider_recording": TELEPHONY_PROVIDERS[a.capacity.provider].provider_recording,
-                 "outbound": TELEPHONY_PROVIDERS[a.capacity.provider].outbound_factory is not None}
-                for a in directory.accounts.values() if a.owner_customer_id in (None, customer_id)
-                and get_telephony_provider(a.capacity.provider) is not None]
-    numbers = [number_settings_view(b) for b in directory.numbers.values()
-               if b.customer.customer_id == customer_id]
+    all_accounts = [{"id": a.capacity.reference, "provider": a.capacity.provider,
+                     "provider_label": provider_label(a.capacity.provider), "limit": a.capacity.limit,
+                     "provider_recording": TELEPHONY_PROVIDERS[a.capacity.provider].provider_recording,
+                     "outbound": TELEPHONY_PROVIDERS[a.capacity.provider].outbound_factory is not None}
+                    for a in directory.accounts.values() if a.owner_customer_id in (None, customer_id)
+                    and get_telephony_provider(a.capacity.provider) is not None]
+    all_accounts.sort(key=lambda item: (item["provider_label"].casefold(), item["id"]))
+    account_total = len(all_accounts)
+    accounts = all_accounts[offset:offset + limit]
+    all_numbers = [number_settings_view(b) for b in directory.numbers.values()
+                   if b.customer.customer_id == customer_id]
+    all_numbers.sort(key=lambda item: (item["provider"], item["account_id"], item["number"] or "", item["id"]))
+    total_numbers = len(all_numbers)
+    numbers = all_numbers[offset:offset + limit]
     providers = [{"id": p.id, "label": p.label, "transports": p.transports,
                   "provider_recording": p.provider_recording, "outbound": p.outbound_factory is not None}
                  for p in TELEPHONY_PROVIDERS.values()]
     return {"supported_providers": providers, "accounts": accounts, "numbers": numbers,
+            "pagination": page_metadata(total_numbers, limit, offset),
+            "accounts_pagination": page_metadata(account_total, limit, offset),
             "customer_limit": directory.customers[customer_id].limit}
 
 
@@ -2000,14 +2064,18 @@ async def create_outbound(customer_id: str, body: OutboundBody, request: Request
     batch_data = asdict(batch)
     batch_data.pop("traceparent", None)
     batch_data.pop("tracestate", None)
+    batch_data["jobs"] = [asdict(job) for job in batch.jobs[:MAX_PAGE_LIMIT]]
     return JSONResponse(
-        {**batch_data, "status": batch.status, "recording_mode": body.recording_mode},
+        {**batch_data, "status": batch.status, "recording_mode": body.recording_mode,
+         "pagination": page_metadata(len(batch.jobs), MAX_PAGE_LIMIT, 0)},
         status_code=409 if batch.status == "rejected" else 202,
     )
 
 
 @app.get("/customers/{customer_id}/outbound/{batch_id}")
-async def get_outbound(customer_id: str, batch_id: UUID, request: Request) -> dict:
+async def get_outbound(customer_id: str, batch_id: UUID, request: Request,
+                       limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                       offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "outbound")
     batch = await asyncio.to_thread(request.app.state.outbound.get_batch, str(batch_id))
@@ -2015,7 +2083,7 @@ async def get_outbound(customer_id: str, batch_id: UUID, request: Request) -> di
         raise HTTPException(404)
     binding = request.app.state.outbound_dispatcher.binding(customer_id, batch.number_id)
     jobs = []
-    for job in batch.jobs:
+    for job in batch.jobs[offset:offset + limit]:
         call = await asyncio.to_thread(request.app.state.store.get_provider_call, binding.account.scope,
                                        job.provider_call_id) if job.provider_call_id else None
         jobs.append({**asdict(job), "session_id": call.session_id if call else None})
@@ -2023,7 +2091,8 @@ async def get_outbound(customer_id: str, batch_id: UUID, request: Request) -> di
     batch_data = asdict(batch)
     batch_data.pop("traceparent", None)
     batch_data.pop("tracestate", None)
-    return {**batch_data, "status": batch.status, "recording_mode": recording_mode, "jobs": jobs}
+    return {**batch_data, "status": batch.status, "recording_mode": recording_mode, "jobs": jobs,
+            "pagination": page_metadata(len(batch.jobs), limit, offset)}
 
 
 class PostCallBody(BaseModel):
@@ -2152,11 +2221,13 @@ class FeatureFlagsBody(BaseModel):
 
 
 @app.get("/customers/{customer_id}/knowledge-bases")
-async def list_knowledge_bases(customer_id: str, request: Request) -> dict:
+async def list_knowledge_bases(customer_id: str, request: Request,
+                               limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                               offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "knowledge_base")
-    items = await asyncio.to_thread(request.app.state.knowledge_bases.list, customer_id)
-    return {"knowledge_bases": items}
+    items, total = await asyncio.to_thread(request.app.state.knowledge_bases.list_page, customer_id, limit, offset)
+    return paged_collection("knowledge_bases", items, total, limit, offset)
 
 
 @app.post("/customers/{customer_id}/knowledge-bases")
@@ -2171,12 +2242,15 @@ async def create_knowledge_base(customer_id: str, body: KnowledgeBaseBody, reque
 
 
 @app.get("/customers/{customer_id}/knowledge-bases/{base_id}")
-async def get_knowledge_base(customer_id: str, base_id: UUID, request: Request) -> dict:
+async def get_knowledge_base(customer_id: str, base_id: UUID, request: Request,
+                             limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                             offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "knowledge_base")
-    item = await asyncio.to_thread(request.app.state.knowledge_bases.get, customer_id, str(base_id))
+    item = await asyncio.to_thread(request.app.state.knowledge_bases.get, customer_id, str(base_id), limit, offset)
     if item is None:
         raise HTTPException(404, "Knowledge base not found")
+    item["pagination"] = item.pop("sources_pagination")
     return item
 
 
@@ -2247,11 +2321,13 @@ async def delete_knowledge_source(customer_id: str, base_id: UUID, source_id: UU
 
 
 @app.get("/customers/{customer_id}/mcp-servers")
-async def list_mcp_servers(customer_id: str, request: Request) -> dict:
+async def list_mcp_servers(customer_id: str, request: Request,
+                           limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                           offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "mcp_servers")
-    items = await asyncio.to_thread(request.app.state.mcp_servers.list, customer_id)
-    return {"servers": items}
+    items, total = await asyncio.to_thread(request.app.state.mcp_servers.list_page, customer_id, limit, offset)
+    return paged_collection("servers", items, total, limit, offset)
 
 
 @app.post("/customers/{customer_id}/mcp-servers")
@@ -2300,10 +2376,14 @@ async def delete_mcp_server(customer_id: str, server_id: UUID, request: Request)
 
 
 @app.get("/customers/{customer_id}/usage-pricing")
-async def get_usage_pricing(customer_id: str, request: Request) -> dict:
+async def get_usage_pricing(customer_id: str, request: Request,
+                            limit: int = Query(100, ge=1, le=MAX_RATE_PAGE_LIMIT),
+                            offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "usage")
-    return await asyncio.to_thread(request.app.state.usage_pricing.get, customer_id)
+    result, total = await asyncio.to_thread(request.app.state.usage_pricing.get_page, customer_id, limit, offset)
+    result["pagination"] = page_metadata(total, limit, offset)
+    return result
 
 
 @app.put("/customers/{customer_id}/usage-pricing")
@@ -2332,9 +2412,11 @@ async def get_platform_pricing(request: Request) -> dict:
 
 
 @app.get("/platform-admin/analytics")
-async def get_platform_analytics(request: Request) -> dict:
+async def get_platform_analytics(request: Request,
+                                 limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                                 offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_super_admin(request)
-    return await asyncio.to_thread(request.app.state.store.platform_analytics)
+    return await asyncio.to_thread(request.app.state.store.platform_analytics, limit, offset)
 
 
 @app.get("/platform-admin/catalog")
@@ -2476,11 +2558,13 @@ async def set_feature_flags(body: FeatureFlagsBody, request: Request) -> dict:
 
 
 @app.get("/customers/{customer_id}/agents")
-async def list_agents(customer_id: str, request: Request) -> dict:
+async def list_agents(customer_id: str, request: Request,
+                      limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                      offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "agents")
     state = request.app.state
-    agents = await asyncio.to_thread(state.agents.list, customer_id)
+    agents, total = await asyncio.to_thread(state.agents.list_page, customer_id, limit, offset)
     runtime = runtime_provider(state.settings.runtime_provider)
     for agent in agents:
         agent["core_engine"] = runtime.id
@@ -2494,10 +2578,12 @@ async def list_agents(customer_id: str, request: Request) -> dict:
         provider["id"]: {model_id: tts_language_options(provider["id"], model_id) for model_id in provider["models"]}
         for provider in stage_providers["tts"]
     }
-    return {"core_engine": {"id": runtime.id, "label": runtime.label},
-            "stage_providers": stage_providers, "post_call_models_by_provider": post_call_models_by_provider,
-            "tts_voices_by_model": tts_voices_by_model, "tts_languages_by_model": tts_languages_by_model,
-            "agents": agents}
+    return paged_collection("agents", agents, total, limit, offset,
+                            core_engine={"id": runtime.id, "label": runtime.label},
+                            stage_providers=stage_providers,
+                            post_call_models_by_provider=post_call_models_by_provider,
+                            tts_voices_by_model=tts_voices_by_model,
+                            tts_languages_by_model=tts_languages_by_model)
 
 
 async def _synthesize_customer_voice_preview(
@@ -2840,16 +2926,18 @@ async def customer_call(customer_id: str, session_id: UUID, request: Request) ->
 
 
 @app.get("/customers/{customer_id}/calls")
-async def customer_calls(customer_id: str, request: Request, limit: int = Query(50, ge=1, le=100),
-                         offset: int = Query(0, ge=0), direction: str | None = Query(default=None)) -> dict:
+async def customer_calls(customer_id: str, request: Request,
+                         limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                         offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET), direction: str | None = Query(default=None)) -> dict:
     require_customer(customer_id, request)
     require_any_feature(request, "overview", "call_history", "usage", "inbound", "outbound")
     if direction not in {None, "inbound", "outbound", "direct"}:
         raise HTTPException(422, "Direction must be inbound, outbound, or direct")
-    records = await asyncio.to_thread(
-        request.app.state.store.list_customer_calls, customer_id, limit, offset, direction,
+    records, total = await asyncio.to_thread(
+        request.app.state.store.list_customer_calls_page, customer_id, limit, offset, direction,
     )
-    return {"calls": [await call_detail(UUID(record.session_id), request, customer_id) for record in records]}
+    items = [await call_detail(UUID(record.session_id), request, customer_id) for record in records]
+    return paged_collection("calls", items, total, limit, offset)
 
 
 @app.get("/customers/{customer_id}/calls/{session_id}/recording")
@@ -2860,16 +2948,19 @@ async def customer_recording(customer_id: str, session_id: UUID, request: Reques
 
 
 @app.get("/customers/{customer_id}/calls/{session_id}/transcript")
-async def customer_transcript(customer_id: str, session_id: UUID, request: Request) -> dict:
+async def customer_transcript(customer_id: str, session_id: UUID, request: Request,
+                              limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                              offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_customer(customer_id, request)
     require_any_feature(request, "call_history", "agents")
     store: PostCallStore = request.app.state.postcall
     session = await asyncio.to_thread(store.get_session, customer_id, str(session_id))
     if session is None:
         raise HTTPException(404)
-    entries = await asyncio.to_thread(store.get_transcript, customer_id, str(session_id))
-    return {"entries": [asdict(entry) for entry in entries], "finished_at": session.finished_at,
-            "capture_error": session.capture_error}
+    entries = await asyncio.to_thread(store.get_transcript, customer_id, str(session_id), limit, offset)
+    total = await asyncio.to_thread(store.count_transcript, customer_id, str(session_id))
+    return paged_collection("entries", [asdict(entry) for entry in entries], total, limit, offset,
+                            finished_at=session.finished_at, capture_error=session.capture_error)
 
 
 @app.get("/customers/{customer_id}/calls/{session_id}/postcall")

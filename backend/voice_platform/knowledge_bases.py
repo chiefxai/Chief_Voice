@@ -86,21 +86,45 @@ class KnowledgeBaseStore:
                      "source_count": row["source_count"], "created_at": row["created_at"],
                      "updated_at": row["updated_at"]} for row in rows]
 
-    def get(self, customer_id: str, base_id: str) -> dict | None:
+    def list_page(self, customer_id: str, limit: int, offset: int) -> tuple[list[dict], int]:
+        with self._connection() as db:
+            total = int(db.execute("SELECT COUNT(*) FROM knowledge_bases WHERE customer_id = ?", (customer_id,)).fetchone()[0])
+            rows = db.execute("""
+                SELECT b.*, COUNT(s.id) AS source_count
+                FROM knowledge_bases b
+                LEFT JOIN knowledge_sources s ON s.customer_id = b.customer_id AND s.knowledge_base_id = b.id
+                WHERE b.customer_id = ? GROUP BY b.id
+                ORDER BY b.updated_at DESC, b.name, b.id LIMIT ? OFFSET ?
+            """, (customer_id, limit, offset)).fetchall()
+            items = [{"id": row["id"], "name": row["name"], "description": row["description"],
+                      "source_count": row["source_count"], "created_at": row["created_at"],
+                      "updated_at": row["updated_at"]} for row in rows]
+            return items, total
+
+    def get(self, customer_id: str, base_id: str, source_limit: int = 100, source_offset: int = 0) -> dict | None:
         with self._connection() as db:
             row = db.execute("SELECT * FROM knowledge_bases WHERE customer_id = ? AND id = ?",
                              (customer_id, base_id)).fetchone()
             if row is None:
                 return None
+            source_count = int(db.execute(
+                "SELECT COUNT(*) FROM knowledge_sources WHERE customer_id = ? AND knowledge_base_id = ?",
+                (customer_id, base_id),
+            ).fetchone()[0])
             sources = db.execute("""
                 SELECT id, kind, label, url, content_type, size_bytes, created_at
                 FROM knowledge_sources WHERE customer_id = ? AND knowledge_base_id = ?
-                ORDER BY created_at DESC
-            """, (customer_id, base_id))
+                ORDER BY created_at DESC, id LIMIT ? OFFSET ?
+            """, (customer_id, base_id, source_limit, source_offset))
             source_items = [self._source(source) for source in sources]
             return {"id": row["id"], "name": row["name"], "description": row["description"],
                     "created_at": row["created_at"], "updated_at": row["updated_at"],
-                    "source_count": len(source_items), "sources": source_items}
+                    "source_count": source_count, "sources": source_items,
+                    "sources_pagination": {"limit": source_limit, "offset": source_offset,
+                                           "total": source_count,
+                                           "has_more": source_offset + source_limit < source_count,
+                                           "next_offset": source_offset + source_limit
+                                           if source_offset + source_limit < source_count else None}}
 
     def save(self, customer_id: str, name: str, description: str, base_id: str | None = None) -> dict:
         name, description = name.strip(), description.strip()

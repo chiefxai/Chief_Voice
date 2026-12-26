@@ -67,17 +67,23 @@ export const customerPath = `/customers/${encodeURIComponent(customer)}`;
 export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'viewer';
 export type Workspace = { id: string; label: string; role?: WorkspaceRole };
 export type AuthSession = { user: { id: string; email: string; display_name: string; created_at: string };
-  workspaces: Workspace[]; expires_at?: string; is_super_admin: boolean };
+  workspaces: Workspace[]; workspace_pagination?: PageInfo; expires_at?: string; is_super_admin: boolean };
 export const getAuthSession = async () => (await api.get<AuthSession>('/auth/me')).data;
 export const login = async (email: string, password: string) => (await api.post<AuthSession>('/auth/login', { email, password })).data;
 export const register = async (display_name: string, email: string, password: string, workspace_label: string) =>
   (await api.post<AuthSession>('/auth/register', { display_name, email, password, workspace_label })).data;
 export const logout = async () => (await api.post('/auth/logout')).data;
-export const getWorkspaces = async () => (await api.get<{ workspaces: Workspace[] }>('/workspaces')).data.workspaces;
+export const getWorkspacesPage = async (limit = 100, offset = 0) => {
+  const data = (await api.get<{ workspaces: Workspace[]; pagination: PageInfo }>('/workspaces', {
+    params: { limit, offset },
+  })).data;
+  return { items: data.workspaces, pagination: data.pagination } satisfies PageResult<Workspace>;
+};
+export const getWorkspaces = async () => (await getWorkspacesPage()).items;
 export type WorkspaceMember = AuthSession['user'] & { role: WorkspaceRole };
-export type WorkspaceMembers = { members: WorkspaceMember[]; current_user_id: string; current_role: WorkspaceRole };
-export const getWorkspaceMembers = async (workspaceId: string) =>
-  (await api.get<WorkspaceMembers>(`/workspaces/${encodeURIComponent(workspaceId)}/members`)).data;
+export type WorkspaceMembers = { members: WorkspaceMember[]; current_user_id: string; current_role: WorkspaceRole; pagination: PageInfo };
+export const getWorkspaceMembers = async (workspaceId: string, limit = 100, offset = 0) =>
+  (await api.get<WorkspaceMembers>(`/workspaces/${encodeURIComponent(workspaceId)}/members`, { params: { limit, offset } })).data;
 export const addWorkspaceMember = async (workspaceId: string, email: string, role: WorkspaceRole) =>
   (await api.post<{ member: WorkspaceMember }>(`/workspaces/${encodeURIComponent(workspaceId)}/members`, { email, role })).data.member;
 export const updateWorkspaceMember = async (workspaceId: string, userId: string, role: WorkspaceRole) =>
@@ -95,13 +101,14 @@ export const savePlatformPricing = async (pricing: PlatformPricing) =>
 
 export type PlatformAnalytics = {
   total_calls: number; workspaces: number; workspaces_with_calls: number; users: number;
+  user_usage_pagination?: PageInfo;
   active_calls: number; call_seconds: number; billable_seconds: number;
   daily_calls: { date: string; calls: number }[];
   user_usage: { user_id: string; display_name: string; email: string; workspace_count: number;
     call_sessions: number; call_seconds: number; billable_seconds: number; last_activity_at: string | null }[];
 };
-export const getPlatformAnalytics = async () =>
-  (await api.get<PlatformAnalytics>('/platform-admin/analytics')).data;
+export const getPlatformAnalytics = async (limit = 100, offset = 0) =>
+  (await api.get<PlatformAnalytics>('/platform-admin/analytics', { params: { limit, offset } })).data;
 
 export type PlatformCatalogModel = { id: string; active: boolean; default: boolean; usage_count: number;
   replacement_model_id?: string | null; migrated_count?: number };
@@ -177,11 +184,13 @@ export type Call = {
     failure_reason: string | null;
   };
 };
+export type PageInfo = { limit: number; offset: number; total: number; has_more: boolean; next_offset: number | null };
+export type PageResult<T> = { items: T[]; pagination: PageInfo };
 export type Route = { channel: string; number_id: string | null; number?: string | null; available: number;
   direction?: CallDirection | null; customer: { used: number; limit: number | string } };
 export type Capacity = { customer_id: string; routes: Route[]; live_runtime?: {
   enabled: boolean; provider: string; max_calls: number; endpoint_configured: boolean;
-} };
+}; pagination?: PageInfo };
 export type ProviderAccount = {
   id: string; provider: string; provider_label: string; limit: number | string;
   provider_recording: boolean; outbound: boolean;
@@ -194,6 +203,7 @@ export type TelephonyNumber = {
 export type TelephonyConfig = {
   supported_providers: { id: string; label: string; transports: string[]; provider_recording: boolean; outbound: boolean }[];
   accounts: ProviderAccount[]; numbers: TelephonyNumber[]; customer_limit: number | string;
+  pagination?: PageInfo; accounts_pagination?: PageInfo;
 };
 export type ProviderKind = 'telephony' | 'web';
 export type AccountSource = 'platform' | 'customer';
@@ -205,7 +215,8 @@ export type ProviderProfile = { id: string; label: string; kind: ProviderKind; p
   account_source: AccountSource | null; setup?: ProviderSetup | null; security?: WebSocketSecurity | null };
 export type ProviderProfiles = { catalog: ProviderOption[]; profiles: ProviderProfile[];
   accounts: { id: string; provider: string; source: AccountSource; limit: number | string;
-    numbers: { number: string; direction: CallDirection; channels: number | string; route_limit: number | string }[] }[] };
+    numbers: { number: string; direction: CallDirection; channels: number | string; route_limit: number | string }[] }[];
+  pagination?: PageInfo; accounts_pagination?: PageInfo };
 export type ProviderNumberDetail = { id: string; number: string; status: string; currency: string | null;
   setup_cost: number | null; monthly_cost: number | null; capabilities: string[];
   purchased_at: string | null; next_billing_at: string | null };
@@ -219,7 +230,7 @@ export type ProviderBalanceSnapshot = { currency: string; balance: number | null
 export type ProviderAccountSnapshot = { account_type: string | null; country: string | null; status: string | null;
   is_active: boolean | null; is_verified: boolean | null; is_trial: boolean | null; currency: string | null;
   concurrency: ProviderConcurrencySnapshot | null; balance: ProviderBalanceSnapshot | null; issues: string[] };
-export type ProviderNumbersSnapshot = { profile_id: string; provider: string; account_id: string; fetched_at: string;
+export type ProviderNumbersSnapshot = { profile_id: string; provider: string; account_id: string; fetched_at: string; pagination?: PageInfo;
   numbers: ProviderNumberDetail[]; account_snapshot: ProviderAccountSnapshot | null;
   account_snapshot_visibility?: 'workspace' | 'platform-managed' };
 export type ProviderUsageRecord = { id: string; direction: string; from_number: string | null; to_number: string | null;
@@ -227,7 +238,7 @@ export type ProviderUsageRecord = { id: string; direction: string; from_number: 
   cost: number | null; currency: string | null; session_id?: string | null;
   estimated_telephony_cost?: number | null; estimated_telephony_currency?: string;
   ai_stage_cost?: number | null; ai_customer_price?: number | null; ai_usage?: AiUsage | null };
-export type ProviderUsageSnapshot = { profile_id: string; provider: string; account_id: string;
+export type ProviderUsageSnapshot = { profile_id: string; provider: string; account_id: string; pagination?: PageInfo;
   start_date: string; end_date: string; fetched_at: string;
   summary: { calls: number; duration_seconds: number; billable_seconds: number; costs: Record<string, number>;
     estimated_telephony_cost: number | null; estimated_telephony_currency: string;
@@ -235,7 +246,7 @@ export type ProviderUsageSnapshot = { profile_id: string; provider: string; acco
     ai_cost_per_minute: number | null; ai_customer_price_per_minute: number | null; ai_currency: string;
     ai_calls_metered?: number; ai_usage_missing?: boolean };
   records: ProviderUsageRecord[] };
-export type Transcript = { entries: { speaker: string; text: string; sequence: number; text_basis: string }[];
+export type Transcript = { entries: { speaker: string; text: string; sequence: number; text_basis: string }[]; pagination?: PageInfo;
   capture_error: string | null; finished_at: string | null };
 export type PostConfig = { enabled: boolean; prompt: string; criteria: string[];
   output_schema: Record<string, unknown>; version?: number;
@@ -256,9 +267,9 @@ export type AgentProfile = { id: string; name: string; core_engine: string; stt_
 export type KnowledgeBase = { id: string; name: string; description: string; source_count: number; created_at: string; updated_at: string };
 export type KnowledgeSource = { id: string; kind: 'file' | 'url'; label: string; url: string | null;
   content_type: string | null; size_bytes: number; created_at: string };
-export type KnowledgeBaseDetail = KnowledgeBase & { sources: KnowledgeSource[] };
+export type KnowledgeBaseDetail = KnowledgeBase & { sources: KnowledgeSource[]; pagination?: PageInfo };
 export type TelephonyUsageRate = { number_id: string; inbound_per_minute: string | null; outbound_per_minute: string | null; updated_at: string };
-export type UsagePricing = { currency: string; rates: TelephonyUsageRate[] };
+export type UsagePricing = { currency: string; rates: TelephonyUsageRate[]; pagination?: PageInfo };
 export type AgentProvider = { id: string; label: string; models?: string[]; default_model?: string };
 export type AgentTTSVoice = { id: string; label: string; name?: string; gender?: 'male' | 'female' | 'neutral' | 'unspecified';
   languages: string[]; recommended_languages?: string[]; persona_language?: string; purpose?: string; style?: string };
@@ -267,30 +278,58 @@ export type AgentStageProviders = { stt: AgentProvider[]; tts: AgentProvider[]; 
 export type AgentsResponse = { core_engine: AgentProvider; stage_providers: AgentStageProviders;
   post_call_models_by_provider: Record<string, string[]>;
   tts_voices_by_model: Record<string, Record<string, AgentTTSVoice[]>>;
-  tts_languages_by_model: Record<string, Record<string, AgentTTSLanguage[]>>; agents: AgentProfile[] };
+  tts_languages_by_model: Record<string, Record<string, AgentTTSLanguage[]>>; agents: AgentProfile[]; pagination?: PageInfo };
 export type Outbound = { batch_id: string; status: string; jobs: {
   job_id: string; destination: string; status: string; session_id?: string | null; error?: string | null;
-}[] };
+}[]; pagination?: PageInfo };
 
-export const getTelephonyConfig = async () => (await api.get<TelephonyConfig>(`${customerPath}/telephony-config`)).data;
-export const getProviderProfiles = async () => (await api.get<ProviderProfiles>(`${customerPath}/provider-profiles`)).data;
-export const getProviderNumbers = async (profileId: string) => (await api.get<ProviderNumbersSnapshot>(
-  `${customerPath}/provider-profiles/${encodeURIComponent(profileId)}/numbers`)).data;
-export const getProviderUsage = async (profileId: string, startDate: string, endDate: string) =>
+export const getTelephonyConfigPage = async (limit = 100, offset = 0) =>
+  (await api.get<TelephonyConfig>(`${customerPath}/telephony-config`, { params: { limit, offset } })).data;
+export const getTelephonyConfig = () => getTelephonyConfigPage();
+export const getProviderProfilesPage = async (limit = 100, offset = 0) =>
+  (await api.get<ProviderProfiles>(`${customerPath}/provider-profiles`, { params: { limit, offset } })).data;
+export const getProviderProfiles = () => getProviderProfilesPage();
+export const getProviderNumbers = async (profileId: string, limit = 100, offset = 0) => (await api.get<ProviderNumbersSnapshot>(
+  `${customerPath}/provider-profiles/${encodeURIComponent(profileId)}/numbers`, { params: { limit, offset } })).data;
+export const getProviderUsage = async (profileId: string, startDate: string, endDate: string, limit = 100, offset = 0) =>
   (await api.get<ProviderUsageSnapshot>(`${customerPath}/provider-profiles/${encodeURIComponent(profileId)}/usage`, {
-    params: { start_date: startDate, end_date: endDate },
+    params: { start_date: startDate, end_date: endDate, limit, offset },
   })).data;
+export const getCallsPage = async (limit = 100, offset = 0, direction?: Call['direction']) => {
+  const data = (await api.get<{ calls: Call[]; pagination: PageInfo }>(`${customerPath}/calls`, {
+    params: { limit, offset, direction },
+  })).data;
+  return { items: data.calls, pagination: data.pagination } satisfies PageResult<Call>;
+};
 export const getCalls = async (limit = 100, offset = 0, direction?: Call['direction']) =>
-  (await api.get<{ calls: Call[] }>(`${customerPath}/calls`, { params: { limit, offset, direction } })).data.calls;
+  (await getCallsPage(limit, offset, direction)).items;
 export const getCall = async (sessionId: string) => (await api.get<Call>(
   `${customerPath}/calls/${encodeURIComponent(sessionId)}`)).data;
-export const getCapacity = async () => (await api.get<Capacity>(`${customerPath}/capacity`)).data;
+export const getCapacityPage = async (limit = 100, offset = 0) =>
+  (await api.get<Capacity>(`${customerPath}/capacity`, { params: { limit, offset } })).data;
+export const getCapacity = () => getCapacityPage();
 export const getRecording = async () => (await api.get<{ mode: RecordingMode; source: string }>(`${customerPath}/recording-config`)).data;
 export const getPostConfig = async () => (await api.get<PostConfig>(`${customerPath}/postcall-config`)).data;
-export const getAgents = async () => (await api.get<AgentsResponse>(`${customerPath}/agents`)).data;
-export const getKnowledgeBases = async () => (await api.get<{ knowledge_bases: KnowledgeBase[] }>(`${customerPath}/knowledge-bases`)).data.knowledge_bases;
-export const getMCPServers = async () => (await api.get<{ servers: MCPServer[] }>(`${customerPath}/mcp-servers`)).data.servers;
-export const getUsagePricing = async () => (await api.get<UsagePricing>(`${customerPath}/usage-pricing`)).data;
+export const getAgentsPage = async (limit = 100, offset = 0) =>
+  (await api.get<AgentsResponse>(`${customerPath}/agents`, { params: { limit, offset } })).data;
+export const getAgents = () => getAgentsPage();
+export const getKnowledgeBasesPage = async (limit = 100, offset = 0) => {
+  const data = (await api.get<{ knowledge_bases: KnowledgeBase[]; pagination: PageInfo }>(`${customerPath}/knowledge-bases`, {
+    params: { limit, offset },
+  })).data;
+  return { items: data.knowledge_bases, pagination: data.pagination } satisfies PageResult<KnowledgeBase>;
+};
+export const getKnowledgeBases = async () => (await getKnowledgeBasesPage()).items;
+export const getMCPServersPage = async (limit = 100, offset = 0) => {
+  const data = (await api.get<{ servers: MCPServer[]; pagination: PageInfo }>(`${customerPath}/mcp-servers`, {
+    params: { limit, offset },
+  })).data;
+  return { items: data.servers, pagination: data.pagination } satisfies PageResult<MCPServer>;
+};
+export const getMCPServers = async () => (await getMCPServersPage()).items;
+export const getUsagePricingPage = async (limit = 500, offset = 0) =>
+  (await api.get<UsagePricing>(`${customerPath}/usage-pricing`, { params: { limit, offset } })).data;
+export const getUsagePricing = () => getUsagePricingPage();
 export function errorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     const detail = error.response?.data?.detail;

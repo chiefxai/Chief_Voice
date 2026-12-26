@@ -38,8 +38,10 @@ class WorkspaceAccessStore(Protocol):
 
     def create_workspace(self, user_id: str, label: str) -> dict: ...
     def memberships(self, user_id: str) -> list[dict]: ...
+    def memberships_page(self, user_id: str, limit: int, offset: int) -> tuple[list[dict], int]: ...
     def role_for(self, user_id: str, workspace_id: str) -> Role | None: ...
     def members(self, workspace_id: str) -> list[dict]: ...
+    def members_page(self, workspace_id: str, limit: int, offset: int) -> tuple[list[dict], int]: ...
     def add_member(self, workspace_id: str, user_id: str, role: Role) -> None: ...
     def update_role(self, workspace_id: str, user_id: str, role: Role) -> dict | None: ...
     def remove_member(self, workspace_id: str, user_id: str) -> bool: ...
@@ -200,6 +202,15 @@ class SQLiteWorkspaceAccessStore:
                 WHERE m.user_id = ? ORDER BY COALESCE(w.label, m.workspace_id), m.workspace_id""", (user_id,)).fetchall()
         return [dict(row) for row in rows]
 
+    def memberships_page(self, user_id: str, limit: int, offset: int) -> tuple[list[dict], int]:
+        with closing(self._connection()) as db:
+            total = int(db.execute("SELECT COUNT(*) FROM workspace_memberships WHERE user_id = ?", (user_id,)).fetchone()[0])
+            rows = db.execute("""SELECT m.workspace_id AS id, COALESCE(w.label, m.workspace_id) AS label, m.role
+                FROM workspace_memberships m LEFT JOIN console_workspaces w ON w.id = m.workspace_id
+                WHERE m.user_id = ? ORDER BY COALESCE(w.label, m.workspace_id), m.workspace_id LIMIT ? OFFSET ?""",
+                              (user_id, limit, offset)).fetchall()
+        return [dict(row) for row in rows], total
+
     def role_for(self, user_id: str, workspace_id: str) -> Role | None:
         with closing(self._connection()) as db:
             row = db.execute("SELECT role FROM workspace_memberships WHERE user_id = ? AND workspace_id = ?",
@@ -212,6 +223,14 @@ class SQLiteWorkspaceAccessStore:
                 WHERE m.workspace_id = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, m.created_at""",
                               (workspace_id,)).fetchall()
         return [{"user_id": row["user_id"], "role": row["role"], "membership_created_at": row["created_at"]} for row in rows]
+
+    def members_page(self, workspace_id: str, limit: int, offset: int) -> tuple[list[dict], int]:
+        with closing(self._connection()) as db:
+            total = int(db.execute("SELECT COUNT(*) FROM workspace_memberships WHERE workspace_id = ?", (workspace_id,)).fetchone()[0])
+            rows = db.execute("""SELECT m.user_id, m.role, m.created_at FROM workspace_memberships m
+                WHERE m.workspace_id = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+                m.created_at, m.user_id LIMIT ? OFFSET ?""", (workspace_id, limit, offset)).fetchall()
+        return [{"user_id": row["user_id"], "role": row["role"], "membership_created_at": row["created_at"]} for row in rows], total
 
     def add_member(self, workspace_id: str, user_id: str, role: Role) -> None:
         with closing(self._connection()) as db, db:

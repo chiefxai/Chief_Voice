@@ -265,7 +265,34 @@ class CallStore:
             )
             return [CallRecord(**dict(row)) for row in rows]
 
-    def platform_analytics(self) -> dict:
+    def count_customer_calls(self, customer_id: str, direction: str | None = None) -> int:
+        direction_filter = {
+            "inbound": " AND channel = 'telephony' AND outbound_job_id IS NULL",
+            "outbound": " AND channel = 'telephony' AND outbound_job_id IS NOT NULL",
+            "direct": " AND channel IN ('web', 'mobile')",
+        }.get(direction, "")
+        with self._connection() as db:
+            row = db.execute("SELECT COUNT(*) FROM calls WHERE customer_id = ?" + direction_filter, (customer_id,)).fetchone()
+            return int(row[0])
+
+    def list_customer_calls_page(self, customer_id: str, limit: int = 50, offset: int = 0,
+                                 direction: str | None = None) -> tuple[list[CallRecord], int]:
+        direction_filter = {
+            "inbound": " AND channel = 'telephony' AND outbound_job_id IS NULL",
+            "outbound": " AND channel = 'telephony' AND outbound_job_id IS NOT NULL",
+            "direct": " AND channel IN ('web', 'mobile')",
+        }.get(direction, "")
+        with self._connection() as db:
+            total = int(db.execute("SELECT COUNT(*) FROM calls WHERE customer_id = ?" + direction_filter,
+                                   (customer_id,)).fetchone()[0])
+            rows = db.execute(
+                "SELECT * FROM calls WHERE customer_id = ?" + direction_filter + " "
+                "ORDER BY COALESCE(hangup_observed_at, answered_observed_at) DESC, session_id DESC LIMIT ? OFFSET ?",
+                (customer_id, limit, offset),
+            ).fetchall()
+            return [CallRecord(**dict(row)) for row in rows], total
+
+    def platform_analytics(self, limit: int = 50, offset: int = 0) -> dict:
         """Return platform-wide, non-identifying usage totals for super-admins."""
         today = datetime.now(timezone.utc).date()
         first_day = today - timedelta(days=6)
@@ -298,7 +325,7 @@ class CallStore:
                         MAX(COALESCE(hangup_observed_at, answered_observed_at)) AS last_activity_at
                     FROM calls WHERE created_by_user_id IS NOT NULL GROUP BY created_by_user_id
                 ) c ON c.user_id = u.id
-                ORDER BY call_sessions DESC, u.display_name, u.email""").fetchall()
+                ORDER BY call_sessions DESC, u.display_name, u.email LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
             daily_rows = db.execute("""SELECT substr(COALESCE(hangup_observed_at, answered_observed_at), 1, 10) AS day,
                     COUNT(*) AS total
                 FROM calls
@@ -312,6 +339,10 @@ class CallStore:
             "workspaces": int(workspaces["total"] or 0),
             "workspaces_with_calls": int(summary["workspaces_with_calls"] or 0),
             "users": int(users["total"] or 0),
+            "user_usage_pagination": {"limit": limit, "offset": offset,
+                                      "total": int(users["total"] or 0),
+                                      "has_more": offset + limit < int(users["total"] or 0),
+                                      "next_offset": offset + limit if offset + limit < int(users["total"] or 0) else None},
             "user_usage": [{"user_id": row["user_id"], "display_name": row["display_name"],
                             "email": row["email"], "workspace_count": int(row["workspace_count"] or 0),
                             "call_sessions": int(row["call_sessions"] or 0),
