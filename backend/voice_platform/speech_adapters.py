@@ -12,12 +12,14 @@ import io
 import json
 import wave
 from collections.abc import Awaitable, Callable
+from functools import lru_cache
+from threading import Lock
 from typing import Protocol, cast
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.oauth2.id_token import fetch_id_token
+from google.oauth2.id_token import fetch_id_token_credentials
 
 from .contracts import ProtocolError
 from .tts_preview import synthesize_voice_preview
@@ -67,14 +69,27 @@ def _service_endpoint(service_url: str, path: str) -> str:
     return base + path
 
 
+_speech_identity_lock = Lock()
+
+
+@lru_cache(maxsize=16)
+def _speech_identity(audience: str):
+    return fetch_id_token_credentials(audience)
+
+
 def _authorized_post(service_url: str, path: str, body: dict, *, timeout: float = 45,
                      response_is_audio: bool = False) -> bytes | dict:
     try:
-        token = fetch_id_token(GoogleAuthRequest(), service_url)
+        endpoint = _service_endpoint(service_url, path)
+        headers = {"Content-Type": "application/json"}
+        # Each service has its own audience. The library reuses fresh tokens
+        # and refreshes them before expiry.
+        with _speech_identity_lock:
+            _speech_identity(service_url).before_request(GoogleAuthRequest(), "POST", endpoint, headers)
         request = Request(
-            _service_endpoint(service_url, path),
+            endpoint,
             data=json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+            headers=headers,
             method="POST",
         )
         with urlopen(request, timeout=timeout) as response:

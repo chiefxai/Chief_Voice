@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import math
 import os
@@ -12,6 +13,7 @@ import struct
 import time
 import uuid
 from collections.abc import Callable
+from threading import Lock
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -34,6 +36,7 @@ from .stage_providers import (
 
 _TURN_SILENCE_MS = 640
 _STT_TAIL_MS = 160
+_EARLY_STT_MS = 200
 _NO_INPUT_TIMEOUT_MS = 5_000
 _NO_INPUT_TIMEOUT_SECONDS = _NO_INPUT_TIMEOUT_MS / 1_000
 _NO_INPUT_MAX_REMINDERS = 3
@@ -118,24 +121,37 @@ def _llm_post_json(url: str, payload: dict, headers: dict[str, str], timeout: fl
     return result
 
 
+_VERTEX_SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
+_vertex_identity_lock = Lock()
+
+
+@lru_cache(maxsize=1)
+def _vertex_workload_identity():
+    return google.auth.default(scopes=_VERTEX_SCOPES)
+
+
 def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> CompletionResult:
     raw = credentials.get("service_account_json", "").strip()
     try:
-        scopes = ["https://www.googleapis.com/auth/cloud-platform"]
         if raw:
             info = json.loads(raw)
             project = info.get("project_id") if isinstance(info, dict) else None
             if not isinstance(project, str) or not project:
                 raise ValueError("project missing")
-            credential = service_account.Credentials.from_service_account_info(info, scopes=scopes)
+            credential = service_account.Credentials.from_service_account_info(info, scopes=_VERTEX_SCOPES)
+            credential.refresh(GoogleAuthRequest())
+            token = credential.token
         else:
             # Cloud Run already provides an attached workload identity. Prefer
             # it when the platform credential registry has no explicit key.
-            credential, project = google.auth.default(scopes=scopes)
+            with _vertex_identity_lock:
+                credential, project = _vertex_workload_identity()
+                if not credential.valid:
+                    credential.refresh(GoogleAuthRequest())
+                token = credential.token
             project = project or os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("GCLOUD_PROJECT")
             if not isinstance(project, str) or not project:
                 raise ValueError("project missing")
-        credential.refresh(GoogleAuthRequest())
         system = next((message["content"] for message in messages if message["role"] == "system"), "")
         contents = [
             {"role": "model" if message["role"] == "assistant" else "user",
@@ -156,7 +172,7 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
         }
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
-        response = _llm_post_json(endpoint, payload, {"Authorization": f"Bearer {credential.token}"}, timeout=35)
+        response = _llm_post_json(endpoint, payload, {"Authorization": f"Bearer {token}"}, timeout=35)
         usage = response.get("usageMetadata") if isinstance(response.get("usageMetadata"), dict) else {}
         input_tokens = _token_count(usage.get("promptTokenCount"))
         output_tokens = _token_count(usage.get("candidatesTokenCount"))
@@ -237,7 +253,9 @@ class ManagedRealtimeRuntime:
         self.tts_model_languages = stage_model_languages("tts", self.tts_provider, self.tts_model)
         self.tts_languages = agent_model_languages(self.tts_model_languages, self.languages)
         self.events: asyncio.Queue[object] = asyncio.Queue(maxsize=2048)
-        self.utterances: asyncio.Queue[bytes] = asyncio.Queue(maxsize=4)
+        self.utterances: asyncio.Queue[tuple[bytes, asyncio.Task[str | None] | None]] = asyncio.Queue(maxsize=4)
+        self.early_stt: asyncio.Task[str | None] | None = None
+        self.early_stt_usable = False
         self.pre_roll: deque[bytes] = deque(maxlen=_PRE_ROLL_FRAMES)
         self.vad_onset_frames: deque[bytes] = deque(maxlen=_VAD_ONSET_CONFIRMATION_FRAMES)
         self.pending_audio: deque[tuple[str, bytes]] = deque()
@@ -367,8 +385,22 @@ class ManagedRealtimeRuntime:
             self.segment_frames += 1
             if voiced:
                 self.silence_bytes = 0
+                self.early_stt_usable = False
             else:
                 self.silence_bytes += len(pcm)
+                if (
+                    self.silence_bytes >= _EARLY_STT_MS * BYTES_PER_MS
+                    and self.early_stt is None
+                    and self.stt_adapter is not None
+                    and self.utterances.empty()
+                    and self.segment_frames < _MAX_UTTERANCE_FRAMES
+                ):
+                    # Start decoding during the endpoint wait. The decoder
+                    # receives the same samples as the finalized turn if the
+                    # caller stays quiet. A resumed turn invalidates this result.
+                    end = len(self.segment) - self.silence_bytes + _STT_TAIL_MS * BYTES_PER_MS
+                    self.early_stt = asyncio.create_task(self._preview_transcription(bytes(self.segment[:end])))
+                    self.early_stt_usable = True
         if self.segment and (
             self.silence_bytes >= _TURN_SILENCE_MS * BYTES_PER_MS or self.segment_frames >= _MAX_UTTERANCE_FRAMES
         ):
@@ -383,9 +415,12 @@ class ManagedRealtimeRuntime:
             self._emit_event("speech_segment_queued", input_duration_ms=round(len(utterance) / 48),
                              vad_threshold=_VAD_RMS_THRESHOLD, **self._pcm_metrics(utterance))
             try:
-                self.utterances.put_nowait(utterance)
+                self.utterances.put_nowait((utterance, self.early_stt if self.early_stt_usable else None))
             except asyncio.QueueFull as exc:
                 raise ProtocolError("stt_utterance_queue_overflow") from exc
+            finally:
+                self.early_stt = None
+                self.early_stt_usable = False
 
     async def receive(self) -> AgentStarted | AgentAudio | AgentDone | EndCallRequested | CallerStarted | TranscriptFinal:
         while True:
@@ -420,23 +455,37 @@ class ManagedRealtimeRuntime:
                         self._schedule_no_input_watchdog()
                 return event
 
+    async def _transcribe(self, pcm: bytes) -> str:
+        model = self.stt_model
+        adapter = self.stt_adapter
+        if adapter is None:
+            raise ProtocolError("runtime_stt_adapter_unavailable")
+        result = await self._run_stage(
+            f"{self.stt_provider}.transcribe", self.stt_provider, model,
+            lambda: adapter.transcribe(
+                pcm=pcm, model=model, service_url=self.stt_url, credentials=self.stt_credentials,
+            ),
+            input_duration_ms=round(len(pcm) / BYTES_PER_MS), **self._pcm_metrics(pcm),
+        )
+        self._emit_usage("stt", self.stt_provider, model, "audio_minute", len(pcm) / 2_880_000)
+        return result.strip() if isinstance(result, str) else ""
+
+    async def _preview_transcription(self, pcm: bytes) -> str | None:
+        try:
+            return await self._transcribe(pcm)
+        except Exception:
+            # The finalized turn can retry through the normal STT path.
+            return None
+
     async def _transcribe_worker(self) -> None:
         while True:
-            pcm = await self.utterances.get()
+            pcm, preview = await self.utterances.get()
             try:
                 model = self.stt_model
-                if self.stt_adapter is None:
-                    raise ProtocolError("runtime_stt_adapter_unavailable")
-                result = await self._run_stage(
-                    f"{self.stt_provider}.transcribe", self.stt_provider, model,
-                    lambda: self.stt_adapter.transcribe(
-                        pcm=pcm, model=model, service_url=self.stt_url, credentials=self.stt_credentials,
-                    ),
-                    input_duration_ms=round(len(pcm) / 48), **self._pcm_metrics(pcm),
-                )
-                self._emit_usage("stt", self.stt_provider, model, "audio_minute", len(pcm) / 2_880_000)
-                text = result if isinstance(result, str) else None
-                if not isinstance(text, str) or not text.strip():
+                text = await preview if preview is not None else None
+                if text is None:
+                    text = await self._transcribe(pcm)
+                if not text:
                     self.empty_transcript_turns += 1
                     final_attempt = self.empty_transcript_turns > 3
                     self._emit_event("runtime_stage_result", stage=f"{self.stt_provider}.transcribe", provider=self.stt_provider,
@@ -794,3 +843,10 @@ class ManagedRealtimeRuntime:
         if self.worker:
             self.worker.cancel()
             await asyncio.gather(self.worker, return_exceptions=True)
+        if self.early_stt:
+            self.early_stt.cancel()
+        while not self.utterances.empty():
+            _, preview = self.utterances.get_nowait()
+            if preview is not None:
+                preview.cancel()
+            self.utterances.task_done()
