@@ -37,6 +37,7 @@ _NO_INPUT_TIMEOUT_SECONDS = _TURN_SILENCE_MS / 1_000
 _NO_INPUT_MAX_REMINDERS = 3
 _PRE_ROLL_FRAMES = 10
 _MAX_UTTERANCE_FRAMES = 750
+_AUDIO_FRAME_BYTES = 960
 _TTS_FRAME_BYTES = 960
 _MAX_HISTORY_MESSAGES = 20
 _VAD_RMS_THRESHOLD = 420
@@ -319,7 +320,10 @@ class ManagedRealtimeRuntime:
             onset_pcm = b"".join(self.vad_onset_frames)
             self.segment.extend(b"".join(self.pre_roll))
             self.pre_roll.clear()
-            self.segment_frames = len(self.vad_onset_frames)
+            # The pre-roll is part of the submitted utterance too. Count the
+            # complete payload so the 15-second client cap matches Sherpa's
+            # request limit instead of overrunning it by the pre-roll length.
+            self.segment_frames = len(self.segment) // _AUDIO_FRAME_BYTES
             self.vad_onset_frames.clear()
             self._emit_event("speech_segment_started", vad_threshold=_VAD_RMS_THRESHOLD,
                              vad_onset_frames=_VAD_ONSET_CONFIRMATION_FRAMES,

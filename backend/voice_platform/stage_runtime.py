@@ -18,6 +18,7 @@ import uuid
 import wave
 from collections.abc import Callable
 from io import BytesIO
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from google.auth.transport.requests import Request as GoogleAuthRequest
@@ -49,6 +50,10 @@ def _post_json(url: str, body: dict, audience: str, timeout: float = 35) -> dict
         }, method="POST")
         with urlopen(request, timeout=timeout) as response:
             return json.loads(response.read(8_000_000))
+    except HTTPError as exc:
+        # Keep the upstream status visible in structured stage logs without
+        # recording the response body or any request credentials.
+        raise ProtocolError(f"speech_service_http_{exc.code}") from exc
     except Exception as exc:
         raise ProtocolError("speech_service_request_failed") from exc
 
@@ -61,6 +66,8 @@ def _get_wav(url: str, body: dict, audience: str, timeout: float = 60) -> bytes:
         }, method="POST")
         with urlopen(request, timeout=timeout) as response:
             return response.read(8_000_000)
+    except HTTPError as exc:
+        raise ProtocolError(f"speech_service_http_{exc.code}") from exc
     except Exception as exc:
         raise ProtocolError("speech_service_request_failed") from exc
 
@@ -191,12 +198,12 @@ class StageAwareRuntime:
                 self.segment.extend(b"".join(self.pre_roll))
                 self.events.put_nowait(CallerStarted())
             self.segment.extend(pcm)
-            self.segment_frames += 1
+            self.segment_frames = len(self.segment) // _FRAME_BYTES
             self.silence_frames = 0
             self.pre_roll.clear()
         elif self.segment:
             self.segment.extend(pcm)
-            self.segment_frames += 1
+            self.segment_frames = len(self.segment) // _FRAME_BYTES
             self.silence_frames += 1
         else:
             self.pre_roll.append(pcm)
