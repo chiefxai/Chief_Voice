@@ -14,11 +14,10 @@ import time
 import uuid
 from collections.abc import Callable
 from threading import Lock
-from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import google.auth
+import numpy as np
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
@@ -26,6 +25,7 @@ from .contracts import (
     BYTES_PER_MS,
     AgentAudio, AgentDone, AgentStarted, CallerStarted, EndCallRequested, ProtocolError, TranscriptFinal,
 )
+from .provider_http import post_json
 from .speech_adapters import stt_adapter, synthesize_with_text_recovery, tts_adapter
 from .stage_providers import (
     agent_model_languages, language_codes, language_label, select_tts_language,
@@ -35,8 +35,11 @@ from .stage_providers import (
 
 
 _TURN_SILENCE_MS = 640
+_SHORT_TURN_SILENCE_MS = 520
+_SHORT_TURN_SPEECH_MS = 1_200
 _STT_TAIL_MS = 160
 _EARLY_STT_MS = 200
+_MAX_EARLY_STT_ATTEMPTS = 2
 _NO_INPUT_TIMEOUT_MS = 5_000
 _NO_INPUT_TIMEOUT_SECONDS = _NO_INPUT_TIMEOUT_MS / 1_000
 _NO_INPUT_MAX_REMINDERS = 3
@@ -102,19 +105,16 @@ def _end_call_result(arguments: object, *, input_tokens: int | None = None,
     return CompletionResult(farewell.strip(), True, input_tokens, output_tokens)
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def _llm_post_json(url: str, payload: dict, headers: dict[str, str], timeout: float = 35) -> dict:
-    request = Request(url, data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(),
-                      headers={"Content-Type": "application/json", "Accept": "application/json", **headers},
-                      method="POST")
     try:
-        with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
-            result = json.loads(response.read(2_000_000))
-    except (HTTPError, URLError, OSError, TimeoutError, ValueError) as exc:
+        status, body = post_json(url, payload, {"Accept": "application/json", **headers},
+                                 timeout=timeout, max_bytes=2_000_000)
+        if not 200 <= status < 300 or len(body) > 2_000_000:
+            raise ProtocolError("runtime_llm_request_failed")
+        result = json.loads(body)
+    except ProtocolError:
+        raise
+    except Exception as exc:
         raise ProtocolError("runtime_llm_request_failed") from exc
     if not isinstance(result, dict):
         raise ProtocolError("runtime_llm_invalid_response")
@@ -256,6 +256,7 @@ class ManagedRealtimeRuntime:
         self.utterances: asyncio.Queue[tuple[bytes, asyncio.Task[str | None] | None]] = asyncio.Queue(maxsize=4)
         self.early_stt: asyncio.Task[str | None] | None = None
         self.early_stt_usable = False
+        self.early_stt_attempts = 0
         self.pre_roll: deque[bytes] = deque(maxlen=_PRE_ROLL_FRAMES)
         self.vad_onset_frames: deque[bytes] = deque(maxlen=_VAD_ONSET_CONFIRMATION_FRAMES)
         self.pending_audio: deque[tuple[str, bytes]] = deque()
@@ -306,7 +307,8 @@ class ManagedRealtimeRuntime:
             f"\n\nSpeech output compatibility: the selected TTS model accepts {language_names}. "
             "Use only those languages and their native writing systems in spoken replies. "
             "Write names and borrowed words phonetically in an accepted script when needed. "
-            "For routine turns, give one short acknowledgment or question and pause for the caller."
+            "For routine turns, speak one short sentence and pause for the caller. "
+            "Start with the answer or next question. Keep required details and confirmations."
         )
         tool_instructions = (
             "\n\nCall the end_call tool only when the caller clearly wants to end the conversation, "
@@ -390,7 +392,9 @@ class ManagedRealtimeRuntime:
                 self.silence_bytes += len(pcm)
                 if (
                     self.silence_bytes >= _EARLY_STT_MS * BYTES_PER_MS
-                    and self.early_stt is None
+                    and self.early_stt_attempts < _MAX_EARLY_STT_ATTEMPTS
+                    and not self.early_stt_usable
+                    and (self.early_stt is None or self.early_stt.done())
                     and self.stt_adapter is not None
                     and self.utterances.empty()
                     and self.segment_frames < _MAX_UTTERANCE_FRAMES
@@ -401,18 +405,24 @@ class ManagedRealtimeRuntime:
                     end = len(self.segment) - self.silence_bytes + _STT_TAIL_MS * BYTES_PER_MS
                     self.early_stt = asyncio.create_task(self._preview_transcription(bytes(self.segment[:end])))
                     self.early_stt_usable = True
+                    self.early_stt_attempts += 1
+        endpoint_ms = _TURN_SILENCE_MS
+        if self.early_stt_usable and len(self.segment) - self.silence_bytes <= _SHORT_TURN_SPEECH_MS * BYTES_PER_MS:
+            endpoint_ms = _SHORT_TURN_SILENCE_MS
         if self.segment and (
-            self.silence_bytes >= _TURN_SILENCE_MS * BYTES_PER_MS or self.segment_frames >= _MAX_UTTERANCE_FRAMES
+            self.silence_bytes >= endpoint_ms * BYTES_PER_MS or self.segment_frames >= _MAX_UTTERANCE_FRAMES
         ):
             # The silence used to detect the turn end need not all go through
             # the recognizer. Keep a short tail for quiet final sounds.
             trimmed_bytes = max(0, self.silence_bytes - _STT_TAIL_MS * BYTES_PER_MS)
             end = len(self.segment) - trimmed_bytes
             utterance = bytes(self.segment[:end])
+            silence_ms = round(self.silence_bytes / BYTES_PER_MS)
             self.segment.clear()
             self.silence_bytes = self.segment_frames = 0
             self.pre_roll.clear()
             self._emit_event("speech_segment_queued", input_duration_ms=round(len(utterance) / 48),
+                             elapsed_ms=silence_ms, outcome="early_stt" if self.early_stt_usable else "full_stt",
                              vad_threshold=_VAD_RMS_THRESHOLD, **self._pcm_metrics(utterance))
             try:
                 self.utterances.put_nowait((utterance, self.early_stt if self.early_stt_usable else None))
@@ -421,6 +431,7 @@ class ManagedRealtimeRuntime:
             finally:
                 self.early_stt = None
                 self.early_stt_usable = False
+                self.early_stt_attempts = 0
 
     async def receive(self) -> AgentStarted | AgentAudio | AgentDone | EndCallRequested | CallerStarted | TranscriptFinal:
         while True:
@@ -624,13 +635,13 @@ class ManagedRealtimeRuntime:
                                  model=self.tts_model, unsupported_scripts=unsupported_scripts, attempt=1)
                 supported_names = ", ".join(language_label(code) for code in self.tts_languages)
                 recovery_messages = [
-                    *messages,
-                    {"role": "assistant", "content": text},
+                    {"role": "system", "content": "Rewrite spoken text. Preserve its meaning and names."},
                     {"role": "user", "content": (
-                        f"Rewrite your previous response with the same meaning using only {supported_names} "
+                        f"Rewrite the quoted text using only {supported_names} "
                         "and the native writing systems accepted by the selected speech voice. Do not use "
                         "unsupported foreign-script words, romanization, or Latin-script words unless English "
-                        "is one of the accepted languages. Return only the revised spoken response."
+                        "is one of the accepted languages. Return only the revised spoken response.\n"
+                        f"Text: {json.dumps(text, ensure_ascii=False)}"
                     )},
                 ]
                 result = await self._run_stage(
@@ -762,14 +773,15 @@ class ManagedRealtimeRuntime:
 
     @staticmethod
     def _pcm_metrics(pcm: bytes) -> dict[str, int | float]:
-        samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
-        if not samples:
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.int32)
+        if not samples.size:
             return {"audio_sample_count": 0, "audio_rms": 0.0, "audio_peak": 0, "audio_clip_samples": 0}
+        magnitude = np.abs(samples)
         return {
-            "audio_sample_count": len(samples),
-            "audio_rms": round(math.sqrt(sum(sample * sample for sample in samples) / len(samples)), 1),
-            "audio_peak": max(abs(sample) for sample in samples),
-            "audio_clip_samples": sum(abs(sample) >= 32760 for sample in samples),
+            "audio_sample_count": samples.size,
+            "audio_rms": round(math.sqrt(float(np.mean(samples * samples, dtype=np.float64))), 1),
+            "audio_peak": int(magnitude.max()),
+            "audio_clip_samples": int(np.count_nonzero(magnitude >= 32760)),
         }
 
     @classmethod
@@ -788,13 +800,9 @@ class ManagedRealtimeRuntime:
         gain = min(_TTS_MAX_GAIN, _TTS_TARGET_RMS / rms, _TTS_PEAK_LIMIT / peak)
         if abs(gain - 1.0) < 0.001:
             return pcm, 1.0
-        samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+        samples = np.frombuffer(pcm, dtype="<i2")
         # The gain cap above guarantees that every rounded sample fits.
-        normalized = struct.pack(
-            f"<{len(samples)}h",
-            *(round(sample * gain) for sample in samples),
-        )
-        return normalized, gain
+        return np.rint(samples * gain).astype("<i2").tobytes(), gain
 
     def _emit_event(self, event: str, **fields: object) -> None:
         if self.on_event:

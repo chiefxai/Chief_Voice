@@ -15,13 +15,12 @@ from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from threading import Lock
 from typing import Protocol, cast
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2.id_token import fetch_id_token_credentials
 
 from .contracts import ProtocolError
+from .provider_http import post_json
 from .tts_preview import synthesize_voice_preview
 
 
@@ -86,19 +85,12 @@ def _authorized_post(service_url: str, path: str, body: dict, *, timeout: float 
         # and refreshes them before expiry.
         with _speech_identity_lock:
             _speech_identity(service_url).before_request(GoogleAuthRequest(), "POST", endpoint, headers)
-        request = Request(
-            endpoint,
-            data=json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(),
-            headers=headers,
-            method="POST",
-        )
-        with urlopen(request, timeout=timeout) as response:
-            payload = response.read(8_000_001)
+        status, payload = post_json(endpoint, body, headers, timeout=timeout, max_bytes=8_000_000)
+        if not 200 <= status < 300:
+            raise ProtocolError(f"speech_service_http_{status}")
         if len(payload) > 8_000_000:
             raise ProtocolError("speech_provider_response_too_large")
         return payload if response_is_audio else json.loads(payload)
-    except HTTPError as exc:
-        raise ProtocolError(f"speech_service_http_{exc.code}") from exc
     except ProtocolError:
         raise
     except Exception as exc:
