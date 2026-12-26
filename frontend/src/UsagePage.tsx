@@ -11,6 +11,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
 function duration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return '—';
@@ -48,7 +49,9 @@ export default function UsagePage({ calls, onSelect }: {
   const [currency, setCurrency] = useState('USD');
   const [rateDrafts, setRateDrafts] = useState<Record<string, { inbound: string; outbound: string }>>({});
   const [tablePage, setTablePage] = useState(0);
-  const [tableLimit, setTableLimit] = useState(10);
+  const [tableLimit, setTableLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
+  const [providerPage, setProviderPage] = useState(0);
+  const [providerLimit, setProviderLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const [providerProfileId, setProviderProfileId] = useState('');
   const [providerSearch, setProviderSearch] = useState('');
   const [providerFilterAnchor, setProviderFilterAnchor] = useState<HTMLElement | null>(null);
@@ -63,6 +66,7 @@ export default function UsagePage({ calls, onSelect }: {
   });
   function fetchProviderUsage(profileId = providerProfileId || defaultProviderProfileId,
     startDate = providerStartDate, endDate = providerEndDate) {
+    setProviderPage(0);
     providerUsageRequest.reset();
     if (!profileId || !startDate || !endDate || startDate > endDate) return;
     providerUsageRequest.mutate({ profileId, startDate, endDate });
@@ -141,6 +145,9 @@ export default function UsagePage({ calls, onSelect }: {
     return [record.id, record.direction, record.from_number, record.to_number, record.started_at]
       .some(value => String(value || '').toLowerCase().includes(needle));
   });
+  const visibleProviderPage = Math.min(providerPage, Math.max(0, Math.ceil(providerUsageRecords.length / providerLimit) - 1));
+  const providerPageStart = visibleProviderPage * providerLimit;
+  const visibleProviderRecords = providerUsageRecords.slice(providerPageStart, providerPageStart + providerLimit);
 
   return <div className="usage-page">
     {(pricing.isError || telephony.isError) && <Alert severity="warning">
@@ -200,7 +207,7 @@ export default function UsagePage({ calls, onSelect }: {
           {providerProfiles.isPending && <LoadingState className="provider-usage-loading" label="Loading connections…" variant="compact" />}
         </div>
         <TextField className="provider-usage-search" size="small" placeholder="Search calls, numbers, or direction"
-          value={providerSearch} onChange={event => setProviderSearch(event.target.value)}
+          value={providerSearch} onChange={event => { setProviderSearch(event.target.value); setProviderPage(0); }}
           slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search size={17} /></InputAdornment> } }} />
         <IconButton className={'provider-usage-filter ' + (providerFilterAnchor ? 'active' : '')}
           aria-label="Filter provider usage" title="Filter provider usage"
@@ -261,7 +268,7 @@ export default function UsagePage({ calls, onSelect }: {
             { id: 'estimated-cost', label: 'Est. telephony cost', width: 145, minWidth: 110 },
             { id: 'ai-cost', label: 'AI stage cost', width: 120, minWidth: 95 },
             { id: 'actual-cost', label: 'Provider reported cost', width: 150, minWidth: 120 },
-          ]}><tbody>{providerUsageRecords.map(record => <tr key={record.id}>
+          ]}><tbody>{visibleProviderRecords.map(record => <tr key={record.id}>
               <td><code>{record.id.slice(0, 12)}</code></td><td>{record.direction}</td><td>{startedAt(record.started_at)}</td>
               <td>{duration(record.duration_seconds)}</td><td>{duration(record.billable_seconds)}</td>
               <td>{moneyIn(record.estimated_telephony_cost, record.estimated_telephony_currency)}</td>
@@ -275,6 +282,10 @@ export default function UsagePage({ calls, onSelect }: {
             {providerUsageRequest.data.records.length ? 'No provider usage records match this search.' : 'No provider usage records for this period.'}
           </Typography>}
         </div>
+        <TablePagination className="table-pagination" component="div" count={providerUsageRecords.length}
+          page={visibleProviderPage} rowsPerPage={providerLimit} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Limit:"
+          onPageChange={(_, page) => setProviderPage(page)}
+          onRowsPerPageChange={event => { setProviderLimit(Number(event.target.value)); setProviderPage(0); }} />
       </>}
     </Paper>
 

@@ -19,6 +19,7 @@ import WebSocketPage from './WebSocketPage';
 import UsagePage from './UsagePage';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 import { AudioWavePlayer } from './AudioWavePlayer';
 import KnowledgeBasePage from './KnowledgeBasePage';
 import MCPServersPage from './MCPServersPage';
@@ -311,7 +312,7 @@ function CallTable({ calls, onSelect, scrollClassName, emptyTitle = 'No calls ye
   onPageChange?: (offset: number) => void; onLimitChange?: (limit: number) => void;
 }) {
   const [localPage, setLocalPage] = useState(0);
-  const [localRowsPerPage, setLocalRowsPerPage] = useState(10);
+  const [localRowsPerPage, setLocalRowsPerPage] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const rowsPerPage = pagination ? (limit || pagination.limit) : localRowsPerPage;
   const page = pagination ? Math.floor((offset || 0) / rowsPerPage) : localPage;
   const count = pagination?.total ?? calls.length;
@@ -548,7 +549,7 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
     <div className="overview-grid"><Paper className="panel table-panel" elevation={0}>
       <div className="panel-heading"><div><div className="eyebrow">Session activity</div><h3>Recent calls</h3></div>
         <Button size="small" onClick={() => navigate('Call history')}>View all <ChevronRight size={16} /></Button></div>
-      <CallTable calls={calls.slice(0, 6)} onSelect={select} />
+      <CallTable calls={calls} onSelect={select} />
     </Paper><CapacityPanel routes={routes} runtimeEnabled={runtimeEnabled} /></div>
   </>;
 }
@@ -815,8 +816,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   const [filter, setFilter] = useState('');
   const [historyOffset, setHistoryOffset] = useState(0);
   const [inboundOffset, setInboundOffset] = useState(0);
-  const [historyLimit, setHistoryLimit] = useState(100);
-  const [inboundLimit, setInboundLimit] = useState(100);
+  const [historyLimit, setHistoryLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
+  const [inboundLimit, setInboundLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const [phoneNumberCreateRequest, setPhoneNumberCreateRequest] = useState(0);
   const [knowledgeCreateRequest, setKnowledgeCreateRequest] = useState(0);
   const [mcpCreateRequest, setMcpCreateRequest] = useState(0);

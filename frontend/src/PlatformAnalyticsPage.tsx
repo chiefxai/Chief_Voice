@@ -5,10 +5,11 @@ import { Alert, Paper, TablePagination, Typography } from '@mui/material';
 import { errorMessage, getPlatformAnalytics } from './api';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
 export default function PlatformAnalyticsPage() {
   const [userPage, setUserPage] = useState(0);
-  const [userLimit, setUserLimit] = useState(10);
+  const [userLimit, setUserLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const query = useQuery({ queryKey: ['platform-analytics', userPage, userLimit],
     queryFn: () => getPlatformAnalytics(userLimit, userPage * userLimit) });
   const data = query.data;

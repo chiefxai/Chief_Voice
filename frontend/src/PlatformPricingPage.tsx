@@ -6,6 +6,7 @@ import { getPlatformPricing, PlatformPricingRate, savePlatformPricing, errorMess
 import { useToast } from './ToastProvider';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
 const currencies = ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'JPY'];
 type Draft = { provider_cost: string; customer_price: string };
@@ -17,7 +18,7 @@ export default function PlatformPricingPage() {
   const [currency, setCurrency] = useState('USD');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [page, setPage] = useState(0);
-  const [limit, setLimit] = useState(10);
+  const [limit, setLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   useEffect(() => {
     if (!pricing.data) return;
     setCurrency(pricing.data.currency);

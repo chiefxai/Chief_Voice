@@ -15,6 +15,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
 type Limit = number | string;
 type View = 'all' | 'configured' | 'unassigned';
@@ -148,7 +149,7 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
   const [view, setView] = useState<View>('all');
   const [search, setSearch] = useState('');
   const [tablePage, setTablePage] = useState(0);
-  const [tableLimit, setTableLimit] = useState(10);
+  const [tableLimit, setTableLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
 
   const saved = () => {
     setEditor(null);
