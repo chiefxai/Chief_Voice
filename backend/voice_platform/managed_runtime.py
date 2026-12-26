@@ -30,9 +30,11 @@ from .stage_runtime import _get_wav, _language_codes, _post_json as _speech_post
 from .tts_preview import synthesize_voice_preview
 
 
-# Keep a caller turn open across natural pauses. At 20 ms per frame, 36 frames
-# gives Indic speech a 720 ms endpointing window instead of splitting at 520 ms.
-_SILENCE_FRAMES = 36
+_TURN_SILENCE_MS = 6_000
+_AUDIO_FRAME_MS = 20
+_SILENCE_FRAMES = _TURN_SILENCE_MS // _AUDIO_FRAME_MS
+_NO_INPUT_TIMEOUT_SECONDS = _TURN_SILENCE_MS / 1_000
+_NO_INPUT_MAX_REMINDERS = 3
 _PRE_ROLL_FRAMES = 10
 _MAX_UTTERANCE_FRAMES = 750
 _TTS_FRAME_BYTES = 960
@@ -239,6 +241,8 @@ class ManagedRealtimeRuntime:
         self.closing = False
         self.end_call_response_id: str | None = None
         self.end_call_event_ready = False
+        self.no_input_task: asyncio.Task | None = None
+        self.no_input_reminders = 0
 
     async def configure(self, instructions: str) -> None:
         stt_provider = str(self.profile.get("stt_provider") or "sherpa").lower()
@@ -311,6 +315,7 @@ class ManagedRealtimeRuntime:
             self.vad_onset_frames.append(pcm)
             if len(self.vad_onset_frames) < _VAD_ONSET_CONFIRMATION_FRAMES:
                 return
+            self._cancel_no_input_watchdog(reset_reminders=True)
             onset_pcm = b"".join(self.vad_onset_frames)
             self.segment.extend(b"".join(self.pre_roll))
             self.pre_roll.clear()
@@ -367,9 +372,11 @@ class ManagedRealtimeRuntime:
             if isinstance(event, ProtocolError):
                 raise event
             if isinstance(event, (AgentStarted, AgentAudio, AgentDone, CallerStarted, TranscriptFinal)):
-                if (isinstance(event, AgentDone) and event.status == "completed"
-                        and event.response_id == self.end_call_response_id):
-                    self.end_call_event_ready = True
+                if isinstance(event, AgentDone) and event.status == "completed":
+                    if event.response_id == self.end_call_response_id:
+                        self.end_call_event_ready = True
+                    else:
+                        self._schedule_no_input_watchdog()
                 return event
 
     async def _transcribe_worker(self) -> None:
@@ -442,6 +449,49 @@ class ManagedRealtimeRuntime:
                 end_call_after_response=end_call_after_response,
             )
         )
+
+    def _cancel_no_input_watchdog(self, *, reset_reminders: bool = False) -> None:
+        task = self.no_input_task
+        self.no_input_task = None
+        if task and task is not asyncio.current_task():
+            task.cancel()
+        if reset_reminders:
+            self.no_input_reminders = 0
+
+    def _schedule_no_input_watchdog(self) -> None:
+        self._cancel_no_input_watchdog()
+        self.no_input_task = asyncio.create_task(self._handle_no_input())
+
+    async def _handle_no_input(self) -> None:
+        try:
+            await asyncio.sleep(_NO_INPUT_TIMEOUT_SECONDS)
+            if self.closing or self.segment or self.pending_response_id:
+                return
+            if self.response_task and not self.response_task.done():
+                return
+            self.no_input_reminders += 1
+            end_call = self.no_input_reminders > _NO_INPUT_MAX_REMINDERS
+            self._emit_event(
+                "runtime_turn_recovery", reason="no_caller_audio", attempt=self.no_input_reminders,
+                recovery="end_call" if end_call else "ask_repeat", timeout_ms=_TURN_SILENCE_MS,
+            )
+            instruction = (
+                "The caller remained silent for six seconds after three reminders. In the current "
+                "conversation language, say a brief polite goodbye, then end the call. Do not ask "
+                "another question."
+                if end_call else
+                "The caller has been silent and no speech has been heard for six seconds after your "
+                "last response. Say one brief, natural sentence in the same language you have been "
+                "using that means, I cannot hear you, please speak when you are ready. Do not mention "
+                "silence detection, a timeout, or technical problems. Do not repeat a new attendance "
+                "question yet."
+            )
+            self._start_response(instruction, add_to_history=False, end_call_after_response=end_call)
+        except asyncio.CancelledError:
+            return
+        finally:
+            if self.no_input_task is asyncio.current_task():
+                self.no_input_task = None
 
     def _interrupt_response(self) -> None:
         self.response_generation += 1
@@ -649,6 +699,7 @@ class ManagedRealtimeRuntime:
 
     async def aclose(self) -> None:
         self.closing = True
+        self._cancel_no_input_watchdog()
         self._interrupt_response()
         if self.worker:
             self.worker.cancel()
