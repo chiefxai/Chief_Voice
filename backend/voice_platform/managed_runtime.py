@@ -9,6 +9,7 @@ from functools import lru_cache
 import json
 import math
 import os
+import re
 import struct
 import time
 import uuid
@@ -36,10 +37,12 @@ from .stage_providers import (
 
 _TURN_SILENCE_MS = 640
 _SHORT_TURN_SILENCE_MS = 520
+_FAST_SHORT_TURN_SILENCE_MS = 380
 _SHORT_TURN_SPEECH_MS = 1_200
 _STT_TAIL_MS = 160
 _EARLY_STT_MS = _STT_TAIL_MS
 _MAX_EARLY_STT_ATTEMPTS = 2
+_LAST_STT_PREVIEW_MS = 320
 _NO_INPUT_TIMEOUT_MS = 5_000
 _NO_INPUT_TIMEOUT_SECONDS = _NO_INPUT_TIMEOUT_MS / 1_000
 _NO_INPUT_MAX_REMINDERS = 3
@@ -55,6 +58,17 @@ _VAD_ONSET_CONFIRMATION_FRAMES = 5
 _TTS_TARGET_RMS = 2600
 _TTS_MAX_GAIN = 2.0
 _TTS_PEAK_LIMIT = 30000
+_AUDIO_AVAILABLE = object()
+
+
+def _split_spoken_reply(text: str) -> tuple[str, str]:
+    # Single sentences keep the existing synthesis path. For longer replies,
+    # use a full opening sentence so the next request can run during playback.
+    if len(text) >= 100:
+        boundary = re.search(r"[.!?।][ \t\n]+", text[:105])
+        if boundary and 24 <= boundary.start() and len(text) - boundary.end() >= 24:
+            return text[:boundary.start() + 1], text[boundary.end():]
+    return text, ""
 
 _END_CALL_TOOL = {
     "name": "end_call",
@@ -136,7 +150,8 @@ def _vertex_workload_identity():
     return google.auth.default(scopes=_VERTEX_SCOPES)
 
 
-def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> CompletionResult:
+def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str], *,
+                       allow_end_call: bool = True) -> CompletionResult:
     raw = credentials.get("service_account_json", "").strip()
     try:
         if raw:
@@ -178,6 +193,8 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
         }
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
+        if not allow_end_call:
+            del payload["tools"]
         response = _llm_post_json(endpoint, payload, {"Authorization": f"Bearer {token}"}, timeout=35)
         usage = response.get("usageMetadata") if isinstance(response.get("usageMetadata"), dict) else {}
         input_tokens = _token_count(usage.get("promptTokenCount"))
@@ -200,14 +217,18 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
     return CompletionResult(text.strip(), False, input_tokens, output_tokens)
 
 
-def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> CompletionResult:
+def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str], *,
+                       allow_end_call: bool = True) -> CompletionResult:
     api_key = credentials.get("api_key", "").strip()
     if not api_key:
         raise ProtocolError("runtime_llm_credentials_unavailable")
-    response = _llm_post_json("https://api.sarvam.ai/v2/chat/completions", {
+    payload = {
         "model": model, "messages": messages, "temperature": 0.25, "max_tokens": 256,
-        "tools": [{"type": "function", "function": _END_CALL_TOOL}], "tool_choice": "auto",
-    }, {"api-subscription-key": api_key}, timeout=35)
+    }
+    if allow_end_call:
+        payload.update(tools=[{"type": "function", "function": _END_CALL_TOOL}], tool_choice="auto")
+    response = _llm_post_json("https://api.sarvam.ai/v2/chat/completions", payload,
+                              {"api-subscription-key": api_key}, timeout=35)
     usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
     input_tokens = _token_count(usage.get("prompt_tokens", usage.get("input_tokens")))
     output_tokens = _token_count(usage.get("completion_tokens", usage.get("output_tokens")))
@@ -270,6 +291,7 @@ class ManagedRealtimeRuntime:
         self.vad_onset_frames: deque[bytes] = deque(maxlen=_VAD_ONSET_CONFIRMATION_FRAMES)
         self.pending_audio: deque[tuple[str, bytes]] = deque()
         self.pending_response_id: str | None = None
+        self.pending_audio_complete = True
         self.segment = bytearray()
         self.silence_bytes = 0
         self.segment_frames = 0
@@ -404,7 +426,11 @@ class ManagedRealtimeRuntime:
                 self.silence_bytes += len(pcm)
                 if (
                     self.silence_bytes >= _EARLY_STT_MS * BYTES_PER_MS
-                    and self.early_stt_attempts < _MAX_EARLY_STT_ATTEMPTS
+                    and (
+                        self.early_stt_attempts < _MAX_EARLY_STT_ATTEMPTS
+                        or (self.early_stt_attempts == _MAX_EARLY_STT_ATTEMPTS
+                            and self.silence_bytes >= _LAST_STT_PREVIEW_MS * BYTES_PER_MS)
+                    )
                     and not self.early_stt_usable
                     and (self.early_stt is None or self.early_stt.done())
                     and self.stt_adapter is not None
@@ -421,7 +447,9 @@ class ManagedRealtimeRuntime:
         endpoint_ms = _TURN_SILENCE_MS
         short_turn = len(self.segment) - self.silence_bytes <= _SHORT_TURN_SPEECH_MS * BYTES_PER_MS
         if self.early_stt_usable and short_turn:
-            endpoint_ms = _SHORT_TURN_SILENCE_MS
+            confirmed_text = (self.early_stt.result() if self.early_stt is not None
+                              and self.early_stt.done() and not self.early_stt.cancelled() else None)
+            endpoint_ms = _FAST_SHORT_TURN_SILENCE_MS if confirmed_text else _SHORT_TURN_SILENCE_MS
         if (
             self.early_stt_usable and self.early_reply is None
             and self.early_stt is not None and self.early_stt.done() and not self.early_stt.cancelled()
@@ -481,7 +509,7 @@ class ManagedRealtimeRuntime:
                     await asyncio.sleep(0.02)
                     if generation != self.response_generation or self.pending_response_id != response_id:
                         continue
-                    if not self.pending_audio and self.pending_response_id == response_id:
+                    if not self.pending_audio and self.pending_audio_complete:
                         self.pending_response_id = None
                         self._emit(AgentDone(response_id, "completed"))
                     return AgentAudio(response_id, pcm)
@@ -704,7 +732,7 @@ class ManagedRealtimeRuntime:
                 ]
                 result = await self._run_stage(
                     "llm.rewrite_for_tts_language", llm_provider, llm_model,
-                    lambda: complete(llm_model, recovery_messages, self.llm_credentials),
+                    lambda: complete(llm_model, recovery_messages, self.llm_credentials, allow_end_call=False),
                 )
                 if not isinstance(result, CompletionResult) or not result.text.strip():
                     raise ProtocolError("runtime_llm_invalid_response")
@@ -743,9 +771,12 @@ class ManagedRealtimeRuntime:
                 self._emit_event("runtime_tts_provider_recovery", provider=tts_provider,
                                  model=tts_model, cause="provider_rejected_text", outcome="fallback")
 
-            audio, text, _ = await synthesize_with_text_recovery(
-                text, recovery_text, synthesize_candidate, on_recovery=report_tts_recovery,
+            first, remaining = _split_spoken_reply(text[:1800])
+            audio, text, recovered = await synthesize_with_text_recovery(
+                first, recovery_text, synthesize_candidate, on_recovery=report_tts_recovery,
             )
+            if recovered:
+                remaining = ""
             self._emit_usage("tts", tts_provider, tts_model, "characters_1000", len(text[:1800]) / 1000)
             if generation != self.response_generation or self.closing:
                 return
@@ -768,11 +799,8 @@ class ManagedRealtimeRuntime:
                              **output_metrics)
             self._emit(AgentStarted(response_id))
             self.pending_response_id = response_id
-            for offset in range(0, len(audio), _TTS_FRAME_BYTES):
-                frame = audio[offset:offset + _TTS_FRAME_BYTES]
-                if len(frame) < _TTS_FRAME_BYTES:
-                    frame += b"\x00" * (_TTS_FRAME_BYTES - len(frame))
-                self.pending_audio.append((response_id, frame))
+            self.pending_audio_complete = not remaining
+            self._queue_audio(response_id, audio)
             if not self.pending_audio:
                 self.pending_response_id = None
                 self._emit(AgentDone(response_id, "completed"))
@@ -780,6 +808,20 @@ class ManagedRealtimeRuntime:
                     self.startup_ready.set_exception(ProtocolError("runtime_tts_empty_audio"))
             elif self.startup_ready and not self.startup_ready.done():
                 self.startup_ready.set_result(None)
+            if remaining:
+                audio, continuation, _ = await synthesize_with_text_recovery(
+                    remaining, recovery_text, synthesize_candidate, on_recovery=report_tts_recovery,
+                )
+                self._emit_usage("tts", tts_provider, tts_model, "characters_1000", len(continuation) / 1000)
+                audio, _, _, _ = await asyncio.to_thread(self._prepare_tts_audio, audio)
+                if generation != self.response_generation or self.closing:
+                    return
+                if add_to_history:
+                    self.messages[-1]["content"] += " " + continuation
+                self._emit(TranscriptFinal(str(uuid.uuid4()), "assistant", continuation, response_id=response_id))
+                self.pending_audio_complete = True
+                self._queue_audio(response_id, audio)
+                self._emit(_AUDIO_AVAILABLE)
         except asyncio.CancelledError:
             if self.pending_response_id == response_id:
                 self.pending_response_id = None
@@ -804,6 +846,11 @@ class ManagedRealtimeRuntime:
                 self.startup_ready.set_exception(error)
             else:
                 self._emit(error)
+
+    def _queue_audio(self, response_id: str, audio: bytes) -> None:
+        for offset in range(0, len(audio), _TTS_FRAME_BYTES):
+            frame = audio[offset:offset + _TTS_FRAME_BYTES].ljust(_TTS_FRAME_BYTES, b"\x00")
+            self.pending_audio.append((response_id, frame))
 
     def _record_llm_usage(self, result: CompletionResult, provider: str, model: str) -> None:
         for metric, quantity in (("input_tokens_1m", result.input_tokens),
