@@ -38,7 +38,9 @@ _MAX_UTTERANCE_FRAMES = 750
 _TTS_FRAME_BYTES = 960
 _MAX_HISTORY_MESSAGES = 20
 _VAD_RMS_THRESHOLD = 420
-_VAD_ONSET_CONFIRMATION_FRAMES = 3
+# Require 100 ms of sustained energy before treating input as speech. The
+# pre-roll still preserves the first syllable while filtering brief transients.
+_VAD_ONSET_CONFIRMATION_FRAMES = 5
 _TTS_TARGET_RMS = 2600
 _TTS_MAX_GAIN = 2.0
 _TTS_PEAK_LIMIT = 30000
@@ -388,6 +390,16 @@ class ManagedRealtimeRuntime:
                 if not isinstance(text, str) or not text.strip():
                     self._emit_event("runtime_stage_result", stage="sherpa.transcribe", provider="sherpa",
                                      model=model, outcome="empty")
+                    self._emit_event(
+                        "runtime_turn_recovery", reason="empty_transcript",
+                        input_duration_ms=round(len(pcm) / 48), **self._pcm_metrics(pcm),
+                    )
+                    self._start_response(
+                        "The caller spoke, but their last answer could not be understood. "
+                        "Briefly ask them to repeat it in the same language. Do not mention "
+                        "speech recognition or a technical problem.",
+                        add_to_history=False,
+                    )
                     continue
                 text = text.strip()
                 self._emit_event("runtime_stage_result", stage="sherpa.transcribe", provider="sherpa",
@@ -405,9 +417,12 @@ class ManagedRealtimeRuntime:
             finally:
                 self.utterances.task_done()
 
-    def _start_response(self) -> None:
+    def _start_response(self, initial_instruction: str | None = None, *,
+                        add_to_history: bool = True) -> None:
         self._interrupt_response()
-        self.response_task = asyncio.create_task(self._respond())
+        self.response_task = asyncio.create_task(
+            self._respond(initial_instruction, add_to_history=add_to_history)
+        )
 
     def _interrupt_response(self) -> None:
         self.response_generation += 1
