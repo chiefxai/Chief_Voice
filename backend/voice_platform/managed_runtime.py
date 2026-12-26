@@ -33,7 +33,10 @@ _MAX_UTTERANCE_FRAMES = 750
 _TTS_FRAME_BYTES = 960
 _MAX_HISTORY_MESSAGES = 20
 _VAD_RMS_THRESHOLD = 420
-_VAD_ONSET_CONFIRMATION_FRAMES = 2
+_VAD_ONSET_CONFIRMATION_FRAMES = 3
+_TTS_TARGET_RMS = 2600
+_TTS_MAX_GAIN = 2.0
+_TTS_PEAK_LIMIT = 30000
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -204,8 +207,8 @@ class ManagedRealtimeRuntime:
             if not voiced:
                 self.vad_onset_frames.clear()
                 return
-            # A single 20 ms transient (including residual speaker echo) must
-            # not cancel the greeting. Confirm speech across two consecutive
+            # A brief mic transient or residual speaker echo must not cancel
+            # the greeting. Confirm speech across three consecutive 20 ms
             # frames, while retaining the existing pre-roll for its onset.
             self.vad_onset_frames.append(pcm)
             if len(self.vad_onset_frames) < _VAD_ONSET_CONFIRMATION_FRAMES:
@@ -341,9 +344,14 @@ class ManagedRealtimeRuntime:
             )
             if generation != self.response_generation or self.closing:
                 return
+            source_audio_metrics = self._pcm_metrics(audio)
+            audio, applied_gain = self._normalize_tts_audio(audio, source_audio_metrics)
             self._emit_event("tts_audio_quality", stage="tts.audio_output", provider=tts_provider,
                              model=tts_model, response_id=response_id,
-                             audio_duration_ms=round(len(audio) / 48), **self._pcm_metrics(audio))
+                             audio_duration_ms=round(len(audio) / 48), applied_gain=round(applied_gain, 3),
+                             source_audio_rms=source_audio_metrics["audio_rms"],
+                             source_audio_peak=source_audio_metrics["audio_peak"],
+                             **self._pcm_metrics(audio))
             self._emit(AgentStarted(response_id))
             self.pending_response_id = response_id
             for offset in range(0, len(audio), _TTS_FRAME_BYTES):
@@ -423,6 +431,23 @@ class ManagedRealtimeRuntime:
             "audio_peak": max(abs(sample) for sample in samples),
             "audio_clip_samples": sum(abs(sample) >= 32760 for sample in samples),
         }
+
+    @staticmethod
+    def _normalize_tts_audio(pcm: bytes, metrics: dict[str, int | float]) -> tuple[bytes, float]:
+        """Raise quiet generated speech while keeping PCM headroom and dynamics."""
+        rms = float(metrics["audio_rms"])
+        peak = int(metrics["audio_peak"])
+        if rms <= 0 or peak <= 0:
+            return pcm, 1.0
+        gain = min(_TTS_MAX_GAIN, _TTS_TARGET_RMS / rms, _TTS_PEAK_LIMIT / peak)
+        if abs(gain - 1.0) < 0.001:
+            return pcm, 1.0
+        samples = struct.unpack("<" + "h" * (len(pcm) // 2), pcm)
+        normalized = struct.pack(
+            "<" + "h" * len(samples),
+            *(max(-_TTS_PEAK_LIMIT, min(_TTS_PEAK_LIMIT, round(sample * gain))) for sample in samples),
+        )
+        return normalized, gain
 
     def _emit_event(self, event: str, **fields: object) -> None:
         if self.on_event:
