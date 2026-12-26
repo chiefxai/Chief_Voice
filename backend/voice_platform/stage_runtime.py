@@ -29,7 +29,7 @@ from websockets.exceptions import ConnectionClosed
 from .contracts import AgentAudio, AgentDone, AgentStarted, CallerStarted, ProtocolError, TranscriptFinal
 
 
-_SILENCE_FRAMES = 300  # 6 seconds at 20 ms per frame, per the platform turn endpoint policy.
+_SILENCE_FRAMES = 250  # 5 seconds at 20 ms per frame, per the platform turn endpoint policy.
 _PRE_ROLL_FRAMES = 10
 _MAX_UTTERANCE_FRAMES = 750  # 15 seconds
 _FRAME_BYTES = 960  # 20 ms, mono PCM16 at 24 kHz
@@ -166,6 +166,7 @@ class StageAwareRuntime:
                         "format": pcm,
                         "turn_detection": {
                             "type": "server_vad",
+                            "silence_duration_ms": 5_000,
                             "interrupt_response": True,
                             "create_response": not self.use_sherpa,
                         },

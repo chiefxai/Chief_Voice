@@ -31,6 +31,7 @@ class HuggingFaceRuntime:
                         "format": pcm,
                         "turn_detection": {
                             "type": "server_vad",
+                            "silence_duration_ms": 5_000,
                             "interrupt_response": True,
                             "create_response": True,
                         },

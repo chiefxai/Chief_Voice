@@ -30,7 +30,7 @@ from .stage_runtime import _get_wav, _language_codes, _post_json as _speech_post
 from .tts_preview import synthesize_voice_preview
 
 
-_TURN_SILENCE_MS = 6_000
+_TURN_SILENCE_MS = 5_000
 _AUDIO_FRAME_MS = 20
 _SILENCE_FRAMES = _TURN_SILENCE_MS // _AUDIO_FRAME_MS
 _NO_INPUT_TIMEOUT_SECONDS = _TURN_SILENCE_MS / 1_000
@@ -480,11 +480,11 @@ class ManagedRealtimeRuntime:
                 recovery="end_call" if end_call else "ask_repeat", timeout_ms=_TURN_SILENCE_MS,
             )
             instruction = (
-                "The caller remained silent for six seconds after three reminders. In the current "
+                "The caller remained silent for five seconds after three reminders. In the current "
                 "conversation language, say a brief polite goodbye, then end the call. Do not ask "
                 "another question."
                 if end_call else
-                "The caller has been silent and no speech has been heard for six seconds after your "
+                "The caller has been silent and no speech has been heard for five seconds after your "
                 "last response. Say one brief, natural sentence in the same language you have been "
                 "using that means, I cannot hear you, please speak when you are ready. Do not mention "
                 "silence detection, a timeout, or technical problems. Do not repeat a new attendance "
