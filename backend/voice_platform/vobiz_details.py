@@ -23,17 +23,21 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def _number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
-    parsed = float(value)
+    try:
+        parsed = float(value.strip() if isinstance(value, str) else value)
+    except ValueError:
+        return None
     return parsed if math.isfinite(parsed) and parsed >= 0 else None
 
 
 def _seconds(value: object) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    parsed = _number(value)
+    if parsed is None:
         return None
-    parsed = int(value)
-    return parsed if parsed >= 0 and parsed == value else None
+    integer = int(parsed)
+    return integer if integer == parsed else None
 
 
 def _string(value: object) -> str | None:
@@ -280,15 +284,18 @@ class VobizDetails:
         identifier = _string(item.get("uuid")) or _string(item.get("id"))
         if not identifier:
             raise ProviderDetailsError("vobiz_invalid_usage_record")
-        direction = _string(item.get("call_direction")) or "unknown"
+        direction = _string(item.get("call_direction")) or _string(item.get("direction")) or "unknown"
+        total_cost = item.get("total_cost")
+        if total_cost is None or total_cost == "":
+            total_cost = item.get("cost")
         return ProviderUsageRecord(
             id=identifier,
             direction=direction,
             from_number=_string(item.get("caller_id_number")),
             to_number=_string(item.get("destination_number")),
-            started_at=_string(item.get("start_time")),
+            started_at=_string(item.get("start_time")) or _string(item.get("start_stamp")),
             duration_seconds=_seconds(item.get("duration")),
             billable_seconds=_seconds(item.get("billsec")),
-            cost=_number(item.get("total_cost", item.get("cost"))),
+            cost=_number(total_cost),
             currency=_string(item.get("currency")),
         )

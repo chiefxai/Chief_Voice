@@ -55,7 +55,7 @@ export default function PlatformPricingPage() {
       <div className="platform-pricing-toolbar">
         <div><span className="eyebrow">Rate catalog</span>
           <Typography component="h2">Provider rates</Typography>
-          <Typography variant="body2" color="text.secondary">Prices are platform-wide. Customer Usage still reports phone-number rates separately.</Typography>
+          <Typography variant="body2" color="text.secondary">Prices are platform-wide. Per-call meters count STT audio, TTS characters, and provider-reported LLM input/output tokens. Customer Usage reports phone-number rates separately.</Typography>
         </div>
         <div className="platform-pricing-actions">
           <TextField select size="small" label="Currency" value={currency} onChange={event => setCurrency(event.target.value)}>

@@ -46,6 +46,7 @@ from .agents import AgentStore
 from .knowledge_bases import KnowledgeBaseStore
 from .mcp_servers import MCPServerStore
 from .usage_pricing import UsagePricingStore
+from .usage_meter import UsageMeterStore
 from .platform_pricing import PlatformPricingStore
 from .platform_capabilities import PlatformAgentCapabilitiesStore
 from .platform_models import PlatformModelCatalogStore
@@ -273,6 +274,8 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(usage_pricing.initialize)
     platform_pricing = PlatformPricingStore(settings.db_path)
     await asyncio.to_thread(platform_pricing.initialize)
+    usage_meter = UsageMeterStore(settings.db_path)
+    await asyncio.to_thread(usage_meter.initialize)
     platform_agent_capabilities = PlatformAgentCapabilitiesStore(settings.db_path)
     await asyncio.to_thread(platform_agent_capabilities.initialize)
     feature_flags = FeatureFlagStore(settings.db_path)
@@ -305,6 +308,7 @@ async def lifespan(app: FastAPI):
     app.state.mcp_servers = mcp_servers
     app.state.usage_pricing = usage_pricing
     app.state.platform_pricing = platform_pricing
+    app.state.usage_meter = usage_meter
     app.state.platform_agent_capabilities = platform_agent_capabilities
     app.state.feature_flags = feature_flags
     app.state.outbound = outbound
@@ -352,7 +356,7 @@ async def lifespan(app: FastAPI):
                 asyncio.create_task(postcall_webhook_worker(postcall)),
             ])
         else:
-            workers.append(asyncio.create_task(postcall_worker(postcall)))
+            workers.append(asyncio.create_task(postcall_worker(postcall, usage_meter, platform_pricing)))
     try:
         yield
     finally:
@@ -533,6 +537,7 @@ async def run_postcall_task(job_id: str, request: Request) -> dict[str, str]:
     try:
         worked = await asyncio.to_thread(
             run_one_job, request.app.state.postcall, ProviderAwareEvaluator(engine), 120, job_id,
+            request.app.state.usage_meter, request.app.state.platform_pricing,
         )
     except Exception:
         log_event("postcall_task_execution_error", job_id=job_id)
@@ -944,6 +949,7 @@ async def call_detail(session_id: UUID, request: Request, customer_id: str | Non
         media_span_ms = max(0, round(span.total_seconds() * 1000))
     recording = await asyncio.to_thread(store.get_recording, str(session_id))
     postcall = await asyncio.to_thread(request.app.state.postcall.get_job, record.customer_id, str(session_id))
+    ai_usage = await asyncio.to_thread(request.app.state.usage_meter.get_session, record.customer_id, str(session_id))
     provider_name = record.provider.split("@", 1)[0] if record.channel == "telephony" else None
     return {
         **asdict(record), "state": record.state, "observed_media_span_ms": media_span_ms,
@@ -951,6 +957,9 @@ async def call_detail(session_id: UUID, request: Request, customer_id: str | Non
         "provider": provider_name,
         "carrier_account": record.provider.split("@", 1)[1] if "@" in record.provider else None,
         "postcall_status": postcall.status if postcall else None,
+        "ai_usage": ai_usage,
+        "ai_stage_cost": ai_usage["provider_cost"],
+        "ai_customer_price": ai_usage["customer_price"],
         "recording": {
             "mode": recording.mode,
             "status": recording.status, "duration_ms": recording.duration_ms,
@@ -1758,6 +1767,65 @@ async def fetch_provider_usage(customer_id: str, profile_id: UUID, request: Requ
     if visible_numbers is not None:
         records = [record for record in records
                    if record.from_number in visible_numbers or record.to_number in visible_numbers]
+    store: CallStore = request.app.state.store
+    usage_meter: UsageMeterStore = request.app.state.usage_meter
+    usage_pricing = await asyncio.to_thread(request.app.state.usage_pricing.get, customer_id)
+    telephony_rates = {rate["number_id"]: rate for rate in usage_pricing["rates"]}
+    enriched_records = []
+    estimated_costs: list[float] = []
+    telephony_estimate_complete = bool(records)
+    ai_costs: list[float] = []
+    ai_customer_prices: list[float] = []
+    ai_durations: list[int] = []
+    ai_customer_durations: list[int] = []
+    ai_currencies: set[str] = set()
+    ai_metered_calls = 0
+    ai_pricing_complete = True
+    ai_customer_pricing_complete = True
+    for provider_record in records:
+        call = await asyncio.to_thread(store.get_provider_call, account.scope, provider_record.id)
+        ai_usage = (await asyncio.to_thread(usage_meter.get_session, customer_id, call.session_id)
+                    if call and call.customer_id == customer_id else None)
+        direction = ("outbound" if call.outbound_job_id else "inbound") if call else (
+            "outbound" if "out" in provider_record.direction.lower() else "inbound"
+        )
+        rate = telephony_rates.get(call.number_id) if call and call.number_id else None
+        per_minute = (rate or {}).get("outbound_per_minute" if direction == "outbound" else "inbound_per_minute")
+        estimated_cost = (float(per_minute) * provider_record.billable_seconds / 60
+                          if per_minute is not None and provider_record.billable_seconds is not None else None)
+        ai_cost = ai_usage["provider_cost"] if ai_usage else None
+        if estimated_cost is not None:
+            estimated_costs.append(estimated_cost)
+        else:
+            telephony_estimate_complete = False
+        if ai_usage and ai_usage["breakdown"]:
+            ai_metered_calls += 1
+            ai_currencies.add(ai_usage["currency"])
+            ai_duration = provider_record.duration_seconds or provider_record.billable_seconds
+            if ai_cost is None:
+                ai_pricing_complete = False
+            else:
+                ai_costs.append(ai_cost)
+                if ai_duration:
+                    ai_durations.append(ai_duration)
+            if ai_usage["customer_price"] is None:
+                ai_customer_pricing_complete = False
+            else:
+                ai_customer_prices.append(ai_usage["customer_price"])
+                if ai_duration:
+                    ai_customer_durations.append(ai_duration)
+        elif call and call.customer_id == customer_id:
+            ai_pricing_complete = False
+            ai_customer_pricing_complete = False
+        enriched_records.append({
+            **asdict(provider_record),
+            "session_id": call.session_id if call and call.customer_id == customer_id else None,
+            "estimated_telephony_cost": estimated_cost,
+            "estimated_telephony_currency": usage_pricing["currency"],
+            "ai_stage_cost": ai_cost,
+            "ai_customer_price": ai_usage["customer_price"] if ai_usage else None,
+            "ai_usage": ai_usage,
+        })
     duration_seconds = sum(record.duration_seconds or 0 for record in records)
     billable_seconds = sum(record.billable_seconds or 0 for record in records)
     costs: dict[str, float] = {}
@@ -1770,8 +1838,22 @@ async def fetch_provider_usage(customer_id: str, profile_id: UUID, request: Requ
         "start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
         "fetched_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "summary": {"calls": len(records), "duration_seconds": duration_seconds,
-                    "billable_seconds": billable_seconds, "costs": costs},
-        "records": [asdict(record) for record in records],
+                    "billable_seconds": billable_seconds, "costs": costs,
+                    "estimated_telephony_cost": sum(estimated_costs) if estimated_costs and telephony_estimate_complete else None,
+                    "estimated_telephony_currency": usage_pricing["currency"],
+                    "ai_currency": next(iter(ai_currencies), "USD"),
+                    "ai_calls_metered": ai_metered_calls,
+                    "ai_usage_missing": any(record["ai_usage"] and record["ai_usage"]["usage_missing"]
+                                             for record in enriched_records),
+                    "ai_stage_cost": sum(ai_costs) if ai_costs and ai_pricing_complete and len(ai_currencies) == 1 else None,
+                    "ai_customer_price": sum(ai_customer_prices)
+                    if ai_customer_prices and ai_customer_pricing_complete and len(ai_currencies) == 1 else None,
+                    "ai_cost_per_minute": (sum(ai_costs) / (sum(ai_durations) / 60)
+                                           if ai_costs and ai_durations and ai_pricing_complete and len(ai_currencies) == 1 else None),
+                    "ai_customer_price_per_minute": (sum(ai_customer_prices) / (sum(ai_customer_durations) / 60)
+                                                     if ai_customer_prices and ai_customer_durations and ai_customer_pricing_complete
+                                                     and len(ai_currencies) == 1 else None)},
+        "records": enriched_records,
     }
 
 
@@ -2966,6 +3048,11 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
     postcall: PostCallStore = state.postcall
     sid = record.session_id
     recording = await asyncio.to_thread(store.get_recording, sid)
+    platform_pricing_snapshot = await asyncio.to_thread(state.platform_pricing.get)
+    platform_rates = {
+        (entry["category"], entry["provider_id"], entry["metric"]): entry
+        for entry in platform_pricing_snapshot["rates"]
+    }
     capacity: CallCapacity = state.capacity
     if not await capacity_call(capacity, "activate", sid, route):
         log_event("media_reservation_unavailable", session_id=sid)
@@ -2977,6 +3064,7 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
     reason = "bridge_failed"
     recorder: PlatformRecording | None = None
     transcript: TranscriptCapture | None = None
+    meter_rows: list[dict] = []
     normal_close = "carrier_media_closed" if record.channel == "telephony" else "client_media_closed"
     try:
         await socket.accept()
@@ -2990,6 +3078,27 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
 
         def report(event: str, **fields: object) -> None:
             log_event(event, session_id=sid, **fields)
+            if event in {"runtime_usage", "runtime_usage_unavailable"}:
+                category = fields.get("category")
+                provider_id = fields.get("provider")
+                model_id = fields.get("model")
+                metric = fields.get("metric")
+                quantity = fields.get("quantity")
+                if event == "runtime_usage_unavailable" and isinstance(metric, str):
+                    metric = metric + "_unavailable"
+                    quantity = 0
+                if (category in {"stt", "tts", "llm"} and isinstance(provider_id, str)
+                        and isinstance(model_id, str) and isinstance(metric, str)
+                        and isinstance(quantity, (int, float)) and not isinstance(quantity, bool)
+                        and quantity >= 0 and (quantity > 0 or event == "runtime_usage_unavailable")):
+                    price = platform_rates.get((category, provider_id, metric), {})
+                    meter_rows.append({
+                        "category": category, "provider_id": provider_id, "model_id": model_id,
+                        "metric": metric, "quantity": quantity,
+                        "provider_rate": price.get("provider_cost"),
+                        "customer_rate": price.get("customer_price"),
+                        "currency": platform_pricing_snapshot["currency"],
+                    })
             stage = (
                 "stt" if "transcription" in event or event == "input_audio_buffer.speech_stopped"
                 else "tts" if "output_audio" in event
@@ -3104,6 +3213,9 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                             tts_url=settings.speech_tts_url,
                             stt_model=(agent_profile or {}).get("stt_model") or "indicconformer-ta-ctc-int8",
                             tts_model=(agent_profile or {}).get("tts_model") or "chiefvoice-indic-onnx-v1",
+                            llm_provider=(agent_profile or {}).get("llm_provider") or "gcp",
+                            llm_model=(agent_profile or {}).get("llm_model") or "",
+                            tts_provider=(agent_profile or {}).get("tts_provider") or "chiefvoice",
                             tts_voice=(agent_profile or {}).get("tts_voice") or "female",
                             language=(agent_profile or {}).get("languages")
                             or (agent_profile or {}).get("language") or "en",
@@ -3128,6 +3240,13 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
         raise
     finally:
         try:
+            if meter_rows:
+                try:
+                    await asyncio.to_thread(
+                        state.usage_meter.record_many, record.customer_id, sid, meter_rows,
+                    )
+                except Exception as exc:
+                    log_event("runtime_usage_persist_failed", session_id=sid, error_type=type(exc).__name__)
             log_event("media_session_ended", session_id=sid, reason=reason)
             if stream_id:
                 await asyncio.to_thread(store.close_stream, sid, stream_id, reason)

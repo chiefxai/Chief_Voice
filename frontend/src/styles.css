@@ -2874,5 +2874,32 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
   background: transparent;
   box-shadow: none;
 }
+html[data-theme="light"] .call-detail-panel.MuiPaper-root {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
 .call-recording-player-wrap { display: grid; width: min(100%, 680px); gap: 9px; margin-top: 14px; }
 .call-recording-player { display: block; width: 100%; height: 42px; }
+
+.topbar { border-bottom: 0; }
+.phone-number-table-panel.MuiPaper-root,
+.phone-number-table-frame,
+.phone-number-table-scroll,
+.phone-number-table tbody { background: transparent; }
+html[data-theme="light"] .phone-number-table-panel.MuiPaper-root,
+html[data-theme="light"] .phone-number-table-frame,
+html[data-theme="light"] .phone-number-table-scroll,
+html[data-theme="light"] .phone-number-table tbody { background: transparent; }
+.provider-usage-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ai-usage-detail-grid { margin-bottom: 12px; }
+.ai-usage-breakdown { display: grid; gap: 8px; margin: 8px 0 18px; }
+.ai-usage-breakdown > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+  padding: 9px 0; border-bottom: 1px solid var(--cv-border); }
+.ai-usage-breakdown span { min-width: 0; color: var(--cv-text); overflow-wrap: anywhere; font-size: 12px; }
+.ai-usage-breakdown small { flex: 0 0 auto; color: var(--cv-muted); font-size: 11px; }
+@media (max-width: 1100px) { .provider-usage-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+  .provider-usage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ai-usage-breakdown > div { align-items: flex-start; flex-direction: column; gap: 3px; }
+}

@@ -93,6 +93,18 @@ export default function UsagePage({ calls, onSelect }: {
     try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(value); }
     catch { return `${currencyCode} ${value.toFixed(2)}`; }
   }
+  function moneyIn(value: number | null | undefined, code?: string | null) {
+    if (value == null) return '—';
+    const selectedCurrency = code || currencyCode;
+    try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: selectedCurrency }).format(value); }
+    catch { return `${selectedCurrency} ${value.toFixed(2)}`; }
+  }
+  function usageHint(usage: Call['ai_usage'] | null | undefined) {
+    if (!usage?.breakdown.length) return 'No AI stage usage was recorded for this call.';
+    const counts = `STT ${duration(usage.stt.audio_seconds)} audio · TTS ${usage.tts.characters.toLocaleString()} characters · ` +
+      `LLM ${usage.llm.input_tokens?.toLocaleString() ?? 'unavailable'} input + ${usage.llm.output_tokens?.toLocaleString() ?? 'unavailable'} output tokens`;
+    return usage.usage_missing ? `${counts} · Some provider token usage was unavailable.` : counts;
+  }
 
   function openRates() {
     const saved = new Map((pricing.data?.rates || []).map(rate => [rate.number_id, rate]));
@@ -116,6 +128,13 @@ export default function UsagePage({ calls, onSelect }: {
     try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).format(amount); }
     catch { return `${code} ${amount.toFixed(2)}`; }
   }).join(' · ') || '—';
+  const providerSummary = providerUsageRequest.data?.summary;
+  function aiSummaryMoney(value: number | null | undefined, emptyLabel: string) {
+    if (value == null && (providerSummary?.ai_calls_metered || 0) > 0) {
+      return providerSummary?.ai_usage_missing ? 'Usage missing' : emptyLabel;
+    }
+    return moneyIn(value, providerSummary?.ai_currency);
+  }
   const providerUsageRecords = (providerUsageRequest.data?.records || []).filter(record => {
     const needle = providerSearch.trim().toLowerCase();
     if (!needle) return true;
@@ -131,7 +150,7 @@ export default function UsagePage({ calls, onSelect }: {
     <Paper className="usage-table-panel table-panel" elevation={0}>
       <div className="table-frame table-frame-data usage-data-frame">
         <div className="usage-table-scroll">
-          <ResizableTable id="usage" className="usage-table" minWidth={1080} columns={[
+          <ResizableTable id="usage" className="usage-table" minWidth={1215} columns={[
             { id: 'session', label: 'Session', width: 115, minWidth: 85 },
             { id: 'channel', label: 'Channel', width: 130, minWidth: 90 },
             { id: 'started', label: 'Started', width: 160, minWidth: 125 },
@@ -139,6 +158,7 @@ export default function UsagePage({ calls, onSelect }: {
             { id: 'billable-duration', label: 'Billable duration', width: 140, minWidth: 100 },
             { id: 'telephony-cost', label: 'Est. telephony cost', width: 145, minWidth: 110 },
             { id: 'ai-cost', label: 'AI stage cost', width: 110, minWidth: 90 },
+            { id: 'ai-customer-price', label: 'AI customer price', width: 135, minWidth: 105 },
             { id: 'recording', label: 'Recording', width: 160, minWidth: 110 },
           ]}><tbody>{visibleCallEstimates.map(({ call, cost }) => <tr key={call.session_id}>
             <td><button type="button" className="usage-session-link" onClick={() => onSelect(call)}>
@@ -147,9 +167,17 @@ export default function UsagePage({ calls, onSelect }: {
             <td><span className="usage-channel">{call.channel === 'telephony' ? call.provider || 'Telephony' : call.channel}</span>
               <small className="usage-subline">{call.direction}</small></td>
             <td>{startedAt(call.answered_observed_at)}</td>
-            <td>{duration(call.duration_seconds)}</td>
-            <td>{duration(call.bill_duration_seconds)}</td>
-            <td>{costLabel(cost)}</td><td><span className="usage-not-metered">Not metered</span></td>
+            <td>{duration(call.duration_seconds ?? (call.observed_media_span_ms == null
+              ? null : Math.round(call.observed_media_span_ms / 1000)))}</td>
+            <td>{duration(call.bill_duration_seconds ?? (call.channel === 'telephony' || call.observed_media_span_ms == null
+              ? null : Math.round(call.observed_media_span_ms / 1000)))}</td>
+            <td>{costLabel(cost)}</td>
+            <td title={usageHint(call.ai_usage)}>{call.ai_stage_cost != null
+              ? moneyIn(call.ai_stage_cost, call.ai_usage?.currency)
+              : call.ai_usage?.usage_missing ? <span className="usage-not-metered">Usage missing</span>
+                : call.ai_usage?.breakdown.length ? <span className="usage-not-metered">Set model rates</span>
+                : <span className="usage-not-metered">Not metered</span>}</td>
+            <td>{call.ai_customer_price != null ? moneyIn(call.ai_customer_price, call.ai_usage?.currency) : '—'}</td>
             <td><span className="usage-recording">{call.recording.mode} · {call.recording.status}</span></td>
           </tr>)}</tbody></ResizableTable>
         {calls.length === 0 && <div className="usage-empty"><Clock3 size={22} />
@@ -217,20 +245,31 @@ export default function UsagePage({ calls, onSelect }: {
           <div><small>Calls</small><strong>{providerUsageRequest.data.summary.calls}</strong></div>
           <div><small>Call duration</small><strong>{duration(providerUsageRequest.data.summary.duration_seconds)}</strong></div>
           <div><small>Billable duration</small><strong>{duration(providerUsageRequest.data.summary.billable_seconds)}</strong></div>
+          <div><small>Est. telephony cost</small><strong>{moneyIn(providerSummary?.estimated_telephony_cost, providerSummary?.estimated_telephony_currency)}</strong></div>
+          <div><small>AI stage cost</small><strong>{aiSummaryMoney(providerSummary?.ai_stage_cost, 'Set provider rates')}</strong></div>
+          <div><small>AI cost / min</small><strong>{aiSummaryMoney(providerSummary?.ai_cost_per_minute, 'Set provider rates')}</strong></div>
+          <div><small>AI price / min</small><strong>{aiSummaryMoney(providerSummary?.ai_customer_price_per_minute, 'Set customer prices')}</strong></div>
           <div><small>Provider reported cost</small><strong>{providerCostLabel}</strong></div>
         </div>
         <div className="provider-usage-table-scroll">
-          <ResizableTable id="provider-usage" className="provider-usage-table" minWidth={650} columns={[
+          <ResizableTable id="provider-usage" className="provider-usage-table" minWidth={1060} columns={[
             { id: 'provider-call', label: 'Provider call', width: 145, minWidth: 100 },
             { id: 'direction', label: 'Direction', width: 95, minWidth: 70 },
             { id: 'started', label: 'Started', width: 135, minWidth: 110 },
-            { id: 'duration', label: 'Duration', width: 90, minWidth: 70 },
-            { id: 'billable', label: 'Billable', width: 90, minWidth: 70 },
-            { id: 'actual-cost', label: 'Actual cost', width: 95, minWidth: 75 },
+            { id: 'duration', label: 'Call duration', width: 110, minWidth: 85 },
+            { id: 'billable', label: 'Billable duration', width: 125, minWidth: 100 },
+            { id: 'estimated-cost', label: 'Est. telephony cost', width: 145, minWidth: 110 },
+            { id: 'ai-cost', label: 'AI stage cost', width: 120, minWidth: 95 },
+            { id: 'actual-cost', label: 'Provider reported cost', width: 150, minWidth: 120 },
           ]}><tbody>{providerUsageRecords.map(record => <tr key={record.id}>
               <td><code>{record.id.slice(0, 12)}</code></td><td>{record.direction}</td><td>{startedAt(record.started_at)}</td>
               <td>{duration(record.duration_seconds)}</td><td>{duration(record.billable_seconds)}</td>
-              <td>{record.cost === null ? '—' : `${record.currency || ''} ${record.cost.toFixed(2)}`}</td>
+              <td>{moneyIn(record.estimated_telephony_cost, record.estimated_telephony_currency)}</td>
+              <td title={usageHint(record.ai_usage)}>{record.ai_stage_cost != null
+                ? moneyIn(record.ai_stage_cost, record.ai_usage?.currency)
+                : record.ai_usage?.usage_missing ? 'Usage missing'
+                  : record.ai_usage?.breakdown.length ? 'Set model rates' : '—'}</td>
+              <td>{moneyIn(record.cost, record.currency)}</td>
             </tr>)}</tbody></ResizableTable>
           {!providerUsageRecords.length && <Typography className="provider-usage-empty" variant="body2" color="text.secondary">
             {providerUsageRequest.data.records.length ? 'No provider usage records match this search.' : 'No provider usage records for this period.'}

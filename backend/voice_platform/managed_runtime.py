@@ -66,15 +66,28 @@ _END_CALL_TOOL = {
 class CompletionResult:
     text: str
     end_call: bool = False
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
-def _end_call_result(arguments: object) -> CompletionResult:
+def _token_count(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        count = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return count if count >= 0 else None
+
+
+def _end_call_result(arguments: object, *, input_tokens: int | None = None,
+                     output_tokens: int | None = None) -> CompletionResult:
     if not isinstance(arguments, dict):
         raise ProtocolError("runtime_end_call_arguments_invalid")
     farewell = arguments.get("farewell_text")
     if not isinstance(farewell, str) or not farewell.strip() or len(farewell) > 1200:
         raise ProtocolError("runtime_end_call_farewell_invalid")
-    return CompletionResult(farewell.strip(), True)
+    return CompletionResult(farewell.strip(), True, input_tokens, output_tokens)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -135,13 +148,17 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
         response = _llm_post_json(endpoint, payload, {"Authorization": f"Bearer {credential.token}"}, timeout=35)
+        usage = response.get("usageMetadata") if isinstance(response.get("usageMetadata"), dict) else {}
+        input_tokens = _token_count(usage.get("promptTokenCount"))
+        output_tokens = _token_count(usage.get("candidatesTokenCount"))
         parts = response.get("candidates", [{}])[0].get("content", {}).get("parts", [])
         function_call = next((part.get("functionCall") for part in parts
                               if isinstance(part, dict) and isinstance(part.get("functionCall"), dict)), None)
         if function_call is not None:
             if function_call.get("name") != "end_call":
                 raise ProtocolError("runtime_llm_tool_unsupported")
-            return _end_call_result(function_call.get("args"))
+            return _end_call_result(function_call.get("args"), input_tokens=input_tokens,
+                                    output_tokens=output_tokens)
         text = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
     except ProtocolError:
         raise
@@ -149,7 +166,7 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
         raise ProtocolError("runtime_llm_credentials_or_response_invalid") from exc
     if not text.strip():
         raise ProtocolError("runtime_llm_empty_response")
-    return CompletionResult(text.strip())
+    return CompletionResult(text.strip(), False, input_tokens, output_tokens)
 
 
 def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> CompletionResult:
@@ -160,6 +177,9 @@ def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: 
         "model": model, "messages": messages, "temperature": 0.25, "max_tokens": 256,
         "tools": [{"type": "function", "function": _END_CALL_TOOL}], "tool_choice": "auto",
     }, {"api-subscription-key": api_key}, timeout=35)
+    usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
+    input_tokens = _token_count(usage.get("prompt_tokens", usage.get("input_tokens")))
+    output_tokens = _token_count(usage.get("completion_tokens", usage.get("output_tokens")))
     try:
         message = response["choices"][0]["message"]
     except (KeyError, IndexError, TypeError) as exc:
@@ -175,11 +195,11 @@ def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: 
             arguments = json.loads(function.get("arguments", ""))
         except (TypeError, ValueError) as exc:
             raise ProtocolError("runtime_end_call_arguments_invalid") from exc
-        return _end_call_result(arguments)
+        return _end_call_result(arguments, input_tokens=input_tokens, output_tokens=output_tokens)
     text = message.get("content") if isinstance(message, dict) else None
     if not isinstance(text, str) or not text.strip():
         raise ProtocolError("runtime_llm_empty_response")
-    return CompletionResult(text.strip())
+    return CompletionResult(text.strip(), False, input_tokens, output_tokens)
 
 
 class ManagedRealtimeRuntime:
@@ -361,6 +381,7 @@ class ManagedRealtimeRuntime:
                     ),
                     input_duration_ms=round(len(pcm) / 48), **self._pcm_metrics(pcm),
                 )
+                self._emit_usage("stt", "sherpa", model, "audio_minute", len(pcm) / 2_880_000)
                 text = result.get("text") if isinstance(result, dict) else None
                 if not isinstance(text, str) or not text.strip():
                     self._emit_event("runtime_stage_result", stage="sherpa.transcribe", provider="sherpa",
@@ -416,6 +437,16 @@ class ManagedRealtimeRuntime:
             )
             if not isinstance(result, CompletionResult) or not result.text.strip():
                 raise ProtocolError("runtime_llm_invalid_response")
+            if result.input_tokens is not None:
+                self._emit_usage("llm", llm_provider, llm_model, "input_tokens_1m", result.input_tokens)
+            else:
+                self._emit_event("runtime_usage_unavailable", category="llm", provider=llm_provider,
+                                 model=llm_model, metric="input_tokens_1m")
+            if result.output_tokens is not None:
+                self._emit_usage("llm", llm_provider, llm_model, "output_tokens_1m", result.output_tokens)
+            else:
+                self._emit_event("runtime_usage_unavailable", category="llm", provider=llm_provider,
+                                 model=llm_model, metric="output_tokens_1m")
             text = result.text
             if generation != self.response_generation or self.closing:
                 return
@@ -430,6 +461,7 @@ class ManagedRealtimeRuntime:
             audio = await self._run_stage(
                 "tts.synthesize", tts_provider, tts_model, lambda: self._synthesize(text),
             )
+            self._emit_usage("tts", tts_provider, tts_model, "characters_1000", len(text[:1800]) / 1000)
             if generation != self.response_generation or self.closing:
                 return
             source_audio_metrics = self._pcm_metrics(audio)
@@ -540,6 +572,11 @@ class ManagedRealtimeRuntime:
     def _emit_event(self, event: str, **fields: object) -> None:
         if self.on_event:
             self.on_event(event, **fields)
+
+    def _emit_usage(self, category: str, provider: str, model: str, metric: str, quantity: int | float) -> None:
+        if quantity > 0:
+            self._emit_event("runtime_usage", category=category, provider=provider, model=model,
+                             metric=metric, quantity=quantity)
 
     async def _run_stage(self, stage: str, provider: str, model: str, operation: Callable[[], object],
                          **start_fields: object):

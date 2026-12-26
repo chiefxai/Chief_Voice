@@ -156,12 +156,22 @@ export const saveFeatureFlags = async (flags: FeatureFlag[]) =>
   (await api.put<FeatureFlags>('/platform-admin/feature-flags', { flags: flags.map(({ id, enabled }) => ({ id, enabled })) })).data;
 
 export type RecordingMode = 'off' | 'provider' | 'platform';
+export type AiUsage = {
+  stt: { audio_seconds: number; provider_cost: number | null; customer_price: number | null; provider_priced?: boolean; customer_priced?: boolean };
+  tts: { characters: number; provider_cost: number | null; customer_price: number | null; provider_priced?: boolean; customer_priced?: boolean };
+  llm: { input_tokens: number | null; output_tokens: number | null; provider_cost: number | null; customer_price: number | null; provider_priced?: boolean; customer_priced?: boolean };
+  provider_cost: number | null; customer_price: number | null; currency: string;
+  provider_cost_complete: boolean; customer_price_complete: boolean; usage_missing?: boolean;
+  breakdown: { category: 'stt' | 'tts' | 'llm'; provider_id: string; model_id: string; metric: string;
+    quantity: number; currency?: string; provider_cost: number | null; customer_price: number | null }[];
+};
 export type Call = {
   session_id: string; channel: string; provider: string | null; number_id: string | null;
   direction: 'inbound' | 'outbound' | 'direct';
   state: string; outcome: string | null; answered_observed_at: string | null;
   duration_seconds: number | null; bill_duration_seconds: number | null;
   observed_media_span_ms: number | null; postcall_status: string | null;
+  ai_usage?: AiUsage; ai_stage_cost?: number | null; ai_customer_price?: number | null;
   media_close_reason: string | null; recording: {
     mode: string; status: string; duration_ms: number | null; download_path: string | null;
     failure_reason: string | null;
@@ -214,10 +224,16 @@ export type ProviderNumbersSnapshot = { profile_id: string; provider: string; ac
   account_snapshot_visibility?: 'workspace' | 'platform-managed' };
 export type ProviderUsageRecord = { id: string; direction: string; from_number: string | null; to_number: string | null;
   started_at: string | null; duration_seconds: number | null; billable_seconds: number | null;
-  cost: number | null; currency: string | null };
+  cost: number | null; currency: string | null; session_id?: string | null;
+  estimated_telephony_cost?: number | null; estimated_telephony_currency?: string;
+  ai_stage_cost?: number | null; ai_customer_price?: number | null; ai_usage?: AiUsage | null };
 export type ProviderUsageSnapshot = { profile_id: string; provider: string; account_id: string;
   start_date: string; end_date: string; fetched_at: string;
-  summary: { calls: number; duration_seconds: number; billable_seconds: number; costs: Record<string, number> };
+  summary: { calls: number; duration_seconds: number; billable_seconds: number; costs: Record<string, number>;
+    estimated_telephony_cost: number | null; estimated_telephony_currency: string;
+    ai_stage_cost: number | null; ai_customer_price: number | null;
+    ai_cost_per_minute: number | null; ai_customer_price_per_minute: number | null; ai_currency: string;
+    ai_calls_metered?: number; ai_usage_missing?: boolean };
   records: ProviderUsageRecord[] };
 export type Transcript = { entries: { speaker: string; text: string; sequence: number; text_basis: string }[];
   capture_error: string | null; finished_at: string | null };

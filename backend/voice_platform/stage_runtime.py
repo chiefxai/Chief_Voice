@@ -113,6 +113,9 @@ class StageAwareRuntime:
         language: str | tuple[str, ...] | list[str],
         use_sherpa: bool,
         use_chiefvoice_tts: bool,
+        llm_provider: str = "gcp",
+        llm_model: str = "",
+        tts_provider: str = "chiefvoice",
         tts_voice: str = "female",
         on_event: Callable[..., None] | None = None,
     ) -> None:
@@ -121,6 +124,9 @@ class StageAwareRuntime:
         self.tts_url = tts_url
         self.stt_model = stt_model
         self.tts_model = tts_model
+        self.llm_provider = llm_provider
+        self.llm_model = llm_model
+        self.tts_provider = tts_provider
         self.tts_voice = tts_voice
         self.languages = _language_codes(language)
         self.use_sherpa = use_sherpa
@@ -134,6 +140,7 @@ class StageAwareRuntime:
         self.segment_frames = 0
         self.pending_audio: deque[tuple[str, bytes]] = deque()
         self.text_by_response: dict[str, str] = {}
+        self.tts_metered_responses: set[str] = set()
         self.reader_task: asyncio.Task | None = None
         self.stt_task: asyncio.Task | None = None
         self.duplicate_audio_events = 0
@@ -219,6 +226,9 @@ class StageAwareRuntime:
                      "encoding": "pcm_s16le", "audio_base64": base64.b64encode(pcm).decode("ascii")},
                     self.stt_url,
                 )
+                if self.on_event:
+                    self.on_event("runtime_usage", category="stt", provider="sherpa", model=self.stt_model,
+                                  metric="audio_minute", quantity=len(pcm) / 2_880_000)
                 text = result.get("text") if isinstance(result, dict) else None
                 if not isinstance(text, str) or not text.strip():
                     continue
@@ -270,6 +280,10 @@ class StageAwareRuntime:
                 text = event.get("transcript")
                 identity = event.get("item_id") or event.get("event_id") or str(uuid.uuid4())
                 if isinstance(text, str) and text.strip():
+                    response_id = event.get("response_id")
+                    if (kind == "response.output_audio_transcript.done" and not self.use_chiefvoice_tts
+                            and self.on_event and isinstance(self.tts_provider, str)):
+                        self._emit_tts_usage(str(response_id or identity), text)
                     return TranscriptFinal(str(identity), "caller" if kind.startswith("conversation.") else "assistant", text)
             if kind in {"response.created", "response.done"}:
                 response = event.get("response")
@@ -279,6 +293,23 @@ class StageAwareRuntime:
                 if kind == "response.created":
                     self.text_by_response[response_id] = ""
                     return AgentStarted(response_id)
+                usage = response.get("usage") if isinstance(response, dict) else None
+                if self.on_event:
+                    usage = usage if isinstance(usage, dict) else {}
+                    input_tokens = usage.get("input_tokens", usage.get("prompt_tokens"))
+                    output_tokens = usage.get("output_tokens", usage.get("completion_tokens"))
+                    if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) and input_tokens >= 0:
+                        self.on_event("runtime_usage", category="llm", provider=self.llm_provider,
+                                      model=self.llm_model, metric="input_tokens_1m", quantity=input_tokens)
+                    else:
+                        self.on_event("runtime_usage_unavailable", category="llm", provider=self.llm_provider,
+                                      model=self.llm_model, metric="input_tokens_1m")
+                    if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) and output_tokens >= 0:
+                        self.on_event("runtime_usage", category="llm", provider=self.llm_provider,
+                                      model=self.llm_model, metric="output_tokens_1m", quantity=output_tokens)
+                    else:
+                        self.on_event("runtime_usage_unavailable", category="llm", provider=self.llm_provider,
+                                      model=self.llm_model, metric="output_tokens_1m")
                 self.text_by_response.pop(response_id, None)
                 return AgentDone(response_id, str(response.get("status", "unknown")))
             if kind == "response.output_text.delta":
@@ -308,6 +339,10 @@ class StageAwareRuntime:
                              "language": _tts_language(text, self.languages),
                              "voice": self.tts_voice, "speed": 1.0}, self.tts_url,
                         )
+                        if self.on_event:
+                            self.on_event("runtime_usage", category="tts", provider="chiefvoice",
+                                          model=self.tts_model, metric="characters_1000",
+                                          quantity=len(text.strip()[:1000]) / 1000)
                         try:
                             with wave.open(BytesIO(audio), "rb") as wav:
                                 if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != 24000:
@@ -320,6 +355,8 @@ class StageAwareRuntime:
                             if len(frame) < _TTS_FRAME_BYTES:
                                 frame += b"\x00" * (_TTS_FRAME_BYTES - len(frame))
                             self.pending_audio.append((response_id, frame))
+                    else:
+                        self._emit_tts_usage(response_id, text)
                     self.text_by_response[response_id] = text.strip()
                 continue
             if kind == "response.output_audio.delta" and not self.use_chiefvoice_tts:
@@ -346,6 +383,13 @@ class StageAwareRuntime:
         if not isinstance(event, dict) or not isinstance(event.get("type"), str):
             raise ProtocolError("invalid_runtime_event")
         return event
+
+    def _emit_tts_usage(self, response_id: str, text: str) -> None:
+        if response_id in self.tts_metered_responses or not text.strip() or not self.on_event:
+            return
+        self.tts_metered_responses.add(response_id)
+        self.on_event("runtime_usage", category="tts", provider=self.tts_provider, model=self.tts_model,
+                      metric="characters_1000", quantity=len(text.strip()) / 1000)
 
     async def aclose(self) -> None:
         for task in (self.reader_task, self.stt_task):

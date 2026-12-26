@@ -606,7 +606,7 @@ Evaluator = Callable[[PostCallConfig, list[TranscriptEntry]], dict]
 
 
 def run_one_job(store: PostCallStore, evaluator: Evaluator, lease_seconds: int = 120,
-                job_id: str | None = None) -> bool:
+                job_id: str | None = None, usage_meter=None, platform_pricing=None) -> bool:
     """Claim one job and call the injected evaluator outside the database transaction.
 
     The caller runs this in a background worker and provides evaluation transport.
@@ -638,6 +638,22 @@ def run_one_job(store: PostCallStore, evaluator: Evaluator, lease_seconds: int =
             observe("voice.postcall.evaluation.duration", (time.perf_counter() - started) * 1000,
                     attributes={"voice.outcome": "failed"})
             return True
+        usage_events = getattr(evaluator, "usage_events", [])
+        if usage_meter is not None and platform_pricing is not None and usage_events:
+            try:
+                snapshot = platform_pricing.get()
+                rates = {(entry["category"], entry["provider_id"], entry["metric"]): entry
+                         for entry in snapshot["rates"]}
+                rows = []
+                for usage in usage_events:
+                    rate = rates.get((usage["category"], usage["provider_id"], usage["metric"]), {})
+                    rows.append({**usage, "event_id": f"postcall:{job.job_id}:{usage['metric']}",
+                                 "provider_rate": rate.get("provider_cost"),
+                                 "customer_rate": rate.get("customer_price"),
+                                 "currency": snapshot["currency"]})
+                usage_meter.record_many(job.customer_id, job.session_id, rows)
+            except Exception as exc:
+                log_event("postcall_usage_persist_failed", job_id=job.job_id, error_type=type(exc).__name__)
         try:
             completed = store.complete_job(job.job_id, job.lease_token, result)
         except (ValidationError, ValueError, TypeError, Unresolvable):

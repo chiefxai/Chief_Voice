@@ -102,6 +102,7 @@ class Evaluator:
         if parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("Remote post-call evaluator requires HTTPS")
         self.url, self.model, self.token = url, model, token
+        self.usage_counts: dict[str, int] = {}
 
     def __call__(self, config: PostCallConfig, transcript: list[TranscriptEntry]) -> dict:
         body = {
@@ -126,6 +127,14 @@ class Evaluator:
         request = Request(self.url, data=json.dumps(body).encode(), headers=headers, method="POST")
         with build_opener(_NoRedirect()).open(request, timeout=45) as response:
             payload = json.loads(response.read(2_000_000))
+        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else payload.get("usageMetadata", {})
+        if isinstance(usage, dict):
+            input_tokens = usage.get("prompt_tokens", usage.get("input_tokens", usage.get("promptTokenCount")))
+            output_tokens = usage.get("completion_tokens", usage.get("output_tokens", usage.get("candidatesTokenCount")))
+            if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) and input_tokens >= 0:
+                self.usage_counts["input_tokens"] = input_tokens
+            if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) and output_tokens >= 0:
+                self.usage_counts["output_tokens"] = output_tokens
         return json.loads(payload["choices"][0]["message"]["content"])
 
 
@@ -143,6 +152,7 @@ class LangChainEvaluator:
         else:
             base_url = url.rstrip("/")
         self.base_url, self.model, self.token = base_url, model, token or "not-needed"
+        self.usage_counts: dict[str, int] = {}
 
     def __call__(self, config: PostCallConfig, transcript: list[TranscriptEntry]) -> dict:
         return asyncio.run(self._evaluate(config, transcript))
@@ -203,6 +213,19 @@ class LangChainEvaluator:
         messages = response.get("messages", [])
         if not messages:
             raise ValueError("Post-call agent returned no response")
+        for message in messages:
+            usage = getattr(message, "usage_metadata", None)
+            if not isinstance(usage, dict):
+                metadata = getattr(message, "response_metadata", None)
+                usage = metadata.get("token_usage") if isinstance(metadata, dict) else None
+            if not isinstance(usage, dict):
+                continue
+            input_tokens = usage.get("input_tokens", usage.get("prompt_tokens"))
+            output_tokens = usage.get("output_tokens", usage.get("completion_tokens"))
+            if isinstance(input_tokens, int) and not isinstance(input_tokens, bool) and input_tokens >= 0:
+                self.usage_counts["input_tokens"] = self.usage_counts.get("input_tokens", 0) + input_tokens
+            if isinstance(output_tokens, int) and not isinstance(output_tokens, bool) and output_tokens >= 0:
+                self.usage_counts["output_tokens"] = self.usage_counts.get("output_tokens", 0) + output_tokens
         content = messages[-1].content
         if isinstance(content, list):
             content = "".join(item.get("text", "") for item in content if isinstance(item, dict))
@@ -280,7 +303,7 @@ def run_one_webhook(store: PostCallStore) -> bool:
     return True
 
 
-async def postcall_worker(store: PostCallStore) -> None:
+async def postcall_worker(store: PostCallStore, usage_meter=None, platform_pricing=None) -> None:
     engine = os.getenv("VOICE_POSTCALL_ENGINE", "langchain").strip().lower()
     if engine not in {"langchain", "openai_compat"}:
         raise ValueError("VOICE_POSTCALL_ENGINE must be langchain or openai_compat")
@@ -290,7 +313,9 @@ async def postcall_worker(store: PostCallStore) -> None:
     evaluator = ProviderAwareEvaluator(engine) if has_endpoint else None
     while True:
         try:
-            worked = await asyncio.to_thread(run_one_job, store, evaluator) if evaluator else False
+            worked = await asyncio.to_thread(
+                run_one_job, store, evaluator, 120, None, usage_meter, platform_pricing,
+            ) if evaluator else False
             delivered = await asyncio.to_thread(run_one_webhook, store)
         except Exception:
             log_event("postcall_worker_error")
@@ -316,8 +341,10 @@ class ProviderAwareEvaluator:
 
     def __init__(self, engine: str):
         self.engine = engine
+        self.usage_events: list[dict] = []
 
     def __call__(self, config: PostCallConfig, transcript: list[TranscriptEntry]) -> dict:
+        self.usage_events = []
         provider = (config.provider or os.getenv("VOICE_POSTCALL_PROVIDER", "")).strip().lower()
         prefix = f"VOICE_POSTCALL_{provider.upper()}_" if provider in {"sarvam", "gcp"} else ""
         url = (os.getenv(prefix + "URL", "") if prefix else "") or os.getenv("VOICE_POSTCALL_URL", "")
@@ -328,4 +355,19 @@ class ProviderAwareEvaluator:
         if not model:
             raise ValueError("Post-call model is not configured")
         evaluator_type = LangChainEvaluator if self.engine == "langchain" else Evaluator
-        return evaluator_type(url, model, token)(config, transcript)
+        evaluator = evaluator_type(url, model, token)
+        result = evaluator(config, transcript)
+        counts = evaluator.usage_counts
+        for token_key, metric in (("input_tokens", "input_tokens_1m"), ("output_tokens", "output_tokens_1m")):
+            quantity = counts.get(token_key)
+            if isinstance(quantity, int) and quantity > 0:
+                self.usage_events.append({
+                    "category": "llm", "provider_id": provider, "model_id": config.model or model,
+                    "metric": metric, "quantity": quantity,
+                })
+            else:
+                self.usage_events.append({
+                    "category": "llm", "provider_id": provider, "model_id": config.model or model,
+                    "metric": metric + "_unavailable", "quantity": 0,
+                })
+        return result

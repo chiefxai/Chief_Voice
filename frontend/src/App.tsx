@@ -715,6 +715,13 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
 
 function CallDetail({ call, close }: { call: Call; close: () => void }) {
   const path = customerPath + '/calls/' + call.session_id;
+  const aiUsage = call.ai_usage;
+  const aiCurrency = aiUsage?.currency || 'USD';
+  const aiMoney = (value: number | null | undefined) => {
+    if (value == null) return 'Rate not set';
+    try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: aiCurrency }).format(value); }
+    catch { return `${aiCurrency} ${value.toFixed(4)}`; }
+  };
   const transcript = useQuery({ queryKey: ['transcript', call.session_id], queryFn: async () => (await api.get(path + '/transcript')).data });
   const analysis = useQuery({ queryKey: ['analysis', call.session_id], queryFn: async () => (await api.get(path + '/postcall')).data,
     refetchInterval: query => ['waiting', 'queued', 'running'].includes(query.state.data?.status) ? 5000 : false });
@@ -725,6 +732,27 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
       ['Call duration', duration(call.duration_seconds)], ['Billable duration', duration(call.bill_duration_seconds)],
       ['Recording', call.recording.mode + ' · ' + call.recording.status],
     ].map(([label, value], i) => <div key={i}><small>{label}</small><strong>{value}</strong></div>)}</div>
+    <Divider sx={{ my: 2 }} />
+    <Typography fontWeight={700}>AI stage usage</Typography>
+    {aiUsage?.breakdown.length ? <>
+      <div className="detail-grid ai-usage-detail-grid" style={{ marginTop: 14 }}>
+        <div><small>STT audio</small><strong>{duration(aiUsage.stt.audio_seconds)}</strong></div>
+        <div><small>TTS characters</small><strong>{aiUsage.tts.characters.toLocaleString()}</strong></div>
+        <div><small>LLM input tokens</small><strong>{aiUsage.llm.input_tokens?.toLocaleString() ?? 'Unavailable'}</strong></div>
+        <div><small>LLM output tokens</small><strong>{aiUsage.llm.output_tokens?.toLocaleString() ?? 'Unavailable'}</strong></div>
+        <div><small>AI provider cost</small><strong>{aiMoney(aiUsage.provider_cost)}</strong></div>
+        <div><small>Configured customer price</small><strong>{aiMoney(aiUsage.customer_price)}</strong></div>
+      </div>
+      <div className="ai-usage-breakdown">{aiUsage.breakdown.map((entry, index) => <div key={`${entry.category}-${entry.provider_id}-${entry.model_id}-${entry.metric}-${index}`}>
+        <span><strong>{entry.category.toUpperCase()}</strong> · {entry.provider_id} · {entry.model_id}</span>
+        <small>{entry.metric.endsWith('_unavailable') ? 'Provider usage unavailable'
+          : entry.metric === 'audio_minute' ? `${Math.round(entry.quantity * 60)} audio seconds`
+          : entry.metric === 'characters_1000' ? `${Math.round(entry.quantity * 1000).toLocaleString()} characters`
+            : `${Math.round(entry.quantity).toLocaleString()} tokens`}</small>
+      </div>)}</div>
+    </> : <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+      No stage usage was captured for this call.
+    </Typography>}
     {call.recording.status === 'ready' && <div className="call-recording-player-wrap">
       <Typography component="label" htmlFor={`call-recording-${call.session_id}`} variant="body2" fontWeight={600}>
         Recording playback
