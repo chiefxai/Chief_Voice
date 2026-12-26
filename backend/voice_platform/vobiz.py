@@ -24,10 +24,11 @@ from .telephony_providers import (
 
 
 PCM_RATE = 24_000
+VOBIZ_CALLER_RATE = 8_000
 VOBIZ_PLAYBACK_RATE = 16_000
 LINEAR_PCM = "audio/x-l16"
 MULAW = "audio/x-mulaw"
-INPUT_FORMATS = {(LINEAR_PCM, 8000), (LINEAR_PCM, 16_000), (MULAW, 8000)}
+INPUT_FORMATS = {(LINEAR_PCM, 8_000), (LINEAR_PCM, 16_000), (MULAW, VOBIZ_CALLER_RATE)}
 MAX_INPUT_FRAME_MS = 250
 
 
@@ -52,7 +53,9 @@ def answer_xml(
             "bidirectional": "true",
             "keepCallAlive": "true",
             "audioTrack": "inbound",
-            "contentType": f"{LINEAR_PCM};rate=16000",
+            # Production L16 caller samples arrived with the opposite byte order
+            # from the documented format. Single-byte G.711 avoids that ambiguity.
+            "contentType": f"{MULAW};rate={VOBIZ_CALLER_RATE}",
         },
     )
     stream.text = media_url
