@@ -239,7 +239,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
         : phase === 'live' ? waveSpeaker === 'agent' ? 'Agent speaking' : muted ? 'Microphone muted' : 'Listening to you'
           : mode === 'phone' ? 'Phone call test' : 'Browser test';
   return <Stack className="studio">
-    <div className={`studio-wave-panel ${phase === 'live' ? 'is-live' : phase === 'connecting' ? 'is-connecting' : ''}`}>
+    <div className={`studio-wave-panel ${phase === 'live' ? 'is-live' : phase === 'connecting' ? 'is-connecting' : 'is-idle'}`}>
       <div className="studio-wave-status"><span className={phase === 'live' ? 'is-live' : ''} />{statusLabel}</div>
       <div className="studio-waveform" role="img" aria-label={phase === 'live'
         ? mode === 'phone' ? 'Phone call activity waveform' : `${waveSpeaker === 'agent' ? 'Agent' : muted ? 'Muted microphone' : 'Microphone'} audio waveform`
