@@ -49,6 +49,11 @@ class AgentDone:
 
 
 @dataclass(frozen=True, slots=True)
+class EndCallRequested:
+    response_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class CallerStarted:
     pass
 
@@ -71,5 +76,5 @@ class MediaAdapter(Protocol):
 
 class RuntimeAdapter(Protocol):
     async def configure(self, instructions: str) -> None: ...
-    async def receive(self) -> AgentStarted | AgentAudio | AgentDone | CallerStarted | TranscriptFinal: ...
+    async def receive(self) -> AgentStarted | AgentAudio | AgentDone | EndCallRequested | CallerStarted | TranscriptFinal: ...
     async def send_audio(self, pcm: bytes) -> None: ...

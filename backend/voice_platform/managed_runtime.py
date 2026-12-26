@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections import deque
+from dataclasses import dataclass
 import io
 import json
 import math
@@ -22,7 +23,9 @@ import google.auth
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
-from .contracts import AgentAudio, AgentDone, AgentStarted, CallerStarted, ProtocolError, TranscriptFinal
+from .contracts import (
+    AgentAudio, AgentDone, AgentStarted, CallerStarted, EndCallRequested, ProtocolError, TranscriptFinal,
+)
 from .stage_runtime import _get_wav, _language_codes, _post_json as _speech_post_json, _safe_url, _tts_language
 from .tts_preview import synthesize_voice_preview
 
@@ -37,6 +40,41 @@ _VAD_ONSET_CONFIRMATION_FRAMES = 3
 _TTS_TARGET_RMS = 2600
 _TTS_MAX_GAIN = 2.0
 _TTS_PEAK_LIMIT = 30000
+
+_END_CALL_TOOL = {
+    "name": "end_call",
+    "description": (
+        "End the current phone or browser voice conversation after the caller clearly asks to end it, "
+        "or after the task is fully complete and you have said a brief goodbye in the caller's language. "
+        "Do not call this tool to pause or while waiting for an answer."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "farewell_text": {
+                "type": "string",
+                "description": "A short final sentence to speak before ending the call, in the caller's language.",
+            },
+        },
+        "required": ["farewell_text"],
+        "additionalProperties": False,
+    },
+}
+
+
+@dataclass(frozen=True, slots=True)
+class CompletionResult:
+    text: str
+    end_call: bool = False
+
+
+def _end_call_result(arguments: object) -> CompletionResult:
+    if not isinstance(arguments, dict):
+        raise ProtocolError("runtime_end_call_arguments_invalid")
+    farewell = arguments.get("farewell_text")
+    if not isinstance(farewell, str) or not farewell.strip() or len(farewell) > 1200:
+        raise ProtocolError("runtime_end_call_farewell_invalid")
+    return CompletionResult(farewell.strip(), True)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -58,7 +96,7 @@ def _llm_post_json(url: str, payload: dict, headers: dict[str, str], timeout: fl
     return result
 
 
-def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> str:
+def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> CompletionResult:
     raw = credentials.get("service_account_json", "").strip()
     try:
         scopes = ["https://www.googleapis.com/auth/cloud-platform"]
@@ -85,11 +123,25 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
         location = "asia-south1"
         endpoint = (f"https://{location}-aiplatform.googleapis.com/v1/projects/{quote(project, safe='')}/"
                     f"locations/{location}/publishers/google/models/{quote(model, safe='-._')}:generateContent")
-        payload = {"contents": contents, "generationConfig": {"temperature": 0.25, "maxOutputTokens": 256}}
+        payload = {
+            "contents": contents,
+            "generationConfig": {"temperature": 0.25, "maxOutputTokens": 256},
+            "tools": [{"functionDeclarations": [{
+                "name": _END_CALL_TOOL["name"],
+                "description": _END_CALL_TOOL["description"],
+                "parameters": _END_CALL_TOOL["parameters"],
+            }]}],
+        }
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
         response = _llm_post_json(endpoint, payload, {"Authorization": f"Bearer {credential.token}"}, timeout=35)
         parts = response.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        function_call = next((part.get("functionCall") for part in parts
+                              if isinstance(part, dict) and isinstance(part.get("functionCall"), dict)), None)
+        if function_call is not None:
+            if function_call.get("name") != "end_call":
+                raise ProtocolError("runtime_llm_tool_unsupported")
+            return _end_call_result(function_call.get("args"))
         text = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
     except ProtocolError:
         raise
@@ -97,23 +149,37 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
         raise ProtocolError("runtime_llm_credentials_or_response_invalid") from exc
     if not text.strip():
         raise ProtocolError("runtime_llm_empty_response")
-    return text.strip()
+    return CompletionResult(text.strip())
 
 
-def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> str:
+def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str]) -> CompletionResult:
     api_key = credentials.get("api_key", "").strip()
     if not api_key:
         raise ProtocolError("runtime_llm_credentials_unavailable")
     response = _llm_post_json("https://api.sarvam.ai/v2/chat/completions", {
         "model": model, "messages": messages, "temperature": 0.25, "max_tokens": 256,
+        "tools": [{"type": "function", "function": _END_CALL_TOOL}], "tool_choice": "auto",
     }, {"api-subscription-key": api_key}, timeout=35)
     try:
-        text = response["choices"][0]["message"]["content"]
+        message = response["choices"][0]["message"]
     except (KeyError, IndexError, TypeError) as exc:
         raise ProtocolError("runtime_llm_invalid_response") from exc
+    tool_calls = message.get("tool_calls") if isinstance(message, dict) else None
+    if isinstance(tool_calls, list) and tool_calls:
+        if len(tool_calls) != 1 or not isinstance(tool_calls[0], dict):
+            raise ProtocolError("runtime_llm_tool_unsupported")
+        function = tool_calls[0].get("function")
+        if not isinstance(function, dict) or function.get("name") != "end_call":
+            raise ProtocolError("runtime_llm_tool_unsupported")
+        try:
+            arguments = json.loads(function.get("arguments", ""))
+        except (TypeError, ValueError) as exc:
+            raise ProtocolError("runtime_end_call_arguments_invalid") from exc
+        return _end_call_result(arguments)
+    text = message.get("content") if isinstance(message, dict) else None
     if not isinstance(text, str) or not text.strip():
         raise ProtocolError("runtime_llm_empty_response")
-    return text.strip()
+    return CompletionResult(text.strip())
 
 
 class ManagedRealtimeRuntime:
@@ -146,6 +212,8 @@ class ManagedRealtimeRuntime:
         self.startup_ready: asyncio.Future[None] | None = None
         self.response_generation = 0
         self.closing = False
+        self.end_call_response_id: str | None = None
+        self.end_call_event_ready = False
 
     async def configure(self, instructions: str) -> None:
         stt_provider = str(self.profile.get("stt_provider") or "sherpa").lower()
@@ -161,7 +229,12 @@ class ManagedRealtimeRuntime:
             raise ProtocolError("speech_service_url_unavailable")
         if llm_provider == "sarvam" and not self.llm_credentials.get("api_key"):
             raise ProtocolError("runtime_llm_credentials_unavailable")
-        self.messages = [{"role": "system", "content": instructions.strip()}]
+        tool_instructions = (
+            "\n\nCall the end_call tool only when the caller clearly wants to end the conversation, "
+            "or the task is fully complete and you have a brief final goodbye ready. The tool speaks "
+            "its farewell_text before disconnecting. Never call it to wait, pause, or ask another question."
+        )
+        self.messages = [{"role": "system", "content": instructions.strip() + tool_instructions}]
         self.worker = asyncio.create_task(self._transcribe_worker())
         self.startup_ready = asyncio.get_running_loop().create_future()
         stt_warmup = asyncio.create_task(self._warm_stt())
@@ -243,8 +316,13 @@ class ManagedRealtimeRuntime:
             except asyncio.QueueFull as exc:
                 raise ProtocolError("stt_utterance_queue_overflow") from exc
 
-    async def receive(self) -> AgentStarted | AgentAudio | AgentDone | CallerStarted | TranscriptFinal:
+    async def receive(self) -> AgentStarted | AgentAudio | AgentDone | EndCallRequested | CallerStarted | TranscriptFinal:
         while True:
+            if self.end_call_event_ready and self.end_call_response_id:
+                response_id = self.end_call_response_id
+                self.end_call_event_ready = False
+                self.end_call_response_id = None
+                return EndCallRequested(response_id)
             try:
                 event = self.events.get_nowait()
             except asyncio.QueueEmpty:
@@ -264,6 +342,9 @@ class ManagedRealtimeRuntime:
             if isinstance(event, ProtocolError):
                 raise event
             if isinstance(event, (AgentStarted, AgentAudio, AgentDone, CallerStarted, TranscriptFinal)):
+                if (isinstance(event, AgentDone) and event.status == "completed"
+                        and event.response_id == self.end_call_response_id):
+                    self.end_call_event_ready = True
                 return event
 
     async def _transcribe_worker(self) -> None:
@@ -310,6 +391,8 @@ class ManagedRealtimeRuntime:
         if self.response_task and not self.response_task.done():
             self.response_task.cancel()
         response_id = self.pending_response_id
+        self.end_call_response_id = None
+        self.end_call_event_ready = False
         if response_id:
             self.pending_response_id = None
             self.pending_audio.clear()
@@ -327,12 +410,17 @@ class ManagedRealtimeRuntime:
         try:
             complete = _vertex_completion if llm_provider == "gcp" else _sarvam_completion
             llm_model = str(self.profile.get("llm_model") or "")
-            text = await self._run_stage(
+            result = await self._run_stage(
                 "llm.generate", llm_provider, llm_model,
                 lambda: complete(llm_model, messages, self.llm_credentials),
             )
+            if not isinstance(result, CompletionResult) or not result.text.strip():
+                raise ProtocolError("runtime_llm_invalid_response")
+            text = result.text
             if generation != self.response_generation or self.closing:
                 return
+            if result.end_call:
+                self.end_call_response_id = response_id
             if add_to_history:
                 self.messages.append({"role": "assistant", "content": text})
                 self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]

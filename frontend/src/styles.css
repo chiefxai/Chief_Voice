@@ -2197,6 +2197,7 @@ html[data-theme="light"] body::before { opacity: 0; }
 .agent-card.MuiPaper-root:hover,
 .provider-card.MuiPaper-root:hover { border-color: var(--cv-border-strong); }
 .panel.agent-editor-page.MuiPaper-root { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.panel.agent-detail-page.MuiPaper-root { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .hero { overflow: hidden; }
 .hero::after { display: none; }
 .hero-kicker,

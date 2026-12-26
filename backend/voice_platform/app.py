@@ -11,6 +11,7 @@ import os
 import re
 import sqlite3
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, closing
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -59,7 +60,7 @@ from .auth import AuthProvider, Role, ROLES, SQLiteWorkspaceAccessStore, Workspa
 from .postcall_integrations import normalize_mcp_servers
 from .telephony_providers import (
     InboundAdapter, InboundAnswerRequest, InboundEventKind, ProviderCallEvent,
-    ProviderDetailsError, TELEPHONY_PROVIDERS, get_telephony_provider,
+    ProviderDetailsError, TELEPHONY_PROVIDERS, call_control_adapter, get_telephony_provider,
 )
 from .outbound import MAX_BATCH_SIZE, IdempotencyConflict, OutboundConflict, OutboundRequest, OutboundStore
 from .outbound_service import OutboundDispatchModeRegistry, OutboundService
@@ -2875,8 +2876,11 @@ async def call_media(
         )
         return connection.stream_id, connection.media
 
+    async def end_call() -> None:
+        await call_control_adapter(binding.account).hangup(record.provider_call_id)
+
     await run_media(socket, record, binding.route(state.settings.runtime_provider), attach,
-                    agent_profile=profile)
+                    agent_profile=profile, end_call=end_call)
 
 
 @app.websocket("/media/direct/{session_id}/{ticket}")
@@ -2924,7 +2928,8 @@ async def direct_media(socket: WebSocket, session_id: UUID, ticket: str) -> None
 
 
 async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, attach,
-                    instructions: str | None = None, agent_profile: dict | None = None) -> None:
+                    instructions: str | None = None, agent_profile: dict | None = None,
+                    end_call: Callable[[], Awaitable[None]] | None = None) -> None:
     started = time.monotonic()
     provider = route.account.provider if route.account else "direct"
     attributes = {
@@ -2935,7 +2940,7 @@ async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, att
     }
     try:
         with span("voice.media.session", attributes):
-            await _run_media(socket, record, route, attach, instructions, agent_profile)
+            await _run_media(socket, record, route, attach, instructions, agent_profile, end_call)
     except BaseException as exc:
         outcome = "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
         count("voice.media.sessions", attributes={"voice.channel": record.channel,
@@ -2953,7 +2958,8 @@ async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, att
 
 
 async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, attach,
-                     instructions: str | None = None, agent_profile: dict | None = None) -> None:
+                     instructions: str | None = None, agent_profile: dict | None = None,
+                     end_call: Callable[[], Awaitable[None]] | None = None) -> None:
     state = socket.app.state
     settings: Settings = state.settings
     store: CallStore = state.store
@@ -3020,13 +3026,33 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                         recorder = PlatformRecording(recording_path(settings.recording_directory, sid), settings.max_call_seconds)
                     try:
                         async with asyncio.timeout(settings.max_call_seconds):
-                            reason = await Bridge(
+                            bridge = Bridge(
                                 sid, media, runtime, capture=recorder.capture if recorder else None,
                                 transcript=transcript.capture,
                                 trace_links=[media.trace_link] if isinstance(media, DirectMedia) and media.trace_link else None,
                                 channel=record.channel,
                                 provider=route.account.provider if route.account else "direct",
-                            ).run()
+                            )
+                            reason = await bridge.run()
+                            if bridge.end_call_requested:
+                                if record.channel == "telephony":
+                                    if end_call is None:
+                                        reason = "agent_end_call_control_unavailable"
+                                        log_event("call_control_hangup_failed", session_id=sid,
+                                                  error_type="CallControlUnavailable", reason=reason)
+                                    else:
+                                        try:
+                                            await end_call()
+                                        except Exception as exc:
+                                            reason = "agent_end_call_failed"
+                                            log_event("call_control_hangup_failed", session_id=sid,
+                                                      error_type=type(exc).__name__, reason=reason)
+                                        else:
+                                            log_event("provider_call_ended_by_agent", session_id=sid,
+                                                      provider=route.account.provider if route.account else "unknown")
+                                            reason = normal_close
+                                else:
+                                    reason = normal_close
                             if reason == "media_closed":
                                 reason = normal_close
                     except TimeoutError:

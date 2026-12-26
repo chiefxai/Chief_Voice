@@ -19,6 +19,10 @@ class OriginationAdapter(Protocol):
     ) -> str: ...
 
 
+class CallControlAdapter(Protocol):
+    async def hangup(self, call_id: str) -> None: ...
+
+
 InboundEventKind = Literal["ring", "answer", "hangup", "recording_ready"]
 CallOutcome = Literal["busy", "voicemail", "failed", "completed"]
 
@@ -187,6 +191,7 @@ class ProviderDetailsError(RuntimeError):
 
 ProviderDetailsFactory = Callable[["Account"], ProviderDetailsAdapter]
 InboundFactory = Callable[["Account"], InboundAdapter]
+CallControlFactory = Callable[["Account"], CallControlAdapter]
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +204,7 @@ class TelephonyProvider:
     can_originate: Callable[["Account"], bool] | None = None
     details_factory: ProviderDetailsFactory | None = None
     inbound_factory: InboundFactory | None = None
+    call_control_factory: CallControlFactory | None = None
 
 
 TELEPHONY_PROVIDERS: dict[str, TelephonyProvider] = {}
@@ -214,6 +220,13 @@ def register_telephony_provider(provider: TelephonyProvider) -> None:
 
 def get_telephony_provider(provider_id: str) -> TelephonyProvider | None:
     return TELEPHONY_PROVIDERS.get(provider_id)
+
+
+def call_control_adapter(account: "Account") -> CallControlAdapter:
+    provider = get_telephony_provider(account.capacity.provider)
+    if provider is None or provider.call_control_factory is None:
+        raise ProviderDetailsError("call_control_unavailable")
+    return provider.call_control_factory(account)
 
 
 def _vobiz_outbound(account: "Account", max_call_seconds: int) -> OriginationAdapter:
@@ -238,8 +251,15 @@ def _vobiz_inbound(account: "Account") -> InboundAdapter:
     return VobizInbound(account.auth_token, callback_path)
 
 
+def _vobiz_call_control(account: "Account") -> CallControlAdapter:
+    from .outbound_vobiz import VobizOrigination
+
+    return VobizOrigination(account.auth_id, account.auth_token)
+
+
 register_telephony_provider(TelephonyProvider(
     id="vobiz", label="Vobiz", transports=("websocket",), provider_recording=True,
     outbound_factory=_vobiz_outbound, can_originate=lambda account: bool(account.auth_id),
     details_factory=_vobiz_details, inbound_factory=_vobiz_inbound,
+    call_control_factory=_vobiz_call_control,
 ))

@@ -4,7 +4,7 @@ import asyncio
 from http.client import HTTPException
 import json
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from .outbound import (
@@ -85,6 +85,42 @@ class VobizOrigination:
         if ring_url is not None:
             body.update(ring_url=ring_url, ring_method="POST")
         return await asyncio.to_thread(self._send, body)
+
+    async def hangup(self, call_id: str) -> None:
+        """End an active call through Vobiz call control, without retrying."""
+        if not isinstance(call_id, str) or not IDENTIFIER.fullmatch(call_id):
+            raise OriginationRejected("vobiz_invalid_call_id")
+        await asyncio.to_thread(self._hangup, call_id)
+
+    def _hangup(self, call_id: str) -> None:
+        request = Request(
+            url=(f"https://api.vobiz.ai/api/v1/Account/{quote(self.auth_id, safe='')}/"
+                 f"Call/{quote(call_id, safe='')}"),
+            headers={
+                "X-Auth-ID": self.auth_id,
+                "X-Auth-Token": self.auth_token,
+                "Accept": "application/json",
+            },
+            method="DELETE",
+        )
+        opener = build_opener(_NoRedirect(), ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=self.request_timeout_seconds) as response:
+                if response.status not in {200, 202, 204}:
+                    raise OriginationUncertain("vobiz_unexpected_hangup_status")
+                response.read(MAX_RESPONSE_BYTES + 1)
+        except HTTPError as exc:
+            status = exc.code
+            exc.close()
+            # A callback can race the explicit hangup request. If Vobiz has
+            # already removed the call, the desired terminal state is reached.
+            if status == 404:
+                return
+            if status in {400, 401, 402, 403, 422, 429}:
+                raise OriginationRejected(f"vobiz_hangup_rejected_{status}") from None
+            raise OriginationUncertain(f"vobiz_hangup_ambiguous_{status}") from None
+        except (URLError, OSError, HTTPException):
+            raise OriginationUncertain("vobiz_hangup_transport_failure") from None
 
     def _send(self, body: dict) -> str:
         request = Request(

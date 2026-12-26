@@ -18,6 +18,7 @@ from .contracts import (
     AgentStarted,
     AudioCleared,
     CallerAudio,
+    EndCallRequested,
     MediaAdapter,
     MediaClosed,
     PlaybackMark,
@@ -115,6 +116,9 @@ class Bridge:
         self.interrupted_responses: deque[str] = deque(maxlen=512)
         self.event_no = 0
         self.checkpoints: dict[str, float] = {}
+        self.checkpoint_acks: dict[str, asyncio.Event] = {}
+        self.checkpoint_ack_results: dict[str, bool] = {}
+        self.end_call_requested = False
         self.clear_sent: float | None = None
         self.progress: dict[str, float] = {}
         self.clear_ready = asyncio.Event()
@@ -137,7 +141,7 @@ class Bridge:
                 "voice.provider": self.provider,
             }, links=self.trace_links):
                 result = await self._run()
-            reason_class = (
+            reason_class = "completed" if self.end_call_requested else (
                 "protocol_error" if result.startswith(("caller_", "agent_", "playback_", "direct_", "vobiz_", "runtime_"))
                 else "disconnect" if "closed" in result or "disconnect" in result
                 else "cancelled" if "cancel" in result
@@ -216,6 +220,8 @@ class Bridge:
             elif isinstance(event, PlaybackMark):
                 started = self.checkpoints.pop(event.name, None)
                 if started is not None:
+                    self.checkpoint_ack_results[event.name] = True
+                    self.checkpoint_acks.setdefault(event.name, asyncio.Event()).set()
                     elapsed_ms = max(0, round((self.clock() - started) * 1000))
                     self.event("playback_checkpoint_reached", elapsed_ms=elapsed_ms)
                     observe("voice.playback.ack.duration", elapsed_ms, attributes={
@@ -282,6 +288,17 @@ class Bridge:
                     self.event("agent_response_ended", response_id=event.response_id, status="cancelled")
                 else:
                     self._finish_response(event)
+            elif isinstance(event, EndCallRequested):
+                self.end_call_requested = True
+                self.event("agent_requested_call_end", response_id=event.response_id)
+                checkpoint_ack = self.checkpoint_acks.setdefault(event.response_id, asyncio.Event())
+                try:
+                    await asyncio.wait_for(checkpoint_ack.wait(), timeout=5.5)
+                except TimeoutError:
+                    self.event("agent_end_call_playback_ack_timed_out", response_id=event.response_id)
+                if not self.checkpoint_ack_results.get(event.response_id, False):
+                    self.event("agent_end_call_playback_unconfirmed", response_id=event.response_id)
+                raise MediaClosed()
             else:
                 self.event("caller_speech_started")
                 await self._interrupt()
@@ -326,6 +343,7 @@ class Bridge:
         if self.tail:
             self._enqueue(Outbound(event.response_id, bytes(self.tail), queued_at=now))
         self._enqueue(Outbound(event.response_id, checkpoint=event.response_id, queued_at=now))
+        self.checkpoint_acks.setdefault(event.response_id, asyncio.Event())
         self.tail.clear()
         self.response_id = None
 
@@ -417,6 +435,8 @@ class Bridge:
             for name, started in list(self.checkpoints.items()):
                 if now - started > 5:
                     self.checkpoints.pop(name, None)
+                    self.checkpoint_ack_results[name] = False
+                    self.checkpoint_acks.setdefault(name, asyncio.Event()).set()
                     self.event("playback_checkpoint_timed_out")
                     count("voice.playback.ack_timeouts", attributes={"voice.channel": self.channel,
                                                                       "voice.ack_type": "checkpoint"})
