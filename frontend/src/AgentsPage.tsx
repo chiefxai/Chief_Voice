@@ -4,7 +4,7 @@ import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, MenuItem, Paper, Stack, Switch, TextField, Typography,
 } from '@mui/material';
-import { ArrowLeft, AudioLines, BookOpen, Mic, Pencil, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, AudioLines, BookOpen, Mic, MicOff, Pencil, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
 import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile, Outbound } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
@@ -63,29 +63,99 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
   const [waveSpeaker, setWaveSpeaker] = useState<VoiceWaveSpeaker>('you');
   const [waveform, setWaveform] = useState<number[]>(() => Array.from({ length: 32 }, () => 0.035));
   const [message, setMessage] = useState('');
-  const [sessionId, setSessionId] = useState('');
-  const [mode, setMode] = useState<'web' | 'phone'>('web');
+  const [mode, setMode] = useState<'choose' | 'web' | 'phone'>('choose');
   const [destination, setDestination] = useState('');
   const [recording, setRecording] = useState<'' | 'off' | 'platform'>('off');
   const [recordingNoticeAccepted, setRecordingNoticeAccepted] = useState(false);
-  const [confirmPhoneCall, setConfirmPhoneCall] = useState(false);
   const [phoneBatch, setPhoneBatch] = useState<Outbound | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [endingCall, setEndingCall] = useState(false);
   const startGeneration = useRef(0);
   const liveSession = useRef<VoiceSession | null>(null);
+  const phoneBatchRef = useRef<Outbound | null>(null);
   const outboundNumber = telephony.data?.numbers.find(number => number.id === agent.outbound_number_id);
   const normalizedDestination = destination.trim().replace(/[\s().-]/g, '');
   const validDestination = /^\+?[1-9]\d{1,14}$/.test(normalizedDestination)
     ? normalizedDestination.startsWith('+') ? normalizedDestination : `+${normalizedDestination}` : '';
+
+  function updatePhoneBatch(batch: Outbound | null) {
+    phoneBatchRef.current = batch;
+    setPhoneBatch(batch);
+  }
+
+  async function endPhoneJobWhenReady(batchId: string, jobId: string) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      try {
+        const response = await api.get<Outbound>(`${customerPath}/outbound/${encodeURIComponent(batchId)}`);
+        const job = response.data.jobs.find(item => item.job_id === jobId);
+        if (!job || ['ended', 'failed', 'rejected'].includes(job.status)) return;
+        if (job.provider_call_id) {
+          await api.post(`${customerPath}/outbound/jobs/${encodeURIComponent(jobId)}/hangup`);
+          return;
+        }
+      } catch {
+        // Keep checking briefly while the carrier assigns the call ID.
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+
   useEffect(() => () => {
     startGeneration.current++;
     liveSession.current?.stop();
+    const batch = phoneBatchRef.current;
+    const job = batch?.jobs[0];
+    if (batch && job && !['ended', 'failed', 'rejected'].includes(job.status)) {
+      void endPhoneJobWhenReady(batch.batch_id, job.job_id);
+    }
   }, []);
+
+  useEffect(() => {
+    if (mode !== 'phone' || phase !== 'live' || !phoneBatch?.batch_id) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const response = await api.get<Outbound>(`${customerPath}/outbound/${encodeURIComponent(phoneBatch.batch_id)}`);
+        if (!current) return;
+        updatePhoneBatch(response.data);
+        const job = response.data.jobs[0];
+        if (!job) {
+          setPhase('idle'); setEndingCall(false); setMessage('Call status is unavailable.');
+          return;
+        }
+        if (job.status === 'ended') {
+          setPhase('idle'); setEndingCall(false); setMessage('Call ended.');
+          return;
+        } else if (job.status === 'failed' || job.status === 'rejected') {
+          setPhase('idle'); setEndingCall(false); setMessage('The call could not connect.');
+          return;
+        } else if (endingCall) {
+          setMessage('Ending call…');
+        } else if (job.status === 'answered') {
+          setMessage('Call connected.');
+        } else if (job.status === 'ringing') {
+          setMessage('Your phone is ringing…');
+        } else {
+          setMessage(endingCall ? 'Ending call…' : 'Calling your phone…');
+        }
+      } catch {
+        if (current) setMessage(endingCall ? 'Ending call…' : 'Checking call status…');
+      }
+      if (current) timer = setTimeout(poll, 1200);
+    };
+    void poll();
+    return () => { current = false; if (timer) clearTimeout(timer); };
+  }, [mode, phase, phoneBatch?.batch_id, endingCall]);
+
   async function start() {
-    if (!recording || (recording === 'platform' && !recordingNoticeAccepted)) return;
+    if (mode === 'choose') return;
+    if (mode === 'web' && (!recording || (recording === 'platform' && !recordingNoticeAccepted))) return;
     if (mode === 'phone') {
       if (!validDestination || !agent.outbound_number_id) return;
       const generation = ++startGeneration.current;
       setPhase('connecting'); setMessage('Checking STT, LLM, and TTS before placing the call…'); setPhoneBatch(null);
+      phoneBatchRef.current = null;
       try {
         await api.post(`${customerPath}/agents/${encodeURIComponent(agent.id)}/pipeline-readiness`);
         if (generation !== startGeneration.current) return;
@@ -94,11 +164,14 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           number_id: agent.outbound_number_id, agent_id: agent.id, destinations: [validDestination],
           mode: 'immediate', recording_mode: 'off',
         }, { headers: { 'Idempotency-Key': crypto.randomUUID() } });
-        if (generation !== startGeneration.current) return;
-        setPhoneBatch(result.data);
-        setMessage('Call submitted. Keep this dialog open to track it in Call history.');
-        setPhase('idle');
-        notify('Test call submitted.', 'success');
+        if (generation !== startGeneration.current) {
+          const job = result.data.jobs[0];
+          if (job) void endPhoneJobWhenReady(result.data.batch_id, job.job_id);
+          return;
+        }
+        updatePhoneBatch(result.data);
+        setMessage('Calling your phone…'); setPhase('live');
+        notify('Test call started.', 'success');
       } catch (error) {
         if (generation !== startGeneration.current) return;
         setPhase('idle'); setMessage(errorMessage(error)); notify(errorMessage(error), 'error');
@@ -106,7 +179,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
       return;
     }
     const generation = ++startGeneration.current;
-    setPhase('connecting'); setMessage(''); setSessionId('');
+    setPhase('connecting'); setMessage('');
     setWaveSpeaker('you'); setWaveform(Array.from({ length: 32 }, () => 0.035));
     try {
       const response = await api.post<{ session_id: string; websocket_url: string; runtime_ready_signal?: boolean }>(customerPath + '/direct-sessions', {
@@ -114,11 +187,10 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
         test_mode: agent.connection_type === 'telephony',
       });
       if (generation !== startGeneration.current) return;
-      setSessionId(response.data.session_id);
       const url = new URL(response.data.websocket_url);
       if (import.meta.env.DEV) { url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; url.host = location.host; }
       const session = new VoiceSession(
-        reason => { setPhase('idle'); setMessage(reason || 'Session ended.'); },
+        reason => { setPhase('idle'); setMuted(false); setMessage(reason || 'Session ended.'); },
         (speaker, levels) => { setWaveSpeaker(speaker); setWaveform(levels); },
       );
       liveSession.current = session;
@@ -130,108 +202,122 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
       setPhase('idle'); setMessage(errorMessage(error)); notify(errorMessage(error), 'error');
     }
   }
-  function stop() {
+  async function stop() {
+    if (mode === 'phone') {
+      const batch = phoneBatchRef.current;
+      const job = batch?.jobs[0];
+      if (!batch || !job) {
+        startGeneration.current++;
+        setPhase('idle'); setMessage('Call setup cancelled.');
+        return;
+      }
+      if (!job.provider_call_id) {
+        setMessage('The carrier is still starting the call.');
+        return;
+      }
+      setEndingCall(true); setMessage('Ending call…');
+      try {
+        await api.post(`${customerPath}/outbound/jobs/${encodeURIComponent(job.job_id)}/hangup`);
+        notify('Ending the test call.', 'info');
+      } catch (error) {
+        setEndingCall(false); setMessage(errorMessage(error)); notify(errorMessage(error), 'error');
+      }
+      return;
+    }
     startGeneration.current++;
     liveSession.current?.stop(); liveSession.current = null;
-    setPhase('idle'); setMessage('Session ended.');
+    setPhase('idle'); setMuted(false); setMessage('Session ended.');
     setWaveSpeaker('you'); setWaveform(Array.from({ length: 32 }, () => 0.035));
     notify('Session ended.', 'info');
   }
   const canPhoneTest = agent.connection_type === 'telephony' && !!agent.outbound_number_id;
+  const phoneJob = phoneBatch?.jobs[0];
+  const statusLabel = mode === 'choose' ? 'Voice test'
+    : phase === 'connecting' ? mode === 'phone' ? 'Preparing phone call' : 'Preparing browser session'
+      : phase === 'live' && mode === 'phone' ? endingCall ? 'Ending call'
+        : phoneJob?.status === 'answered' ? 'Call connected' : 'Calling your phone'
+        : phase === 'live' ? waveSpeaker === 'agent' ? 'Agent speaking' : muted ? 'Microphone muted' : 'Listening to you'
+          : mode === 'phone' ? 'Phone call test' : 'Browser test';
   return <Stack className="studio">
     <div className={`studio-wave-panel ${phase === 'live' ? 'is-live' : phase === 'connecting' ? 'is-connecting' : ''}`}>
-      <div className="studio-wave-status"><span className={phase === 'live' ? 'is-live' : ''} />
-        {phase === 'live' ? waveSpeaker === 'agent' ? 'Agent speaking' : 'Listening to you'
-          : phase === 'connecting' ? 'Preparing audio pipeline' : 'Live audio test'}</div>
+      <div className="studio-wave-status"><span className={phase === 'live' ? 'is-live' : ''} />{statusLabel}</div>
       <div className="studio-waveform" role="img" aria-label={phase === 'live'
-        ? `${waveSpeaker === 'agent' ? 'Agent' : 'Microphone'} audio waveform` : 'Audio waveform preview'}>
+        ? mode === 'phone' ? 'Phone call activity waveform' : `${waveSpeaker === 'agent' ? 'Agent' : muted ? 'Muted microphone' : 'Microphone'} audio waveform`
+        : 'Audio waveform preview'}>
         {waveform.map((level, index) => <span key={index} style={{ height: `${Math.max(5, Math.round(level * 100))}%` }} />)}
       </div>
       <Typography className="studio-wave-caption" variant="caption">
-        {phase === 'live' ? 'Voice activity updates as the conversation moves between you and the agent.'
-          : phase === 'connecting' ? 'The waveform will respond when the microphone and agent audio are active.'
-            : 'Start a browser session to see live microphone and agent audio.'}
+        {mode === 'choose' ? 'Choose how you want to talk with the agent.'
+          : phase === 'live' && mode === 'phone' ? 'Your phone is connected to the agent.'
+            : mode === 'phone' ? 'Enter the phone number you want the agent to call.'
+              : phase === 'live' ? 'Speak naturally. Mute your microphone whenever you need.'
+                : 'Your microphone and agent audio appear here.'}
       </Typography>
     </div>
-    <Typography variant="h5" fontWeight={750}>Test {agent.name}</Typography>
-    <Typography color="text.secondary" sx={{ maxWidth: 510, mb: 2 }}>
-      Core engine: {agent.core_engine} · STT: {stageModelLabel(agent.stt_provider, agent.stt_model)} · TTS: {stageModelLabel(agent.tts_provider, agent.tts_model)} · LLM: {stageModelLabel(agent.llm_provider, agent.llm_model)} · {languagesOf(agent).join(', ')}
-    </Typography>
-    <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 560, mb: 2 }}>
-      The session becomes live after the speech recognizer is checked and the opening response is generated and synthesized. Cold starts can take a little longer.
-    </Typography>
-    <div className="agent-test-modes" role="group" aria-label="Agent test mode">
-      <Button variant={mode === 'web' ? 'contained' : 'outlined'} startIcon={<Wifi size={16} />}
-        disabled={phase !== 'idle'}
-        onClick={() => { setMode('web'); setMessage(''); setPhoneBatch(null); }}>Test in browser</Button>
-      <Button variant={mode === 'phone' ? 'contained' : 'outlined'} startIcon={<Phone size={16} />}
-        disabled={phase !== 'idle' || !canPhoneTest} title={!canPhoneTest ? 'Assign an outbound phone number to this agent first' : undefined}
-        onClick={() => { setMode('phone'); setMessage(''); setPhoneBatch(null); }}>Test by phone call</Button>
-    </div>
-    {!canPhoneTest && <Typography variant="caption" color="text.secondary" sx={{ mb: 1 }}>
-      Phone call testing becomes available when this agent has an outbound phone number assigned.
-    </Typography>}
-    {mode === 'phone' ? <>
-      {phase === 'connecting' && <Alert severity="info" sx={{ width: 'min(100%, 560px)', textAlign: 'left' }}>
-        {message || 'Preparing the speech pipeline before placing your call.'}
-      </Alert>}
-      <TextField label="Destination phone number" type="tel" placeholder="+14155550123"
-        value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
-        error={!!destination && !validDestination}
-        helperText={outboundNumber ? `Calling from ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent before placing a call.'} />
-      <Alert severity="warning">The selected speech models are checked before dialing. The test call may incur carrier charges, and the model preflight may use provider credits. Recording is off.</Alert>
-      {phoneBatch && <Alert severity={phoneBatch.status === 'rejected' ? 'error' : 'success'}>
-        Call status: {phoneBatch.jobs[0]?.status || phoneBatch.status} · {phoneBatch.jobs[0]?.job_id || phoneBatch.batch_id}
-      </Alert>}
-      <Button variant="contained" startIcon={<Phone size={16} />} disabled={readOnly || phase !== 'idle' || !canPhoneTest || !validDestination}
-        onClick={() => setConfirmPhoneCall(true)}>
-        {phase === 'connecting'
-          ? <LoadingState label={message.startsWith('Pipeline ready') ? 'Submitting call…' : 'Checking pipeline…'} variant="compact" className="app-loading-button" />
-          : 'Place test call'}
+    {mode === 'choose' ? <div className="studio-mode-choices" role="group" aria-label="Choose a test method">
+      <Button className="studio-mode-choice" variant="outlined" startIcon={<Wifi size={18} />}
+        onClick={() => { setMode('web'); setMessage(''); updatePhoneBatch(null); }}>
+        <span className="studio-mode-choice-copy"><strong>Test in browser</strong><small>Speak with the agent here</small></span>
+        <ArrowRight className="studio-mode-choice-arrow" size={16} />
       </Button>
-    </> : <>
-    <TextField select label="Recording for this session" value={recording}
-      onChange={event => { setRecording(event.target.value as '' | 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
-      disabled={phase !== 'idle'} sx={{ maxWidth: 360, mb: 1 }}>
-      <MenuItem value="" disabled>Choose a recording mode</MenuItem>
-      <MenuItem value="off">Off</MenuItem>
-      <MenuItem value="platform">Platform recording</MenuItem>
-    </TextField>
-    {recording === 'platform' ? <>
-      <Alert severity="info" sx={{ maxWidth: 560, mb: 1 }}>
-        Audio from this session will be recorded and stored according to the workspace retention policy. Tell the other participant before connecting.
-      </Alert>
-      <FormControlLabel control={<Switch checked={recordingNoticeAccepted}
-        onChange={event => setRecordingNoticeAccepted(event.target.checked)} disabled={phase !== 'idle'} />}
-        label="I have notified the participant about recording" />
-    </> : recording === 'off' ? <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-      Audio recording is off. Final transcripts may still be collected for post-call processing.
-    </Typography> : null}
-    {phase === 'connecting' && mode === 'web' && <Alert severity="info" sx={{ width: 'min(100%, 560px)', textAlign: 'left' }}>
-      Preparing STT, LLM, and TTS. The browser session will become live when the pipeline and opening greeting are ready.
-    </Alert>}
-    {phase === 'live'
-      ? <Button variant="contained" color="error" startIcon={<Square size={16} />} onClick={stop}>End session</Button>
-      : phase === 'connecting' ? <Button variant="outlined" onClick={stop}>Cancel connection</Button>
-        : <Button variant="contained" startIcon={<Mic size={17} />} onClick={start}
-          disabled={readOnly || !recording || (recording === 'platform' && !recordingNoticeAccepted)}>
-          Start session
-        </Button>}
+      <Button className="studio-mode-choice" variant="outlined" startIcon={<Phone size={18} />}
+        disabled={!canPhoneTest} title={!canPhoneTest ? 'Assign an outbound phone number to this agent first' : undefined}
+        onClick={() => { setMode('phone'); setMessage(''); updatePhoneBatch(null); }}>
+        <span className="studio-mode-choice-copy"><strong>Test by phone call</strong><small>{canPhoneTest ? 'Call your phone using the assigned number' : 'Assign an outbound number first'}</small></span>
+        <ArrowRight className="studio-mode-choice-arrow" size={16} />
+      </Button>
+    </div> : <>
+      <div className="studio-selected-mode"><Chip icon={mode === 'web' ? <Wifi size={15} /> : <Phone size={15} />}
+        label={mode === 'web' ? 'Browser' : 'Phone call'} size="small" /></div>
+      {mode === 'phone' ? <>
+        <TextField label="Number to call" type="tel" placeholder="+14155550123"
+          value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
+          error={!!destination && !validDestination}
+          helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'} />
+        <Typography className="studio-call-note" variant="caption">Carrier charges may apply. Recording is off.</Typography>
+        {phase === 'connecting' ? <>
+          <Typography className="studio-progress-note" variant="body2">{message || 'Preparing your call…'}</Typography>
+          <Button variant="outlined" onClick={() => { startGeneration.current++; setPhase('idle'); setMessage('Call setup cancelled.'); }}>Cancel setup</Button>
+        </> : phase === 'live' ? <Button variant="contained" color="error" startIcon={<Square size={16} />}
+          disabled={endingCall || !phoneJob?.provider_call_id} onClick={() => void stop()}>
+          {endingCall ? 'Ending call…' : 'End call'}
+        </Button> : <Button variant="contained" startIcon={<Phone size={17} />} onClick={() => void start()}
+          disabled={readOnly || !canPhoneTest || !validDestination}>Start call</Button>}
+        {phoneBatch && <Typography className="studio-progress-note" variant="body2">{message}</Typography>}
+      </> : <>
+        <TextField select label="Recording" value={recording}
+          onChange={event => { setRecording(event.target.value as '' | 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
+          disabled={phase !== 'idle'} className="studio-recording-select">
+          <MenuItem value="off">Off</MenuItem>
+          <MenuItem value="platform">Platform recording</MenuItem>
+        </TextField>
+        {recording === 'platform' && <>
+          <Typography className="studio-call-note" variant="caption">
+            Tell the other participant before connecting. Recording follows workspace retention settings.
+          </Typography>
+          <FormControlLabel control={<Switch checked={recordingNoticeAccepted}
+            onChange={event => setRecordingNoticeAccepted(event.target.checked)} disabled={phase !== 'idle'} />}
+            label="I have notified the participant about recording" />
+        </>}
+        {phase === 'connecting' && <Typography className="studio-progress-note" variant="body2">
+          Starting the browser session…
+        </Typography>}
+        {phase === 'live' ? <div className="studio-live-actions">
+          <Button variant="outlined" startIcon={muted ? <Mic size={16} /> : <MicOff size={16} />}
+            onClick={() => { const next = !muted; liveSession.current?.setMuted(next); setMuted(next); }}>
+            {muted ? 'Unmute' : 'Mute'}
+          </Button>
+          <Button variant="contained" color="error" startIcon={<Square size={16} />} onClick={() => void stop()}>
+            End session
+          </Button>
+        </div> : phase === 'connecting' ? <Button variant="outlined" onClick={() => void stop()}>Cancel</Button>
+          : <Button variant="contained" startIcon={<Mic size={17} />} onClick={() => void start()}
+            disabled={readOnly || !recording || (recording === 'platform' && !recordingNoticeAccepted)}>
+            Start
+          </Button>}
+      </>}
     </>}
-    {sessionId && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>Session {sessionId}</Typography>}
-    {message && phase !== 'connecting' && <Alert sx={{ mt: 2 }} severity="info">{message}</Alert>}
-    <Dialog open={confirmPhoneCall} onClose={() => setConfirmPhoneCall(false)} maxWidth="xs" fullWidth>
-      <DialogTitle>Place a real test call?</DialogTitle>
-      <DialogContent>
-        <Typography variant="body2" color="text.secondary">
-          The agent will call {validDestination} from {outboundNumber?.number || 'the assigned Vobiz number'}. The provider may charge for the call. Recording is off.
-        </Typography>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={() => setConfirmPhoneCall(false)}>Cancel</Button>
-        <Button variant="contained" onClick={() => { setConfirmPhoneCall(false); void start(); }}>Place call</Button>
-      </DialogActions>
-    </Dialog>
+    {message && phase === 'idle' && <Alert className="studio-message" severity="info">{message}</Alert>}
   </Stack>;
 }
 

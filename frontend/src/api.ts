@@ -280,7 +280,8 @@ export type AgentsResponse = { core_engine: AgentProvider; stage_providers: Agen
   tts_voices_by_model: Record<string, Record<string, AgentTTSVoice[]>>;
   tts_languages_by_model: Record<string, Record<string, AgentTTSLanguage[]>>; agents: AgentProfile[]; pagination?: PageInfo };
 export type Outbound = { batch_id: string; status: string; jobs: {
-  job_id: string; destination: string; status: string; session_id?: string | null; error?: string | null;
+  job_id: string; destination: string; status: string; session_id?: string | null;
+  provider_call_id?: string | null; error?: string | null;
 }[]; pagination?: PageInfo };
 
 export const getTelephonyConfigPage = async (limit = 100, offset = 0) =>

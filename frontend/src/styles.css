@@ -445,8 +445,20 @@ body::before {
 .studio-visual { background: radial-gradient(circle, rgba(139, 92, 246, .22), rgba(139, 92, 246, .04) 68%); }
 .studio-orb { color: #171126; background: linear-gradient(145deg, #c4b5fd, #8765e4); box-shadow: 0 0 38px rgba(139, 92, 246, .26); }
 .is-live .studio-orb { outline-color: #c4b5fd; }
-.agent-test-modes { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin: 7px 0 16px; }
-.agent-test-modes .MuiButton-root { min-width: 180px; }
+.studio-mode-choices { display: grid; width: min(100%, 560px); gap: 10px; }
+.studio-mode-choice.MuiButton-root { display: flex; min-height: 68px; justify-content: flex-start; gap: 10px; padding: 12px 15px; border-color: var(--cv-border-strong); border-radius: 12px; color: var(--cv-text); text-align: left; }
+.studio-mode-choice.MuiButton-root:hover { border-color: var(--cv-violet); background: color-mix(in srgb, var(--cv-violet) 8%, transparent); }
+.studio-mode-choice.MuiButton-root.Mui-disabled { opacity: .6; }
+.studio-mode-choice .MuiButton-startIcon { color: var(--cv-violet); }
+.studio-mode-choice-copy { display: grid; flex: 1; gap: 3px; text-align: left; text-transform: none; }
+.studio-mode-choice-copy strong { font-size: 14px; font-weight: 700; }
+.studio-mode-choice-copy small { color: var(--cv-muted); font-size: 11px; font-weight: 400; }
+.studio-mode-choice-arrow { margin-left: auto; color: var(--cv-muted); }
+.studio-selected-mode { display: flex; justify-content: center; margin: -3px 0 2px; }
+.studio-live-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; }
+.studio-call-note.MuiTypography-root, .studio-progress-note.MuiTypography-root { width: min(100%, 560px); color: var(--cv-muted); text-align: center; }
+.studio-recording-select.MuiTextField-root { width: min(100%, 300px); }
+.studio-message.MuiAlert-root { width: min(100%, 560px); text-align: left; }
 .studio > .MuiTextField-root { width: min(100%, 420px); }
 .studio > .MuiAlert-root { width: min(100%, 560px); text-align: left; }
 .studio > .MuiFormControlLabel-root { margin: 2px 0 12px; }
@@ -2947,6 +2959,8 @@ html[data-theme="light"] .agent-detail-page.MuiPaper-root {
 .audio-wave-volume { justify-self: center; color: var(--cv-muted); }
 .audio-wave-error { color: var(--cv-muted); }
 html[data-theme="light"] .studio-wave-panel { background: #f8f6fc; }
+html[data-theme="light"] .studio-mode-choice.MuiButton-root { border-color: #d9d5e3; background: #fff; color: #292634; }
+html[data-theme="light"] .studio-mode-choice.MuiButton-root:hover { border-color: #8056d9; background: #f8f5ff; }
 html[data-theme="light"] .audio-wave-player { background: #f8f6fc; }
 html[data-theme="light"] .audio-wave-track > span { background: #d5d1de; }
 html[data-theme="light"] .audio-wave-track > span.is-played { background: #7957ce; }

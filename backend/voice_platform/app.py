@@ -2095,6 +2095,32 @@ async def get_outbound(customer_id: str, batch_id: UUID, request: Request,
             "pagination": page_metadata(len(batch.jobs), limit, offset)}
 
 
+@app.post("/customers/{customer_id}/outbound/jobs/{job_id}/hangup")
+async def hangup_customer_outbound_job(customer_id: str, job_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "outbound")
+    job = await asyncio.to_thread(request.app.state.outbound.get_job, str(job_id))
+    if job is None or job.customer_id != customer_id:
+        raise HTTPException(404)
+    if job.status == "ended":
+        return {"job_id": job.job_id, "status": "ended"}
+    if job.status in {"failed", "rejected"}:
+        raise HTTPException(409, "Outbound call is no longer active")
+    if not job.provider_call_id:
+        raise HTTPException(409, "Outbound call has not reached the carrier yet")
+    try:
+        binding = request.app.state.outbound_dispatcher.binding(customer_id, job.number_id)
+        await call_control_adapter(binding.account).hangup(job.provider_call_id)
+    except LookupError as exc:
+        raise HTTPException(404, "Outbound phone number is unavailable") from exc
+    except ProviderDetailsError as exc:
+        raise HTTPException(503, "Call ending is unavailable for this provider") from exc
+    except Exception as exc:
+        log_event("outbound_call_hangup_failed", job_id=job.job_id)
+        raise HTTPException(502, "Telephony provider could not end the call") from exc
+    return {"job_id": job.job_id, "status": "ending"}
+
+
 class PostCallBody(BaseModel):
     enabled: bool = True
     prompt: str = Field(max_length=20000)

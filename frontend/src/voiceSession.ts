@@ -144,6 +144,9 @@ export class VoiceSession {
   private isCurrent(generation: number) {
     return generation === this.startGeneration && !this.stopped;
   }
+  setMuted(muted: boolean) {
+    this.stream?.getAudioTracks().forEach(track => { track.enabled = !muted; });
+  }
   private send(value: object) {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(value));
   }
