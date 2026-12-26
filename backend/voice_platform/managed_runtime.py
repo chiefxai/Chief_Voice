@@ -38,7 +38,7 @@ _TURN_SILENCE_MS = 640
 _SHORT_TURN_SILENCE_MS = 520
 _SHORT_TURN_SPEECH_MS = 1_200
 _STT_TAIL_MS = 160
-_EARLY_STT_MS = 200
+_EARLY_STT_MS = _STT_TAIL_MS
 _MAX_EARLY_STT_ATTEMPTS = 2
 _NO_INPUT_TIMEOUT_MS = 5_000
 _NO_INPUT_TIMEOUT_SECONDS = _NO_INPUT_TIMEOUT_MS / 1_000
@@ -83,6 +83,12 @@ class CompletionResult:
     end_call: bool = False
     input_tokens: int | None = None
     output_tokens: int | None = None
+
+
+@dataclass(slots=True)
+class ReplyDraft:
+    messages: list[dict[str, str]]
+    task: asyncio.Task[CompletionResult | None]
 
 
 def _token_count(value: object) -> int | None:
@@ -253,8 +259,11 @@ class ManagedRealtimeRuntime:
         self.tts_model_languages = stage_model_languages("tts", self.tts_provider, self.tts_model)
         self.tts_languages = agent_model_languages(self.tts_model_languages, self.languages)
         self.events: asyncio.Queue[object] = asyncio.Queue(maxsize=2048)
-        self.utterances: asyncio.Queue[tuple[bytes, asyncio.Task[str | None] | None]] = asyncio.Queue(maxsize=4)
+        self.utterances: asyncio.Queue[
+            tuple[bytes, asyncio.Task[str | None] | None, ReplyDraft | None]
+        ] = asyncio.Queue(maxsize=4)
         self.early_stt: asyncio.Task[str | None] | None = None
+        self.early_reply: ReplyDraft | None = None
         self.early_stt_usable = False
         self.early_stt_attempts = 0
         self.pre_roll: deque[bytes] = deque(maxlen=_PRE_ROLL_FRAMES)
@@ -388,6 +397,9 @@ class ManagedRealtimeRuntime:
             if voiced:
                 self.silence_bytes = 0
                 self.early_stt_usable = False
+                if self.early_reply is not None:
+                    self.early_reply.task.cancel()
+                    self.early_reply = None
             else:
                 self.silence_bytes += len(pcm)
                 if (
@@ -407,8 +419,21 @@ class ManagedRealtimeRuntime:
                     self.early_stt_usable = True
                     self.early_stt_attempts += 1
         endpoint_ms = _TURN_SILENCE_MS
-        if self.early_stt_usable and len(self.segment) - self.silence_bytes <= _SHORT_TURN_SPEECH_MS * BYTES_PER_MS:
+        short_turn = len(self.segment) - self.silence_bytes <= _SHORT_TURN_SPEECH_MS * BYTES_PER_MS
+        if self.early_stt_usable and short_turn:
             endpoint_ms = _SHORT_TURN_SILENCE_MS
+        if (
+            self.early_stt_usable and self.early_reply is None
+            and self.early_stt is not None and self.early_stt.done() and not self.early_stt.cancelled()
+            and self.silence_bytes < endpoint_ms * BYTES_PER_MS and self.utterances.empty() and self.messages
+        ):
+            text = self.early_stt.result()
+            if text:
+                # Only model work is provisional. The worker must confirm
+                # the turn and conversation history before using the result.
+                recent_turns = self.messages[1:][1 - _MAX_HISTORY_MESSAGES:]
+                messages = [self.messages[0], *recent_turns, {"role": "user", "content": text}]
+                self.early_reply = ReplyDraft(messages, asyncio.create_task(self._draft_reply(messages)))
         if self.segment and (
             self.silence_bytes >= endpoint_ms * BYTES_PER_MS or self.segment_frames >= _MAX_UTTERANCE_FRAMES
         ):
@@ -425,11 +450,16 @@ class ManagedRealtimeRuntime:
                              elapsed_ms=silence_ms, outcome="early_stt" if self.early_stt_usable else "full_stt",
                              vad_threshold=_VAD_RMS_THRESHOLD, **self._pcm_metrics(utterance))
             try:
-                self.utterances.put_nowait((utterance, self.early_stt if self.early_stt_usable else None))
+                self.utterances.put_nowait((
+                    utterance, self.early_stt if self.early_stt_usable else None, self.early_reply,
+                ))
             except asyncio.QueueFull as exc:
+                if self.early_reply is not None:
+                    self.early_reply.task.cancel()
                 raise ProtocolError("stt_utterance_queue_overflow") from exc
             finally:
                 self.early_stt = None
+                self.early_reply = None
                 self.early_stt_usable = False
                 self.early_stt_attempts = 0
 
@@ -490,7 +520,7 @@ class ManagedRealtimeRuntime:
 
     async def _transcribe_worker(self) -> None:
         while True:
-            pcm, preview = await self.utterances.get()
+            pcm, preview, draft = await self.utterances.get()
             try:
                 model = self.stt_model
                 text = await preview if preview is not None else None
@@ -528,8 +558,12 @@ class ManagedRealtimeRuntime:
                                  model=model, outcome="recognized", text_characters=len(text))
                 self._emit(TranscriptFinal(str(uuid.uuid4()), "caller", text))
                 self.messages.append({"role": "user", "content": text})
-                self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]
-                self._start_response()
+                self.messages = [self.messages[0], *self.messages[1:][-_MAX_HISTORY_MESSAGES:]]
+                if draft is not None and draft.messages == self.messages:
+                    self._start_response(draft=draft)
+                    draft = None  # The response now owns cancellation.
+                else:
+                    self._start_response()
             except asyncio.CancelledError:
                 raise
             except ProtocolError as exc:
@@ -537,19 +571,25 @@ class ManagedRealtimeRuntime:
             except Exception as exc:
                 self._emit(ProtocolError("stt_transcription_failed"))
             finally:
+                if draft is not None:
+                    draft.task.cancel()
                 self.utterances.task_done()
 
     def _start_response(self, initial_instruction: str | None = None, *,
                         add_to_history: bool = True,
-                        end_call_after_response: bool = False) -> None:
+                        end_call_after_response: bool = False,
+                        draft: ReplyDraft | None = None) -> None:
         self._interrupt_response()
         self.response_task = asyncio.create_task(
             self._respond(
                 initial_instruction,
                 add_to_history=add_to_history,
                 end_call_after_response=end_call_after_response,
+                draft=draft,
             )
         )
+        if draft is not None:
+            self.response_task.add_done_callback(lambda _: draft.task.cancel())
 
     def _cancel_no_input_watchdog(self, *, reset_reminders: bool = False) -> None:
         task = self.no_input_task
@@ -608,9 +648,29 @@ class ManagedRealtimeRuntime:
                              reason="caller_interruption")
             self._emit(AgentDone(response_id, "cancelled"))
 
+    async def _generate_reply(self, messages: list[dict[str, str]]) -> CompletionResult:
+        provider = str(self.profile.get("llm_provider") or "gcp").lower()
+        model = str(self.profile.get("llm_model") or "")
+        complete = _vertex_completion if provider == "gcp" else _sarvam_completion
+        result = await self._run_stage(
+            "llm.generate", provider, model,
+            lambda: complete(model, messages, self.llm_credentials),
+        )
+        if not isinstance(result, CompletionResult) or not result.text.strip():
+            raise ProtocolError("runtime_llm_invalid_response")
+        self._record_llm_usage(result, provider, model)
+        return result
+
+    async def _draft_reply(self, messages: list[dict[str, str]]) -> CompletionResult | None:
+        try:
+            return await self._generate_reply(messages)
+        except Exception:
+            return None  # A confirmed turn can use the normal generation path.
+
     async def _respond(self, initial_instruction: str | None = None, *,
                        add_to_history: bool = True,
-                       end_call_after_response: bool = False) -> None:
+                       end_call_after_response: bool = False,
+                       draft: ReplyDraft | None = None) -> None:
         generation = self.response_generation
         response_id = str(uuid.uuid4())
         llm_provider = str(self.profile.get("llm_provider") or "gcp").lower()
@@ -620,13 +680,11 @@ class ManagedRealtimeRuntime:
         try:
             complete = _vertex_completion if llm_provider == "gcp" else _sarvam_completion
             llm_model = str(self.profile.get("llm_model") or "")
-            result = await self._run_stage(
-                "llm.generate", llm_provider, llm_model,
-                lambda: complete(llm_model, messages, self.llm_credentials),
-            )
-            if not isinstance(result, CompletionResult) or not result.text.strip():
-                raise ProtocolError("runtime_llm_invalid_response")
-            self._record_llm_usage(result, llm_provider, llm_model)
+            result = await draft.task if draft is not None else None
+            if result is None:
+                result = await self._generate_reply(messages)
+            else:
+                self._emit_event("runtime_reply_draft_reused", stage="llm.generate", outcome="success")
             end_call = result.end_call
             text = result.text.strip()
             unsupported_scripts = unsupported_text_scripts(text, self.tts_languages)
@@ -699,7 +757,7 @@ class ManagedRealtimeRuntime:
                 return
             if add_to_history:
                 self.messages.append({"role": "assistant", "content": text})
-                self.messages = [self.messages[0], *self.messages[-_MAX_HISTORY_MESSAGES:]]
+                self.messages = [self.messages[0], *self.messages[1:][-_MAX_HISTORY_MESSAGES:]]
             self._emit(TranscriptFinal(str(uuid.uuid4()), "assistant", text, response_id=response_id))
             self._emit_event("tts_audio_quality", stage="tts.audio_output", provider=tts_provider,
                              model=tts_model, response_id=response_id,
@@ -853,8 +911,12 @@ class ManagedRealtimeRuntime:
             await asyncio.gather(self.worker, return_exceptions=True)
         if self.early_stt:
             self.early_stt.cancel()
+        if self.early_reply:
+            self.early_reply.task.cancel()
         while not self.utterances.empty():
-            _, preview = self.utterances.get_nowait()
+            _, preview, draft = self.utterances.get_nowait()
             if preview is not None:
                 preview.cancel()
+            if draft is not None:
+                draft.task.cancel()
             self.utterances.task_done()
