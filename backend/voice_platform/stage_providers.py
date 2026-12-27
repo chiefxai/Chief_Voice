@@ -248,6 +248,28 @@ def unsupported_text_scripts(text: str, supported_languages: tuple[str, ...] | l
     return sorted(found)
 
 
+_TAMIL_LETTER_NAMES = (
+    "ஏ", "பி", "சி", "டி", "ஈ", "எஃப்", "ஜி", "எச்", "ஐ", "ஜே", "கே", "எல்", "எம்",
+    "என்", "ஓ", "பி", "க்யூ", "ஆர்", "எஸ்", "டி", "யூ", "வி", "டபிள்யூ", "எக்ஸ்", "வை", "இசட்",
+)
+_TAMIL_ENGLISH_PRONUNCIATIONS = {"live": "லைவ்"}
+
+
+def render_mixed_tamil_for_tts(text: str, languages: tuple[str, ...] | list[str]) -> str:
+    """Preserve Latin terms in a Tamil reply by writing their sounds in Tamil."""
+    if (not any(normalize_language_code(language) == "ta" for language in languages)
+            or unsupported_text_scripts(text, languages) != ["Latin"]
+            or not re.search(r"[\u0B85-\u0BB9]", text)):
+        return text
+
+    def pronounce(match: re.Match[str]) -> str:
+        word = match.group().lower()
+        known = _TAMIL_ENGLISH_PRONUNCIATIONS.get(word)
+        return known or " ".join(_TAMIL_LETTER_NAMES[ord(letter) - ord("a")] for letter in word)
+
+    return re.sub(r"[A-Za-z]+", pronounce, text)
+
+
 TTS_RECOVERY_PHRASES: dict[str, tuple[str, str]] = {
     "en": ("Sorry, I had trouble responding. Please say that again.", "Thank you. Have a nice day."),
     "bn": ("দুঃখিত। দয়া করে আবার বলুন।", "ধন্যবাদ। আপনার দিন ভালো কাটুক।"),

@@ -30,7 +30,7 @@ from .provider_http import post_json
 from .speech_adapters import stt_adapter, synthesize_with_text_recovery, tts_adapter
 from .stage_providers import (
     agent_model_languages, language_codes, language_label, select_tts_language,
-    stage_model_languages, tts_recovery_text,
+    render_mixed_tamil_for_tts, stage_model_languages, tts_recovery_text,
     unsupported_agent_languages, unsupported_text_scripts,
 )
 
@@ -338,6 +338,8 @@ class ManagedRealtimeRuntime:
             f"\n\nSpeech output compatibility: the selected TTS model accepts {language_names}. "
             "Use only those languages and their native writing systems in spoken replies. "
             "Write names and borrowed words phonetically in an accepted script when needed. "
+            "Treat mixed-language speech as one turn. Carry forward the caller's details and the terms "
+            "they are discussing across turns, even when they switch languages mid-sentence. "
             "For routine turns, speak one short sentence and pause for the caller. "
             "Start with the answer or next question. Keep required details and confirmations."
         )
@@ -714,7 +716,8 @@ class ManagedRealtimeRuntime:
             else:
                 self._emit_event("runtime_reply_draft_reused", stage="llm.generate", outcome="success")
             end_call = result.end_call
-            text = result.text.strip()
+            original_text = result.text.strip()
+            text = original_text
             unsupported_scripts = unsupported_text_scripts(text, self.tts_languages)
             if unsupported_scripts:
                 self._emit_event("runtime_tts_language_recovery", provider=self.tts_provider,
@@ -724,20 +727,32 @@ class ManagedRealtimeRuntime:
                     {"role": "system", "content": "Rewrite spoken text. Preserve its meaning and names."},
                     {"role": "user", "content": (
                         f"Rewrite the quoted text using only {supported_names} "
-                        "and the native writing systems accepted by the selected speech voice. Do not use "
-                        "unsupported foreign-script words, romanization, or Latin-script words unless English "
-                        "is one of the accepted languages. Return only the revised spoken response.\n"
+                        "and the native writing systems accepted by the selected speech voice. Preserve every "
+                        "answer, name, quoted term, and follow-up question. When an English term is being "
+                        "discussed in Tamil, retain the term phonetically in Tamil letters, for example "
+                        "live as லைவ் in live broadcast. Never replace a valid answer with a request "
+                        "to repeat. Return only the revised spoken response.\n"
                         f"Text: {json.dumps(text, ensure_ascii=False)}"
                     )},
                 ]
-                result = await self._run_stage(
-                    "llm.rewrite_for_tts_language", llm_provider, llm_model,
-                    lambda: complete(llm_model, recovery_messages, self.llm_credentials, allow_end_call=False),
-                )
-                if not isinstance(result, CompletionResult) or not result.text.strip():
-                    raise ProtocolError("runtime_llm_invalid_response")
-                self._record_llm_usage(result, llm_provider, llm_model)
-                text = result.text.strip()
+                original_rendering = render_mixed_tamil_for_tts(original_text, self.tts_languages)
+                try:
+                    result = await self._run_stage(
+                        "llm.rewrite_for_tts_language", llm_provider, llm_model,
+                        lambda: complete(llm_model, recovery_messages, self.llm_credentials, allow_end_call=False),
+                    )
+                    if not isinstance(result, CompletionResult) or not result.text.strip():
+                        raise ProtocolError("runtime_llm_invalid_response")
+                except Exception:
+                    if unsupported_text_scripts(original_rendering, self.tts_languages):
+                        raise
+                    text = original_rendering
+                else:
+                    self._record_llm_usage(result, llm_provider, llm_model)
+                    text = render_mixed_tamil_for_tts(result.text.strip(), self.tts_languages)
+                    if (unsupported_text_scripts(text, self.tts_languages)
+                            and not unsupported_text_scripts(original_rendering, self.tts_languages)):
+                        text = original_rendering
                 unsupported_scripts = unsupported_text_scripts(text, self.tts_languages)
                 if unsupported_scripts:
                     recovery_text = tts_recovery_text(
@@ -749,8 +764,10 @@ class ManagedRealtimeRuntime:
                     if not recovery_text:
                         raise ProtocolError("runtime_tts_output_language_unsupported")
                     text = recovery_text
-                self._emit_event("runtime_tts_language_recovery", provider=self.tts_provider,
-                                 model=self.tts_model, attempt=1, outcome="rewritten")
+                else:
+                    self._emit_event("runtime_tts_language_recovery", provider=self.tts_provider,
+                                     model=self.tts_model, attempt=1,
+                                     outcome="phonetic" if text == original_rendering else "rewritten")
             if generation != self.response_generation or self.closing:
                 return
             if end_call or end_call_after_response:
@@ -771,12 +788,14 @@ class ManagedRealtimeRuntime:
                 self._emit_event("runtime_tts_provider_recovery", provider=tts_provider,
                                  model=tts_model, cause="provider_rejected_text", outcome="fallback")
 
+            history_text = original_text if not unsupported_scripts and len(text) <= 1800 else None
             first, remaining = _split_spoken_reply(text[:1800])
             audio, text, recovered = await synthesize_with_text_recovery(
                 first, recovery_text, synthesize_candidate, on_recovery=report_tts_recovery,
             )
             if recovered:
                 remaining = ""
+                history_text = None
             self._emit_usage("tts", tts_provider, tts_model, "characters_1000", len(text[:1800]) / 1000)
             if generation != self.response_generation or self.closing:
                 return
@@ -787,7 +806,7 @@ class ManagedRealtimeRuntime:
             if generation != self.response_generation or self.closing:
                 return
             if add_to_history:
-                self.messages.append({"role": "assistant", "content": text})
+                self.messages.append({"role": "assistant", "content": (history_text or text) if not remaining else text})
                 self.messages = [self.messages[0], *self.messages[1:][-_MAX_HISTORY_MESSAGES:]]
             self._emit(TranscriptFinal(str(uuid.uuid4()), "assistant", text, response_id=response_id))
             self._emit_event("tts_audio_quality", stage="tts.audio_output", provider=tts_provider,
@@ -809,7 +828,7 @@ class ManagedRealtimeRuntime:
             elif self.startup_ready and not self.startup_ready.done():
                 self.startup_ready.set_result(None)
             if remaining:
-                audio, continuation, _ = await synthesize_with_text_recovery(
+                audio, continuation, continuation_recovered = await synthesize_with_text_recovery(
                     remaining, recovery_text, synthesize_candidate, on_recovery=report_tts_recovery,
                 )
                 self._emit_usage("tts", tts_provider, tts_model, "characters_1000", len(continuation) / 1000)
@@ -817,7 +836,10 @@ class ManagedRealtimeRuntime:
                 if generation != self.response_generation or self.closing:
                     return
                 if add_to_history:
-                    self.messages[-1]["content"] += " " + continuation
+                    if history_text and not continuation_recovered:
+                        self.messages[-1]["content"] = history_text
+                    else:
+                        self.messages[-1]["content"] += " " + continuation
                 self._emit(TranscriptFinal(str(uuid.uuid4()), "assistant", continuation, response_id=response_id))
                 self.pending_audio_complete = True
                 self._queue_audio(response_id, audio)

@@ -3178,16 +3178,23 @@ async def direct_media(socket: WebSocket, session_id: UUID, ticket: str) -> None
         log_event("direct_media_connected", session_id=record.session_id, channel=record.channel)
         return stream_id, DirectMedia(socket)
 
-    instructions = None
-    if profile:
-        languages = profile.get("languages") or [profile["language"]]
-        language_instruction = (
-            f"Respond in {languages[0]} unless the caller requests another language."
-            if len(languages) == 1 else
-            f"Support these languages: {', '.join(languages)}. Match the caller's language when possible."
-        )
-        instructions = f"{language_instruction}\n\n{profile['live_prompt']}"
-    await run_media(socket, record, route, attach, instructions=instructions, agent_profile=profile)
+    await run_media(socket, record, route, attach, agent_profile=profile)
+
+
+def _agent_live_instructions(profile: dict | None) -> str | None:
+    if not profile or not profile.get("live_prompt"):
+        return None
+    prompt = profile["live_prompt"]
+    languages = profile.get("languages") or [profile.get("language")]
+    languages = [language for language in languages if language]
+    if not languages:
+        return prompt
+    language_instruction = (
+        f"Respond in {languages[0]} unless the caller requests another language."
+        if len(languages) == 1 else
+        f"Support these languages: {', '.join(languages)}. Match the caller's language when possible."
+    )
+    return f"{language_instruction}\n\n{prompt}"
 
 
 async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, attach,
@@ -3303,7 +3310,9 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                 try:
                     with span("voice.runtime.configure", {"voice.session.id": sid, "voice.runtime": route.runtime}):
                         async with asyncio.timeout(getattr(runtime, "configure_timeout_seconds", 4)):
-                            await runtime.configure(instructions or settings.instructions)
+                            await runtime.configure(
+                                instructions or _agent_live_instructions(agent_profile) or settings.instructions,
+                            )
                     observe("voice.runtime.configure.duration", max(0, (time.monotonic() - configure_started) * 1000),
                             attributes={"voice.runtime": route.runtime})
                     if isinstance(media, DirectMedia):
