@@ -29,8 +29,9 @@ def _cost(quantity: float, metric: str, rate: str | None) -> float | None:
 class UsageMeterStore:
     """Persist stage quantities and the provider/customer rates used at call time."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, credit_ledger=None) -> None:
         self.path = database_location(path)
+        self.credit_ledger = credit_ledger
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
@@ -66,6 +67,7 @@ class UsageMeterStore:
         if not entries:
             return
         rows = []
+        credit_rows = []
         for entry in entries:
             category = entry.get("category")
             provider_id = entry.get("provider_id")
@@ -78,18 +80,23 @@ class UsageMeterStore:
                     or isinstance(quantity, bool) or not isinstance(quantity, (int, float))
                     or not math.isfinite(quantity) or quantity < 0 or not isinstance(currency, str)):
                 continue
-            rows.append((str(entry.get("event_id") or uuid4()), customer_id, session_id, category, provider_id, model_id,
+            event_id = str(entry.get("event_id") or uuid4())
+            rows.append((event_id, customer_id, session_id, category, provider_id, model_id,
                          metric, float(quantity), entry.get("provider_rate"), entry.get("customer_rate"),
                          currency, _timestamp()))
+            credit_rows.append({**entry, "event_id": event_id})
         if not rows:
             return
         with self._connection() as db:
             db.executemany("""
-                INSERT OR IGNORE INTO ai_usage_events
+                INSERT INTO ai_usage_events
                     (event_id, customer_id, session_id, category, provider_id, model_id, metric,
                      quantity, provider_rate, customer_rate, currency, occurred_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (event_id) DO NOTHING
             """, rows)
+        if self.credit_ledger is not None:
+            self.credit_ledger.charge_usage(customer_id, credit_rows)
 
     def get_session(self, customer_id: str, session_id: str) -> dict:
         with self._connection() as db:

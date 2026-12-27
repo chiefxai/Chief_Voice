@@ -99,6 +99,20 @@ export const getPlatformPricing = async () => (await api.get<PlatformPricing>('/
 export const savePlatformPricing = async (pricing: PlatformPricing) =>
   (await api.put<PlatformPricing>('/platform-admin/pricing', pricing)).data;
 
+export type CreditBalance = { currency: string; allocated: number; used: number; balance: number };
+export type WorkspaceCredits = { currency: string; allocated: number; used: number; balance: number;
+  balances: CreditBalance[]; entries: { entry_id: string; entry_type: string; amount: string; currency: string;
+    source: string; description: string; external_reference: string | null; created_at: string }[] };
+export type PlatformCreditWorkspace = { customer_id: string; label: string; currency: string;
+  allocated: number; used: number; balance: number; balances: CreditBalance[] };
+export type PlatformCredits = { currency: string; workspaces: PlatformCreditWorkspace[] };
+export const getWorkspaceCredits = async () =>
+  (await api.get<WorkspaceCredits>(`${customerPath}/credits`)).data;
+export const getPlatformCredits = async () =>
+  (await api.get<PlatformCredits>('/platform-admin/credits')).data;
+export const allocatePlatformCredits = async (grant: { customer_id: string; amount: string; description: string }) =>
+  (await api.post('/platform-admin/credits/grants', grant)).data;
+
 export type PlatformAnalytics = {
   total_calls: number; workspaces: number; workspaces_with_calls: number; users: number;
   user_usage_pagination?: PageInfo;

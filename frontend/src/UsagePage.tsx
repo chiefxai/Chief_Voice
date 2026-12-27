@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, InputAdornment, Menu as MuiMenu,
-  MenuItem, Paper, Stack, TablePagination, TextField, Typography,
+  MenuItem, Paper, Skeleton, Stack, TablePagination, TextField, Typography,
 } from '@mui/material';
 import { Check, Clock3, Filter, MoreVertical, Search, Settings2 } from 'lucide-react';
 import { api, Call, customerPath, errorMessage, getProviderProfiles, getProviderUsage, PageInfo,
-  getTelephonyConfig, getUsagePricing, TelephonyUsageRate } from './api';
+  getTelephonyConfig, getUsagePricing, TelephonyUsageRate, getWorkspaceCredits } from './api';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
@@ -46,6 +46,8 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
   const { canWrite } = usePermissions();
   const client = useQueryClient();
   const pricing = useQuery({ queryKey: ['usage-pricing'], queryFn: getUsagePricing });
+  const credits = useQuery({ queryKey: ['workspace-credits'], queryFn: getWorkspaceCredits,
+    staleTime: 15_000, refetchInterval: 30_000 });
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
   const providerProfiles = useQuery({ queryKey: ['provider-profiles'], queryFn: getProviderProfiles });
   const [ratesOpen, setRatesOpen] = useState(false);
@@ -147,8 +149,20 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
   const visibleProviderPage = Math.min(providerPage, Math.max(0, Math.ceil(providerUsageRecords.length / providerLimit) - 1));
   const providerPageStart = visibleProviderPage * providerLimit;
   const visibleProviderRecords = providerUsageRecords.slice(providerPageStart, providerPageStart + providerLimit);
+  const otherCreditBalances = (credits.data?.balances || []).filter(item => item.currency !== credits.data?.currency);
 
   return <div className="usage-page">
+    <Paper className="usage-credits-summary" elevation={0} aria-label="Workspace credits and usage">
+      <div className="usage-credit-item"><span>Available credits</span><strong>{credits.isPending ? <Skeleton width={90} /> : moneyIn(credits.data?.balance, credits.data?.currency)}</strong>
+        <small>Current balance</small></div>
+      <div className="usage-credit-item"><span>Credits allocated</span><strong>{credits.isPending ? <Skeleton width={90} /> : moneyIn(credits.data?.allocated, credits.data?.currency)}</strong>
+        <small>Manual and funding grants</small></div>
+      <div className="usage-credit-item"><span>Amount used</span><strong>{credits.isPending ? <Skeleton width={90} /> : moneyIn(credits.data?.used, credits.data?.currency)}</strong>
+        <small>Metered AI and carrier usage</small></div>
+      {otherCreditBalances.length > 0 && <div className="usage-credit-currency-note">Other currency balances: {otherCreditBalances.map(item =>
+        moneyIn(item.balance, item.currency)).join(' · ')}</div>}
+      {credits.isError && <Alert className="usage-credits-error" severity="warning">Credit balance is temporarily unavailable.</Alert>}
+    </Paper>
     {(pricing.isError || telephony.isError) && <Alert severity="warning">
       Cost rates are unavailable. {errorMessage(pricing.error || telephony.error)}
     </Alert>}

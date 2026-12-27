@@ -51,6 +51,7 @@ from .knowledge_bases import KnowledgeBaseStore
 from .mcp_servers import MCPServerStore
 from .usage_pricing import UsagePricingStore
 from .usage_meter import UsageMeterStore
+from .credits import CreditFundingService, CreditLedgerStore
 from .platform_pricing import PlatformPricingStore
 from .platform_capabilities import PlatformAgentCapabilitiesStore
 from .platform_models import PlatformModelCatalogStore
@@ -326,7 +327,11 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(usage_pricing.initialize)
     platform_pricing = PlatformPricingStore(settings.db_path)
     await asyncio.to_thread(platform_pricing.initialize)
+    credit_ledger = CreditLedgerStore(settings.db_path)
+    await asyncio.to_thread(credit_ledger.initialize)
+    credit_funding = CreditFundingService(credit_ledger)
     usage_meter = UsageMeterStore(settings.db_path)
+    usage_meter.credit_ledger = credit_ledger
     await asyncio.to_thread(usage_meter.initialize)
     platform_agent_capabilities = PlatformAgentCapabilitiesStore(settings.db_path)
     await asyncio.to_thread(platform_agent_capabilities.initialize)
@@ -360,6 +365,8 @@ async def lifespan(app: FastAPI):
     app.state.mcp_servers = mcp_servers
     app.state.usage_pricing = usage_pricing
     app.state.platform_pricing = platform_pricing
+    app.state.credit_ledger = credit_ledger
+    app.state.credit_funding = credit_funding
     app.state.usage_meter = usage_meter
     app.state.platform_agent_capabilities = platform_agent_capabilities
     app.state.feature_flags = feature_flags
@@ -558,10 +565,39 @@ async def expire_unconnected_direct_sessions(state) -> None:
         await asyncio.sleep(5)
 
 
+async def charge_telephony_call(state, call: CallRecord) -> None:
+    if call.channel != "telephony" or not call.bill_duration_seconds or call.bill_duration_seconds <= 0:
+        return
+    direction = "outbound" if call.outbound_job_id else "inbound"
+    metric = f"{direction}_minute"
+    try:
+        pricing = await asyncio.to_thread(state.platform_pricing.get)
+        rate = next((item for item in pricing["rates"]
+                     if item["category"] == "telephony" and item["provider_id"] == call.provider
+                     and item["metric"] == metric), None)
+        if rate and rate.get("customer_price") is not None:
+            await asyncio.to_thread(state.credit_ledger.charge_usage, call.customer_id, [{
+                "event_id": f"call:{call.session_id}:telephony",
+                "category": "telephony", "provider_id": call.provider,
+                "model_id": call.provider, "metric": metric,
+                "quantity": call.bill_duration_seconds / 60,
+                "customer_rate": rate["customer_price"], "currency": pricing["currency"],
+            }])
+    except Exception as exc:
+        log_event("telephony_credit_charge_failed", session_id=call.session_id,
+                  error_type=type(exc).__name__)
+
+
 async def finish_postcall_session(
     state, customer_id: str, session_id: str, capture_error: str | None = None,
 ) -> None:
     """Persist a completed transcript, then hand any evaluation job to Cloud Tasks."""
+    # Billable carrier duration is available independently of media runtime
+    # usage. Snapshot the configured provider-specific customer rate once per
+    # call; the ledger idempotency key makes webhook/recovery retries safe.
+    call = await asyncio.to_thread(state.store.get, session_id)
+    if call:
+        await charge_telephony_call(state, call)
     job_id = await asyncio.to_thread(state.postcall.finish_session, customer_id, session_id, capture_error)
     dispatcher: CloudTasksDispatcher | None = getattr(state, "postcall_tasks", None)
     if not job_id or dispatcher is None:
@@ -894,6 +930,7 @@ async def _hangup_call(request: Request, account: Account, binding: NumberBindin
             outcome=call_outcome(event, existing),
             created_by_user_id=await asyncio.to_thread(request.app.state.outbound.creator_for_job, job_id) if job_id else None,
         )
+        await charge_telephony_call(request.app.state, record)
         capacity: CallCapacity = request.app.state.capacity
         if job_id:
             await capacity_call(capacity, "release", job_id)
@@ -2437,6 +2474,13 @@ class PlatformPricingBody(BaseModel):
     rates: list[PlatformProviderRateBody] = Field(default_factory=list, max_length=200)
 
 
+class CreditGrantBody(BaseModel):
+    customer_id: str = Field(min_length=1, max_length=200)
+    amount: str = Field(min_length=1, max_length=40)
+    description: str = Field(default="Manual credit allocation", max_length=240)
+    idempotency_key: str | None = Field(default=None, max_length=200)
+
+
 class PlatformModelBody(BaseModel):
     model_id: str = Field(min_length=1, max_length=120)
 
@@ -2648,11 +2692,65 @@ async def set_usage_pricing(customer_id: str, body: UsagePricingBody, request: R
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.get("/customers/{customer_id}/credits")
+async def get_workspace_credits(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "usage")
+    summary = await asyncio.to_thread(request.app.state.credit_ledger.summary, customer_id)
+    currency = (await asyncio.to_thread(request.app.state.platform_pricing.get))["currency"]
+    current = next((item for item in summary["balances"] if item["currency"] == currency), None)
+    return {**summary, "currency": currency,
+            "allocated": current["allocated"] if current else 0,
+            "used": current["used"] if current else 0,
+            "balance": current["balance"] if current else 0}
+
+
 @app.get("/platform-admin/pricing")
 async def get_platform_pricing(request: Request) -> dict:
     require_super_admin(request)
     require_feature(request, "platform_pricing")
     return await asyncio.to_thread(request.app.state.platform_pricing.get)
+
+
+@app.get("/platform-admin/credits")
+async def get_platform_credits(request: Request) -> dict:
+    require_super_admin(request)
+    stored = await asyncio.to_thread(request.app.state.workspace_store.list)
+    labels = {workspace["id"]: workspace["label"] for workspace in stored}
+    customer_ids = sorted(set(labels) | set(request.app.state.directory.customers))
+    summaries = await asyncio.to_thread(request.app.state.credit_ledger.summaries, customer_ids)
+    pricing = await asyncio.to_thread(request.app.state.platform_pricing.get)
+    currency = pricing["currency"]
+    workspaces = []
+    for customer_id in customer_ids:
+        balances = summaries.get(customer_id, {}).get("balances", [])
+        current = next((item for item in balances if item["currency"] == currency), None)
+        workspaces.append({"customer_id": customer_id, "label": labels.get(customer_id, customer_id),
+                           "currency": currency, "allocated": current["allocated"] if current else 0,
+                           "used": current["used"] if current else 0,
+                           "balance": current["balance"] if current else 0, "balances": balances})
+    return {"currency": currency, "workspaces": workspaces}
+
+
+@app.post("/platform-admin/credits/grants")
+async def grant_platform_credits(body: CreditGrantBody, request: Request) -> dict:
+    session = require_super_admin(request)
+    if body.customer_id not in request.app.state.directory.customers:
+        raise HTTPException(404, "Workspace not found")
+    currency = (await asyncio.to_thread(request.app.state.platform_pricing.get))["currency"]
+    try:
+        entry = await asyncio.to_thread(
+            request.app.state.credit_funding.issue, body.customer_id, body.amount, currency,
+            body.description, source="manual_admin", actor_id=session["user"]["id"],
+            idempotency_key=body.idempotency_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    summary = await asyncio.to_thread(request.app.state.credit_ledger.summary, body.customer_id)
+    current = next((item for item in summary["balances"] if item["currency"] == currency), None)
+    return {"entry": entry, "balance": current["balance"] if current else 0,
+            "allocated": current["allocated"] if current else 0, "used": current["used"] if current else 0,
+            "currency": currency}
 
 
 @app.get("/platform-admin/analytics")
@@ -3493,6 +3591,7 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
     recorder: PlatformRecording | None = None
     transcript: TranscriptCapture | None = None
     meter_rows: list[dict] = []
+    meter_event_index = 0
     normal_close = "carrier_media_closed" if record.channel == "telephony" else "client_media_closed"
     try:
         await socket.accept()
@@ -3505,6 +3604,7 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
         await asyncio.to_thread(postcall.start_session, record.customer_id, sid)
 
         def report(event: str, **fields: object) -> None:
+            nonlocal meter_event_index
             log_event(event, session_id=sid, **fields)
             if event in {"runtime_usage", "runtime_usage_unavailable"}:
                 category = fields.get("category")
@@ -3520,7 +3620,9 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                         and isinstance(quantity, (int, float)) and not isinstance(quantity, bool)
                         and quantity >= 0 and (quantity > 0 or event == "runtime_usage_unavailable")):
                     price = platform_rates.get((category, provider_id, metric), {})
+                    meter_event_index += 1
                     meter_rows.append({
+                        "event_id": f"runtime:{sid}:{meter_event_index}",
                         "category": category, "provider_id": provider_id, "model_id": model_id,
                         "metric": metric, "quantity": quantity,
                         "provider_rate": price.get("provider_cost"),

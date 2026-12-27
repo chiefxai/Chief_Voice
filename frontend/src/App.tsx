@@ -26,6 +26,7 @@ import { TableSkeletonRows } from './TableLoadingSkeleton';
 import KnowledgeBasePage from './KnowledgeBasePage';
 import MCPServersPage from './MCPServersPage';
 import PlatformPricingPage from './PlatformPricingPage';
+import PlatformCreditsPage from './PlatformCreditsPage';
 import FeatureFlagsPage from './FeatureFlagsPage';
 import PlatformAnalyticsPage from './PlatformAnalyticsPage';
 import PlatformCatalogPage, { type PlatformCatalogCategory } from './PlatformCatalogPage';
@@ -1106,9 +1107,9 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   </div>;
 }
 
-type PlatformAdminPage = 'Analytics' | 'Pricing' | 'Feature flags' | PlatformCatalogCategory;
+type PlatformAdminPage = 'Analytics' | 'Pricing' | 'Credits' | 'Feature flags' | PlatformCatalogCategory;
 const platformAdminPaths: Record<PlatformAdminPage, string> = {
-  Analytics: '/platform/analytics', Pricing: '/platform/pricing', 'Feature flags': '/platform/features',
+  Analytics: '/platform/analytics', Pricing: '/platform/pricing', Credits: '/platform/credits', 'Feature flags': '/platform/features',
   Agents: '/platform/agents', LLM: '/platform/llm', STT: '/platform/stt', TTS: '/platform/tts', Telephony: '/platform/telephony',
 };
 const platformAdminPageForPath = (path: string): PlatformAdminPage =>
@@ -1137,7 +1138,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
 
   const groups: { title: string; items: { name: PlatformAdminPage; icon: typeof Activity }[] }[] = [
     { title: 'Platform administration', items: [
-      { name: 'Analytics', icon: Activity }, { name: 'Pricing', icon: CircleDollarSign },
+      { name: 'Analytics', icon: Activity }, { name: 'Pricing', icon: CircleDollarSign }, { name: 'Credits', icon: CircleDollarSign },
       { name: 'Feature flags', icon: SlidersHorizontal },
     ] },
     { title: 'Platform catalog', items: [
@@ -1193,6 +1194,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
       <Routes>
         <RouterRoute path="/platform/analytics" element={<PlatformAnalyticsPage />} />
         <RouterRoute path="/platform/pricing" element={<PlatformPricingPage />} />
+        <RouterRoute path="/platform/credits" element={<PlatformCreditsPage />} />
         <RouterRoute path="/platform/features" element={<FeatureFlagsPage />} />
         <RouterRoute path="/platform/agents" element={<PlatformCatalogPage category="Agents" />} />
         <RouterRoute path="/platform/llm" element={<PlatformCatalogPage category="LLM" />} />
