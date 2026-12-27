@@ -3602,7 +3602,9 @@ html[data-theme="light"] .chatgpt-waveform.studio-waveform::before { box-shadow:
 .auth-banner-wave i { width: 4px; border-radius: 99px; background: linear-gradient(180deg, #c7b5ff, #805be0); opacity: .9; }
 .auth-banner-caption { position: absolute; bottom: 9px; color: var(--cv-muted); font-size: 12px; letter-spacing: .03em; }
 .auth-aside-foot { position: relative; z-index: 1; color: var(--cv-muted); font-size: 10px; letter-spacing: .09em; }
-.auth-card.MuiPaper-root { align-self: stretch; display: flex; width: 100%; max-width: none; flex-direction: column; justify-content: center; padding: clamp(34px, 5vw, 64px); border: 0; border-radius: 0 !important; background: transparent; box-shadow: none; }
+.auth-card.MuiPaper-root { position: relative; align-self: stretch; display: flex; width: 100%; max-width: none; flex-direction: column; justify-content: center; padding: clamp(34px, 5vw, 64px); border: 0; border-radius: 0 !important; background: transparent; box-shadow: none; }
+.auth-theme-toggle.MuiIconButton-root { position: absolute; z-index: 2; top: 18px; right: 18px; width: 38px; height: 38px; border: 1px solid var(--cv-border); color: var(--cv-muted); background: color-mix(in srgb, var(--cv-surface) 68%, transparent); }
+.auth-theme-toggle.MuiIconButton-root:hover { border-color: var(--cv-border-strong); color: var(--cv-violet); background: color-mix(in srgb, var(--cv-violet) 10%, var(--cv-surface)); }
 .auth-card form { width: 100%; max-width: 420px; margin-inline: auto; }
 .auth-card-brand { display: none; width: 100%; max-width: 420px; margin: 0 auto; }
 .auth-mobile-tagline { display: none; margin-top: 8px; color: var(--cv-muted); font-size: 13px; }
@@ -3644,4 +3646,14 @@ html[data-theme="light"] .auth-aside { background: radial-gradient(ellipse at 50
 @media (max-height: 700px) and (max-width: 900px) {
   .auth-screen { display: block; }
   .auth-layout { margin: 0 auto; }
+}
+
+/* Overview cards use borders to separate sections from the dark canvas. */
+html[data-theme="dark"] .overview-page .hero,
+html[data-theme="dark"] .overview-page .metric.MuiPaper-root,
+html[data-theme="dark"] .overview-page .panel.MuiPaper-root,
+html[data-theme="dark"] .overview-page .overview-widget.MuiPaper-root,
+html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
+  background: transparent;
+  box-shadow: none;
 }

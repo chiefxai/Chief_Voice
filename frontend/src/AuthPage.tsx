@@ -1,10 +1,11 @@
 import { FormEvent, useState } from 'react';
 import { Alert, Button, IconButton, InputAdornment, Paper, Stack, TextField, Typography } from '@mui/material';
-import { AudioLines, Eye, EyeOff } from 'lucide-react';
+import { AudioLines, Eye, EyeOff, Moon, Sun } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { errorMessage, login, register } from './api';
 import { recordUiAction } from './telemetry';
 import { LoadingState } from './LoadingState';
+import { useColorMode } from './ColorModeProvider';
 
 function Brand() {
   return <div className="auth-brand"><img className="brand-mark" src="/chiefvoice-logo.png" alt="" />
@@ -12,6 +13,7 @@ function Brand() {
 }
 
 export default function AuthPage() {
+  const { mode, toggleMode } = useColorMode();
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
@@ -53,6 +55,11 @@ export default function AuthPage() {
         <span className="auth-aside-foot">CHIEFVOICE · VOICE AGENT WORKSPACE</span>
       </aside>
       <Paper className="auth-card" elevation={0}>
+        <IconButton className="auth-theme-toggle" onClick={toggleMode}
+          aria-label={`Switch to ${mode === 'dark' ? 'light' : 'dark'} theme`}
+          title={`Switch to ${mode === 'dark' ? 'light' : 'dark'} theme`}>
+          {mode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+        </IconButton>
         <div className="auth-card-brand"><Brand />
           <span className="auth-mobile-tagline">Helpful voice agents, all in one workspace.</span>
         </div>
