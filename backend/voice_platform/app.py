@@ -75,6 +75,7 @@ from .cloud_tasks import CloudTasksDispatcher
 from .recording import PlatformRecording, recording_path
 from .recording_storage import GCSRecordingStorage
 from .redis_capacity import RedisCallCapacity
+from .read_cache import RedisReadCache
 from .store import CallRecord, CallStore
 from .transcripts import TranscriptCapture
 from .telemetry import (
@@ -87,6 +88,10 @@ DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 100
 MAX_RATE_PAGE_LIMIT = 500
 MAX_PAGE_OFFSET = 1_000_000
+CUSTOMER_CALLS_CACHE_TTL_SECONDS = 8
+CUSTOMER_CALL_DETAIL_CACHE_TTL_SECONDS = 5
+PROVIDER_USAGE_CACHE_TTL_SECONDS = 45
+PLATFORM_ANALYTICS_CACHE_TTL_SECONDS = 30
 MEDIA_PATH = "/telephony/media"
 LEGACY_MEDIA_PATH = "/vobiz/media"
 
@@ -99,6 +104,35 @@ def page_metadata(total: int, limit: int, offset: int) -> dict:
 
 def paged_collection(key: str, items: list, total: int, limit: int, offset: int, **extra) -> dict:
     return {key: items, "pagination": page_metadata(total, limit, offset), **extra}
+
+
+async def cached_read(request: Request, family: str, scope: str, params: dict,
+                      ttl_seconds: int, loader: Callable[[], Awaitable[dict]]) -> dict:
+    """Cache JSON reads in Redis when configured; bypass cache failures safely."""
+    cache: RedisReadCache | None = getattr(request.app.state, "read_cache", None)
+    if cache is None:
+        return await loader()
+    key = cache.key(family, scope, params)
+    try:
+        value = await asyncio.to_thread(cache.get, key)
+        if value is not None:
+            count("voice.api.read_cache", attributes={"voice.cache.family": family, "voice.cache.result": "hit"})
+            return value
+        count("voice.api.read_cache", attributes={"voice.cache.family": family, "voice.cache.result": "miss"})
+    except Exception as exc:
+        count("voice.api.read_cache", attributes={"voice.cache.family": family, "voice.cache.result": "read_error"})
+        logging.getLogger("voice.bridge").warning(
+            "read_cache_get_failed family=%s error_type=%s", family, type(exc).__name__,
+        )
+    value = await loader()
+    try:
+        await asyncio.to_thread(cache.set, key, value, ttl_seconds)
+    except Exception as exc:
+        count("voice.api.read_cache", attributes={"voice.cache.family": family, "voice.cache.result": "write_error"})
+        logging.getLogger("voice.bridge").warning(
+            "read_cache_set_failed family=%s error_type=%s", family, type(exc).__name__,
+        )
+    return value
 ANSWER_PATH = "/vobiz/answer"
 HANGUP_PATH = "/vobiz/hangup"
 RECORDING_PATH = "/vobiz/recording-ready"
@@ -333,6 +367,10 @@ async def lifespan(app: FastAPI):
     app.state.recording_storage = object_storage
     app.state.live_events = LiveEvents(settings.capacity_redis_url, settings.capacity_namespace)
     await app.state.live_events.start()
+    app.state.read_cache = (
+        RedisReadCache(settings.capacity_redis_url, settings.capacity_namespace)
+        if settings.capacity_redis_url and settings.service_role in {"all", "api"} else None
+    )
     app.state.directory_lock = asyncio.Lock()
     app.state.capacity = (
         RedisCallCapacity(settings.capacity_redis_url, settings.max_calls, {settings.runtime_provider: settings.runtime_max_calls},
@@ -386,6 +424,9 @@ async def lifespan(app: FastAPI):
         await asyncio.gather(*workers, return_exceptions=True)
         if getattr(app.state.capacity, "blocking", False):
             await asyncio.to_thread(app.state.capacity.close)
+        read_cache = getattr(app.state, "read_cache", None)
+        if read_cache is not None:
+            await asyncio.to_thread(read_cache.close)
         await app.state.live_events.close()
         shutdown_telemetry()
 
@@ -1837,11 +1878,9 @@ async def fetch_provider_numbers(customer_id: str, profile_id: UUID, request: Re
     }
 
 
-@app.get("/customers/{customer_id}/provider-profiles/{profile_id}/usage")
-async def fetch_provider_usage(customer_id: str, profile_id: UUID, request: Request,
-                               start_date: date, end_date: date,
-                               limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
-                               offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
+async def load_provider_usage(customer_id: str, profile_id: UUID, request: Request,
+                              start_date: date, end_date: date,
+                              limit: int, offset: int) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "phone_numbers")
     if end_date < start_date or (end_date - start_date).days > 90:
@@ -1949,6 +1988,24 @@ async def fetch_provider_usage(customer_id: str, profile_id: UUID, request: Requ
                                                      and len(ai_currencies) == 1 else None)},
         "records": page_records, "pagination": page_metadata(total_records, limit, offset),
     }
+
+
+@app.get("/customers/{customer_id}/provider-profiles/{profile_id}/usage")
+async def fetch_provider_usage(customer_id: str, profile_id: UUID, request: Request,
+                               start_date: date, end_date: date,
+                               limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+                               offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "phone_numbers")
+    if end_date < start_date or (end_date - start_date).days > 90:
+        raise HTTPException(422, "Choose a date range of up to 90 days")
+    return await cached_read(
+        request, "provider-usage", customer_id,
+        {"profile_id": str(profile_id), "start_date": start_date.isoformat(),
+         "end_date": end_date.isoformat(), "limit": limit, "offset": offset},
+        PROVIDER_USAGE_CACHE_TTL_SECONDS,
+        lambda: load_provider_usage(customer_id, profile_id, request, start_date, end_date, limit, offset),
+    )
 
 
 def number_settings_view(binding: NumberBinding) -> dict:
@@ -2583,7 +2640,11 @@ async def get_platform_analytics(request: Request,
                                  limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
                                  offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
     require_super_admin(request)
-    return await asyncio.to_thread(request.app.state.store.platform_analytics, limit, offset)
+    return await cached_read(
+        request, "platform-analytics", "platform", {"limit": limit, "offset": offset},
+        PLATFORM_ANALYTICS_CACHE_TTL_SECONDS,
+        lambda: asyncio.to_thread(request.app.state.store.platform_analytics, limit, offset),
+    )
 
 
 @app.get("/platform-admin/catalog")
@@ -3149,7 +3210,11 @@ async def get_postcall_config(customer_id: str, request: Request) -> dict:
 async def customer_call(customer_id: str, session_id: UUID, request: Request) -> dict:
     require_customer(customer_id, request)
     require_any_feature(request, "overview", "call_history", "usage", "inbound", "outbound")
-    return await call_detail(session_id, request, customer_id)
+    return await cached_read(
+        request, "customer-call-detail", customer_id, {"session_id": str(session_id)},
+        CUSTOMER_CALL_DETAIL_CACHE_TTL_SECONDS,
+        lambda: call_detail(session_id, request, customer_id),
+    )
 
 
 @app.get("/customers/{customer_id}/calls")
@@ -3160,11 +3225,19 @@ async def customer_calls(customer_id: str, request: Request,
     require_any_feature(request, "overview", "call_history", "usage", "inbound", "outbound")
     if direction not in {None, "inbound", "outbound", "direct"}:
         raise HTTPException(422, "Direction must be inbound, outbound, or direct")
-    records, total = await asyncio.to_thread(
-        request.app.state.store.list_customer_calls_page, customer_id, limit, offset, direction,
+
+    async def load_calls() -> dict:
+        records, total = await asyncio.to_thread(
+            request.app.state.store.list_customer_calls_page, customer_id, limit, offset, direction,
+        )
+        items = [await call_detail(UUID(record.session_id), request, customer_id) for record in records]
+        return paged_collection("calls", items, total, limit, offset)
+
+    return await cached_read(
+        request, "customer-calls", customer_id,
+        {"limit": limit, "offset": offset, "direction": direction},
+        CUSTOMER_CALLS_CACHE_TTL_SECONDS, load_calls,
     )
-    items = [await call_detail(UUID(record.session_id), request, customer_id) for record in records]
-    return paged_collection("calls", items, total, limit, offset)
 
 
 @app.get("/customers/{customer_id}/calls/{session_id}/recording")
