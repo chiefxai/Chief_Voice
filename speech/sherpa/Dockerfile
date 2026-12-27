@@ -11,19 +11,19 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /models/ta /models/en
 
-RUN curl --fail --location --retry 4 \
+RUN curl --fail --location --retry 10 --retry-all-errors --retry-max-time 600 \
       https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8/resolve/main/model.int8.onnx \
       --output /models/ta/model.int8.onnx \
-    && curl --fail --location --retry 4 \
+    && curl --fail --location --retry 10 --retry-all-errors --retry-max-time 600 \
       https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8/resolve/main/tokens.txt \
       --output /models/ta/tokens.txt \
-    && curl --fail --location --retry 4 \
+    && curl --fail --location --retry 10 --retry-all-errors --retry-max-time 600 \
       https://huggingface.co/csndhanasekar/sherpa-onnx-indicconformer-ta-int8/resolve/main/LICENSE \
       --output /models/ta/LICENSE \
-    && curl --fail --location --retry 4 \
+    && curl --fail --location --retry 10 --retry-all-errors --retry-max-time 600 \
       https://huggingface.co/VocaHQ/sherpa-onnx-nemo-parakeet-tdt-ctc-110m-en-int8/resolve/main/model.int8.onnx \
       --output /models/en/model.int8.onnx \
-    && curl --fail --location --retry 4 \
+    && curl --fail --location --retry 10 --retry-all-errors --retry-max-time 600 \
       https://huggingface.co/VocaHQ/sherpa-onnx-nemo-parakeet-tdt-ctc-110m-en-int8/resolve/main/tokens.txt \
       --output /models/en/tokens.txt
 

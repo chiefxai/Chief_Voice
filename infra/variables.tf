@@ -150,7 +150,7 @@ variable "cloud_run_api_concurrency" {
   default     = null
   nullable    = true
   validation {
-    condition     = var.cloud_run_api_concurrency == null || (floor(var.cloud_run_api_concurrency) == var.cloud_run_api_concurrency && var.cloud_run_api_concurrency >= 1 && var.cloud_run_api_concurrency <= 1000)
+    condition     = var.cloud_run_api_concurrency == null ? true : try(floor(var.cloud_run_api_concurrency) == var.cloud_run_api_concurrency && var.cloud_run_api_concurrency >= 1 && var.cloud_run_api_concurrency <= 1000, false)
     error_message = "cloud_run_api_concurrency must be an integer from 1 to 1000 when set."
   }
 }
@@ -161,7 +161,7 @@ variable "cloud_run_media_concurrency" {
   default     = null
   nullable    = true
   validation {
-    condition     = var.cloud_run_media_concurrency == null || (floor(var.cloud_run_media_concurrency) == var.cloud_run_media_concurrency && var.cloud_run_media_concurrency >= 1 && var.cloud_run_media_concurrency <= 1000)
+    condition     = var.cloud_run_media_concurrency == null ? true : try(floor(var.cloud_run_media_concurrency) == var.cloud_run_media_concurrency && var.cloud_run_media_concurrency >= 1 && var.cloud_run_media_concurrency <= 1000, false)
     error_message = "cloud_run_media_concurrency must be an integer from 1 to 1000 when set."
   }
 }
