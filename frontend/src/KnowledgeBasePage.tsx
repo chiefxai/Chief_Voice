@@ -82,8 +82,8 @@ export default function KnowledgeBasePage({ createRequest, onCreateHandled }: {
     {query.isPending ? <LoadingState label="Loading knowledge bases…" variant="page" />
       : query.data?.length ? <div className="resource-card-grid knowledge-grid">{query.data.map(base => <Paper key={base.id} className="resource-card knowledge-card" elevation={0}>
         <div className="knowledge-card-heading"><span className="knowledge-card-icon"><BookOpen size={19} /></span>
+          <div className="knowledge-card-main"><h2>{base.name}</h2><p>{base.description || 'No description added.'}</p></div>
           <Chip size="small" label={`${base.source_count} ${base.source_count === 1 ? 'source' : 'sources'}`} /></div>
-        <div className="knowledge-card-main"><h2>{base.name}</h2><p>{base.description || 'No description added.'}</p></div>
         <div className="knowledge-card-actions">
           <Button variant="outlined" onClick={() => setActiveId(base.id)}>Manage sources</Button>
           <IconButton aria-label={`Edit ${base.name}`} title="Edit" disabled={!canWrite} onClick={() => openCreate(base)}><span className="knowledge-edit-mark">✎</span></IconButton>

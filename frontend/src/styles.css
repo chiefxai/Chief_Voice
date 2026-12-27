@@ -3461,6 +3461,75 @@ html[data-theme="light"] .chatgpt-waveform.studio-waveform::before { box-shadow:
 .studio-contact-option strong { overflow: hidden; color: var(--cv-text); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .studio-contact-option small { color: var(--cv-muted); font-size: 11px; }
 .MuiAutocomplete-listbox .MuiAutocomplete-option { gap: 8px; }
+
+/* Overview cards regain a consistent surface and spacing, with skeletons that
+   preserve the finished dashboard layout while its independent queries load. */
+.overview-page .hero,
+.overview-page .metric.MuiPaper-root,
+.overview-page .panel.MuiPaper-root,
+.overview-page .overview-widget.MuiPaper-root,
+.overview-page .overview-chart-card.MuiPaper-root {
+  border: 1px solid var(--cv-border);
+  border-radius: 16px;
+  background: var(--cv-surface);
+  box-shadow: none;
+}
+.overview-page .hero { min-height: 208px; padding: 24px 28px; }
+.overview-page .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 14px 0 18px; padding: 0; border: 0; }
+.overview-page .metric.MuiPaper-root { min-height: 116px; padding: 17px; border-right: 1px solid var(--cv-border); }
+.overview-page .metric.MuiPaper-root:first-child { padding-left: 17px; }
+.overview-page .metric.MuiPaper-root:last-child { border-right: 1px solid var(--cv-border); }
+.overview-page .overview-widgets { gap: 14px; margin-bottom: 16px; }
+.overview-page .overview-widget.MuiPaper-root,
+.overview-page .overview-chart-card.MuiPaper-root { padding: 18px; }
+.overview-page .overview-grid { gap: 14px; }
+.overview-page .table-panel.MuiPaper-root,
+.overview-page .capacity-panel.MuiPaper-root { padding: 20px; }
+.overview-page .overview-duration-skeleton.MuiSkeleton-root { transform: none; }
+.overview-hero-skeleton { display: grid; align-content: center; gap: 8px; }
+.overview-metric-skeleton { display: grid; gap: 6px; }
+.overview-loading-chart.MuiPaper-root { display: grid; align-content: start; gap: 7px; }
+.overview-loading-chart .MuiSkeleton-root:last-child { margin-top: 6px; }
+.overview-capacity-skeleton { display: grid; gap: 16px; }
+.overview-capacity-skeleton > div { display: grid; gap: 5px; }
+@media (max-width: 900px) {
+  .overview-page .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .overview-page .hero { min-height: 0; padding: 18px; }
+  .overview-page .metric.MuiPaper-root { padding: 13px; border-right: 1px solid var(--cv-border); }
+  .overview-page .metric.MuiPaper-root:first-child { padding-left: 13px; }
+  .overview-page .metric.MuiPaper-root:last-child { border-right: 1px solid var(--cv-border); }
+  .overview-page .overview-widget.MuiPaper-root,
+  .overview-page .overview-chart-card.MuiPaper-root,
+  .overview-page .table-panel.MuiPaper-root,
+  .overview-page .capacity-panel.MuiPaper-root { padding: 15px; }
+}
+@media (max-width: 480px) {
+  .overview-page .metrics { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .overview-page .metric.MuiPaper-root { min-height: 100px; }
+}
+
+/* Keep knowledge base cards content-led and put source management in a clear
+   footer row. */
+.knowledge-card.MuiPaper-root { min-height: 158px; gap: 14px; padding: 17px; background: var(--cv-surface); }
+.knowledge-card-heading { align-items: flex-start; justify-content: flex-start; gap: 11px; }
+.knowledge-card-heading .knowledge-card-main { flex: 1; padding-top: 1px; }
+.knowledge-card-main h2 { font-size: 16px; }
+.knowledge-card-main p { margin-top: 5px; -webkit-line-clamp: 2; }
+.knowledge-card-heading > .MuiChip-root { flex: 0 0 auto; }
+.knowledge-card-actions { padding-top: 11px; border-top: 1px solid var(--cv-border); }
+.knowledge-card-actions > .MuiButton-root { min-height: 36px; }
+
+/* Agent editing is a spacious canvas section; navigation sits in the app
+   header and the page content no longer needs a surrounding panel border. */
+.agent-editor-page.MuiPaper-root { max-width: 1160px; width: 100%; margin: 0 auto; padding: 8px 0 36px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.agent-editor-page-heading { gap: 8px; margin-bottom: 28px; }
+.agent-editor-page-heading h2 { margin-top: 0; }
+.agent-editor-page-content { gap: 24px !important; }
+.agent-editor-name-row { padding-bottom: 26px; }
+.agent-editor-section { padding-bottom: 30px; }
+.agent-editor-field-panel { padding: 19px; }
 @media (max-width: 600px) {
   .chatgpt-waveform.studio-waveform { width: 156px; height: 156px; }
 }

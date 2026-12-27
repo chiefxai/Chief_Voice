@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, LinearProgress,
-  InputAdornment, Menu as MuiMenu, MenuItem, Paper, Stack, TablePagination, TextField, Tooltip, Typography,
+  InputAdornment, Menu as MuiMenu, MenuItem, Paper, Skeleton, Stack, TablePagination, TextField, Tooltip, Typography,
 } from '@mui/material';
 import {
   Activity, AudioLines, Check, ChevronDown, ChevronRight,
@@ -276,20 +276,20 @@ function CopilotDrawer({ open, page, onClose, onNavigate }: {
     </section>}
   </>;
 }
-function DurationChart({ calls }: { calls: Call[] }) {
+function DurationChart({ calls, loading = false }: { calls: Call[]; loading?: boolean }) {
   const samples = calls.filter(c => c.duration_seconds != null).slice(0, 12).reverse();
   const max = Math.max(1, ...samples.map(c => c.duration_seconds || 0));
   return <div className="duration-chart">
-    <div className="chart-heading"><span>Recent call duration</span><span>{samples.length ? 'Max ' + max + 's' : 'No samples'}</span></div>
-    <div className="chart-plot" role="img" aria-label={samples.length
+    <div className="chart-heading"><span>Recent call duration</span>{loading ? <Skeleton width={56} /> : <span>{samples.length ? 'Max ' + max + 's' : 'No samples'}</span>}</div>
+    {loading ? <Skeleton className="overview-duration-skeleton" variant="rounded" height={96} /> : <div className="chart-plot" role="img" aria-label={samples.length
       ? 'Recent call durations in seconds, oldest to latest: ' + samples.map(c => c.duration_seconds).join(', ')
       : 'No completed calls to display'}>
       <div className="chart-grid" aria-hidden="true"><i /><i /><i /></div>
       {samples.length ? <div className="chart-bars" aria-hidden="true">{samples.map(c =>
         <span key={c.session_id} title={duration(c.duration_seconds)} style={{ height: Math.max(3, (c.duration_seconds || 0) / max * 100) + '%' }} />)}</div>
         : <span className="chart-empty">No completed calls to display</span>}
-    </div>
-    {samples.length > 0 && <div className="chart-axis"><span>Oldest</span><span>Latest</span></div>}
+    </div>}
+    {!loading && samples.length > 0 && <div className="chart-axis"><span>Oldest</span><span>Latest</span></div>}
   </div>;
 }
 function Status({ value }: { value: string | null | undefined }) {
@@ -399,10 +399,12 @@ function CallListToolbar({ eyebrow, title, search, onSearch, channel, onChannelC
     </MuiMenu>
   </div>;
 }
-function CapacityPanel({ routes, runtimeEnabled }: { routes: Route[]; runtimeEnabled: boolean }) {
+function CapacityPanel({ routes, runtimeEnabled, loading = false }: { routes: Route[]; runtimeEnabled: boolean; loading?: boolean }) {
   return <Paper className="panel capacity-panel" elevation={0}>
     <div className="panel-heading"><div><div className="eyebrow">Resource monitor</div><h3>Call capacity</h3></div><div className="small-icon"><Activity size={18} /></div></div>
-    {routes.length ? routes.map((route, i) => {
+    {loading ? <div className="overview-capacity-skeleton">{[0, 1].map(index => <div key={index}>
+      <Skeleton width="46%" /><Skeleton width="72%" height={11} />
+    </div>)}</div> : routes.length ? routes.map((route, i) => {
       const limit = typeof route.customer.limit === 'number' ? route.customer.limit : null;
       const percent = limit ? Math.min(100, route.customer.used / limit * 100) : 0;
       return <div className="capacity-row" key={i}><div className="capacity-label"><span>{route.channel === 'telephony' ? 'Telephony' : 'Direct WebSocket'}</span>
@@ -528,10 +530,12 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
     { label: 'Recording mode', value: recording ? (recording === 'provider' ? 'Provider' : recording[0].toUpperCase() + recording.slice(1)) : '—', note: 'Telephony default' },
   ];
   return <div className="overview-page">
-    {connected && !runtimeEnabled && <Alert severity="warning" sx={{ mb: 2 }}>
+    {!loading && connected && !runtimeEnabled && <Alert severity="warning" sx={{ mb: 2 }}>
       Live browser and phone sessions are disabled because this environment has no hosted speech runtime. Configure a reachable WebSocket runtime and set its call capacity above zero to enable agent testing.
     </Alert>}
     <section className="hero" aria-label="Session monitor"><div className="hero-copy">
+      {loading ? <div className="overview-hero-skeleton"><Skeleton width="34%" /><Skeleton variant="text" width="72%" height={42} />
+        <Skeleton width="88%" /><Skeleton variant="rounded" width={170} height={38} /></div> : <>
       <div className="hero-kicker"><span className="live-dot" /> {connected
         ? runtimeEnabled ? 'API connected' : 'API connected · live voice unavailable'
         : 'API unavailable'}</div>
@@ -542,20 +546,25 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
         : 'Connect the API to view session activity'}</p>
       <div className="hero-actions"><Button variant="contained" onClick={() => navigate('Voice studio')} startIcon={<Mic size={17} />}>Open voice studio</Button>
         <Button className="hero-secondary" onClick={() => navigate('Call history')}>Call history <ChevronRight size={16} /></Button></div>
-    </div><DurationChart calls={calls} /></section>
+      </>}
+    </div><DurationChart calls={calls} loading={loading} /></section>
     <section className="metrics">{metrics.map(({ label, value, note }) =>
-      <Paper className="metric" key={label} elevation={0}><div className="metric-top">{label}</div>
-        <div className="metric-value">{value}</div><div className="metric-note">{note}</div></Paper>)}</section>
+      <Paper className="metric" key={label} elevation={0}>{loading ? <div className="overview-metric-skeleton"><Skeleton width="58%" /><Skeleton variant="text" width="72%" height={42} /><Skeleton width="45%" /></div> : <>
+        <div className="metric-top">{label}</div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></>}</Paper>)}</section>
     <section className="overview-widgets" aria-label="Call analytics">
-      <OverviewDonut total={calls.length} segments={directions} />
-      <OverviewLine calls={calls} />
-      <OverviewStackedBar total={calls.length} segments={outcomes} />
+      {loading ? [0, 1, 2].map(index => <Paper className="panel overview-chart-card overview-loading-chart" key={index} elevation={0}>
+        <Skeleton width="35%" /><Skeleton width="48%" height={27} /><Skeleton variant="rounded" height={124} />
+      </Paper>) : <>
+        <OverviewDonut total={calls.length} segments={directions} />
+        <OverviewLine calls={calls} />
+        <OverviewStackedBar total={calls.length} segments={outcomes} />
+      </>}
     </section>
     <div className="overview-grid"><Paper className="panel table-panel" elevation={0}>
       <div className="panel-heading"><div><div className="eyebrow">Session activity</div><h3>Recent calls</h3></div>
         <Button size="small" onClick={() => navigate('Call history')}>View all <ChevronRight size={16} /></Button></div>
       <CallTable calls={calls} onSelect={select} loading={loading} />
-    </Paper><CapacityPanel routes={routes} runtimeEnabled={runtimeEnabled} /></div>
+    </Paper><CapacityPanel routes={routes} runtimeEnabled={runtimeEnabled} loading={loading} /></div>
   </div>;
 }
 
@@ -1011,11 +1020,9 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
             {incoming.length > 1 ? ' · ' + incoming.length + ' inbound sessions' : ''}</span></div>
         <Button variant="outlined" size="small" onClick={() => select(incomingCall)}>View session</Button>
       </div>}
-      {page === 'Overview' && (capacity.isPending || recording.isPending
-        ? <LoadingState label="Loading overview…" variant="page" />
-        : <Overview calls={calls.data || []} routes={capacity.data?.routes || []} connected={connected}
-          recording={recording.data?.mode} runtimeEnabled={capacity.data?.live_runtime?.enabled ?? true}
-          navigate={navigate} select={select} loading={calls.isPending} />)}
+      {page === 'Overview' && <Overview calls={calls.data || []} routes={capacity.data?.routes || []} connected={connected}
+        recording={recording.data?.mode} runtimeEnabled={capacity.data?.live_runtime?.enabled ?? true}
+        navigate={navigate} select={select} loading={calls.isPending || capacity.isPending || recording.isPending} />}
       {page === 'Call history' && (
         <div className="call-list-layout"><Paper className="panel call-list-panel table-panel" elevation={0}>
           <CallListToolbar eyebrow="Session log" title="Call history" search={filter} onSearch={setFilter}

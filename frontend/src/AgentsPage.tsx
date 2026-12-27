@@ -107,8 +107,11 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
     ? normalizedDestination.startsWith('+') ? normalizedDestination : `+${normalizedDestination}` : '';
   const selectedContact = savedContacts.find(contact => contact.phone === validDestination) || null;
   const showSaveContact = !!validDestination && !selectedContact;
-  const voiceEnergy = Math.max(0, ...(waveSpeaker === 'agent' ? waveforms.agent : waveforms.you));
-  const orbScale = Math.min(1.08, 0.9 + voiceEnergy * 0.28);
+  const activeLevels = waveSpeaker === 'agent' ? waveforms.agent : waveforms.you;
+  const voicePeak = Math.max(0, ...activeLevels);
+  const voiceAverage = activeLevels.reduce((sum, level) => sum + level, 0) / Math.max(1, activeLevels.length);
+  const orbScaleX = Math.min(1.2, 0.84 + voiceAverage * 1.8 + voicePeak * 0.1);
+  const orbScaleY = Math.min(1.18, 0.9 + voicePeak * 0.35);
 
   useEffect(() => {
     try { localStorage.setItem(`chiefvoice.test-contacts.${agent.id}`, JSON.stringify(savedContacts)); } catch { /* Local contact shortcuts are optional. */ }
@@ -275,7 +278,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
     }
     startGeneration.current++;
     liveSession.current?.stop(); liveSession.current = null;
-    setPhase('idle'); setMuted(false); setRecordingStartedAt(null); setMessage('Session ended.');
+    setPhase('idle'); setMuted(false); setRecordingStartedAt(null); setMessage('');
     setWaveSpeaker('you'); setWaveforms({ you: Array.from({ length: 24 }, () => 0.035), agent: Array.from({ length: 24 }, () => 0.035) });
     notify('Session ended.', 'info');
   }
@@ -310,7 +313,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
       <div className="studio-wave-status"><span className={phase === 'live' && (mode !== 'phone' || phoneConnected) ? 'is-live' : ''} />{statusLabel}</div>
       {showWaveform && <div className={`studio-waveform chatgpt-waveform ${waveSpeaker === 'agent' ? 'is-agent-speaking' : 'is-caller-speaking'}`} role="img" aria-label={phase === 'live'
         ? mode === 'phone' ? 'Phone call activity waveform' : `${waveSpeaker === 'agent' ? 'Agent' : muted ? 'Muted microphone' : 'Microphone'} audio waveform`
-        : 'Voice activity orb'} style={{ transform: `scale(${orbScale.toFixed(3)})` } as CSSProperties} />}
+        : 'Voice activity orb'} style={{ transform: `scale(${orbScaleX.toFixed(3)}, ${orbScaleY.toFixed(3)})` } as CSSProperties} />}
       <Typography className="studio-wave-caption" variant="caption">
         {phase === 'live' && mode === 'phone' && phoneConnected ? 'Your phone is connected to the agent.'
             : phase === 'live' && mode === 'phone' ? 'Waiting for your phone to connect.'
@@ -629,6 +632,11 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     && previewedTtsVoiceKey !== ttsVoiceKey;
   const displayVoiceName = (agent: AgentProfile) => query.data?.tts_voices_by_model[agent.tts_provider]?.[agent.tts_model]
     ?.find(voice => voice.id === agent.tts_voice)?.label || agent.tts_voice || agent.tts_model;
+  const displayVoiceGender = (agent: AgentProfile) => {
+    const voice = query.data?.tts_voices_by_model[agent.tts_provider]?.[agent.tts_model]?.find(item => item.id === agent.tts_voice);
+    const gender = voice?.gender || displayVoiceName(agent).match(/\b(male|female|neutral)\b/i)?.[1];
+    return gender ? gender[0].toUpperCase() + gender.slice(1).toLowerCase() : 'Voice selected';
+  };
   function updateSelectedTtsLanguage(languageCode: string) {
     setTtsPreviewLanguage(languageCode);
     const selectedLanguage = ttsPreviewLanguages.find(item => item.code === languageCode)?.label.split(' (')[0];
@@ -798,12 +806,19 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       <IconButton color="error" aria-label={`Delete ${selectedAgent.name}`} title="Delete agent"
         onClick={() => setRemove(selectedAgent)}><Trash2 size={17} /></IconButton>
     </div> : null;
+  const editorHeaderActions = isEditorPage && canWrite ? <div className="agent-detail-page-actions">
+    <IconButton aria-label={pageMode === 'edit' ? 'Back to agent' : 'Back to agents'} title={pageMode === 'edit' ? 'Back to agent' : 'Back to agents'}
+      onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>
+      <ArrowLeft size={18} />
+    </IconButton>
+  </div> : null;
   useEffect(() => {
     setAgentHeaderSlot(typeof document === 'undefined' ? null : document.getElementById('agent-detail-header-actions'));
   }, [agentId, pageMode]);
 
   return <>
-    {agentHeaderActions && agentHeaderSlot && createPortal(agentHeaderActions, agentHeaderSlot)}
+    {(agentHeaderActions || editorHeaderActions) && agentHeaderSlot &&
+      createPortal(agentHeaderActions || editorHeaderActions, agentHeaderSlot)}
     {query.isPending ? <LoadingState label="Loading agents…" variant="page" />
       : query.isError ? <Alert severity="error">{errorMessage(query.error)}</Alert>
         : isEditorPage ? null
@@ -909,15 +924,10 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
             <Chip className={`agent-post-call-chip ${agent.post_call_enabled ? 'is-enabled' : ''}`} size="small"
               label={agent.post_call_enabled ? 'Post-call on' : 'Post-call off'} />
           </div>
-          <div className="agent-card-voice" title={`${providerName(agent.tts_provider)} · ${agent.tts_model}`}>
+          <div className="agent-card-voice" title={displayVoiceName(agent)}>
             <span className="agent-card-voice-icon"><Volume2 size={15} /></span>
-            <span><small>Voice</small><strong>{displayVoiceName(agent)}</strong></span>
-            <span className="agent-card-voice-provider">{providerName(agent.tts_provider)}</span>
+            <span><strong>{displayVoiceGender(agent)}</strong></span>
           </div>
-          {agent.post_call_enabled && <div className="agent-card-postcall" title={`${providerName(agent.post_call_provider)} · ${agent.post_call_model || 'Provider default'}`}>
-            <small>Post-call analysis · {providerName(agent.post_call_provider)}</small>
-            <strong>{agent.post_call_model || 'Provider default model'}</strong>
-          </div>}
           <div className="agent-connection-summary">
             {agent.connection_type === 'telephony' ? <Phone size={14} /> : <Wifi size={14} />}
             <span>{agent.connection_type === 'telephony'
@@ -968,13 +978,6 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     {canWrite && isEditorPage && !query.isPending && !query.isError &&
       (pageMode === 'create' || (selectedAgent && editing !== false)) && <Paper className="panel agent-editor-page" elevation={0}>
       <div className="agent-editor-page-heading">
-        <Button className="agent-back-link" startIcon={<ArrowLeft size={16} />}
-          onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>
-          {pageMode === 'edit' ? 'Back to agent' : 'All agents'}
-        </Button>
-        <div className="agent-detail-kicker"><AudioLines size={14} />
-          <span>{pageMode === 'create' ? 'New agent' : 'Agent configuration'}</span>
-        </div>
         <Typography component="h2" variant="h4">{pageMode === 'create' ? 'Create an agent' : `Configure ${editing && editing.name}`}</Typography>
         <Typography variant="body2" color="text.secondary">
           Set up the agent’s connection, live voice models, and post-call behavior.
