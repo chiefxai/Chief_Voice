@@ -3185,8 +3185,8 @@ html[data-theme="light"] .app-shell > main.main > header.topbar {
   justify-self: center;
   padding: 8px 4px;
   border: 0;
-  border-radius: 0;
-  background: transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cv-surface-raised) 78%, transparent);
   box-shadow: none;
 }
 .chatgpt-waveform.studio-waveform::before {
@@ -3198,18 +3198,28 @@ html[data-theme="light"] .app-shell > main.main > header.topbar {
   content: "";
   filter: blur(8px);
 }
-.studio-wave-track { display: flex; flex: 1 1 50%; height: 100%; align-items: center; justify-content: flex-start; gap: 3px; overflow: hidden; }
+.studio-wave-track { position: absolute; inset: 8px 10px; display: flex; height: calc(100% - 16px); align-items: center; justify-content: flex-start; gap: 3px; overflow: hidden; }
 .studio-wave-track > span { width: 3px; min-width: 2px; flex: 1 1 3px; min-height: 3px; }
-.studio-wave-agent { flex-direction: row-reverse; }
-.studio-wave-caller > span { background: linear-gradient(180deg, #80d8ff, #4e8df5); }
-.studio-wave-agent > span { background: linear-gradient(180deg, #d2b8ff, #9262e8); }
-.chatgpt-waveform.studio-waveform.is-caller-speaking .studio-wave-caller > span { filter: drop-shadow(0 0 5px rgba(88, 170, 255, .3)); }
-.chatgpt-waveform.studio-waveform.is-agent-speaking .studio-wave-agent > span { filter: drop-shadow(0 0 5px rgba(170, 118, 255, .3)); }
-.studio-recording-control { display: flex; justify-content: center; align-items: center; min-height: 34px; }
-.studio-recording-icon { color: var(--cv-text-secondary) !important; }
+.studio-wave-agent { flex-direction: row-reverse; justify-content: flex-start; }
+.studio-wave-caller > span { background: linear-gradient(180deg, #ffd17a, #ff9c39); }
+.studio-wave-agent > span { background: linear-gradient(180deg, #d3f986, #8ddc54); }
+.studio-wave-agent > span { animation-direction: reverse; }
+.studio-wave-caller > span, .studio-wave-agent > span { transition: opacity 100ms linear; }
+.chatgpt-waveform.studio-waveform.is-caller-speaking .studio-wave-caller > span { filter: drop-shadow(0 0 5px rgba(255, 167, 65, .3)); }
+.chatgpt-waveform.studio-waveform.is-caller-speaking .studio-wave-agent > span { opacity: .28; }
+.chatgpt-waveform.studio-waveform.is-agent-speaking .studio-wave-agent > span { filter: drop-shadow(0 0 5px rgba(154, 225, 92, .3)); }
+.chatgpt-waveform.studio-waveform.is-agent-speaking .studio-wave-caller > span { opacity: .28; }
+.studio-recording-control { display: flex; justify-content: center; align-items: center; min-height: 40px; }
+.studio-recording-icon { width: 40px; height: 40px; border: 1px solid var(--cv-border-strong) !important; color: var(--cv-text-secondary) !important; }
+.studio-recording-icon:hover { border-color: var(--cv-violet) !important; }
 .studio-recording-icon.is-recording { color: #fa6262 !important; }
 .studio-recording-icon.is-recording svg { fill: currentColor; }
 .studio-selected-mode { align-items: center; gap: 10px; }
+.studio-mode-switch { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--cv-border); border-radius: 999px; background: color-mix(in srgb, var(--cv-surface-raised) 65%, transparent); }
+.studio-mode-switch .MuiButton-root { min-height: 32px; padding: 4px 12px; border-radius: 999px; font-size: 12px; text-transform: none; }
+.studio-start-row { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.studio-start-row > .studio-recording-control { flex: 0 0 auto; }
+.studio-start-row > .MuiButton-root { min-width: 118px; }
 .studio-recording-live {
   display: inline-flex;
   align-items: center;
@@ -3231,6 +3241,8 @@ html[data-theme="light"] .app-shell > main.main > header.topbar {
 .agent-test-dialog .MuiDialogContent-dividers { border-top: 0; }
 @media (max-width: 600px) {
   .chatgpt-waveform.studio-waveform { width: min(100%, 280px); height: 56px; }
+  .studio-mode-switch .MuiButton-root { padding-inline: 9px; font-size: 11px; }
+  .studio-start-row { gap: 9px; }
   .studio-recording-live { min-height: 24px; padding-inline: 8px; font-size: 10px; }
 }
 

@@ -57,7 +57,9 @@ const blankAgent = (): AgentDraft => ({ name: '', connection_type: 'websocket', 
   criteria: ['Resolution', 'Customer sentiment'],
   output_schema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] } });
 
-function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnly?: boolean }) {
+function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
+  agent: AgentProfile; readOnly?: boolean; onSessionActivityChange?: (mode: 'idle' | 'web' | 'phone') => void;
+}) {
   const notify = useToast();
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
   const recordingSettings = useQuery({ queryKey: ['recording'], queryFn: getRecording });
@@ -77,6 +79,10 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
   const [phoneBatch, setPhoneBatch] = useState<Outbound | null>(null);
   const [muted, setMuted] = useState(false);
   const [endingCall, setEndingCall] = useState(false);
+
+  useEffect(() => {
+    onSessionActivityChange?.(phase === 'idle' || mode === 'choose' ? 'idle' : mode);
+  }, [mode, onSessionActivityChange, phase]);
   const startGeneration = useRef(0);
   const liveSession = useRef<VoiceSession | null>(null);
   const phoneBatchRef = useRef<Outbound | null>(null);
@@ -310,8 +316,13 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
         <ArrowRight className="studio-mode-choice-arrow" size={16} />
       </Button>
     </div> : <>
-      <div className="studio-selected-mode"><Chip icon={mode === 'web' ? <Wifi size={15} /> : <Phone size={15} />}
-        label={mode === 'web' ? 'Browser' : 'Phone call'} size="small" />
+      <div className="studio-selected-mode">
+        <div className="studio-mode-switch" role="group" aria-label="Test method">
+          <Button size="small" variant={mode === 'web' ? 'contained' : 'text'} disabled={phase !== 'idle'}
+            startIcon={<Wifi size={14} />} onClick={() => { setMode('web'); setMessage(''); updatePhoneBatch(null); }}>Browser</Button>
+          <Button size="small" variant={mode === 'phone' ? 'contained' : 'text'} disabled={phase !== 'idle'}
+            startIcon={<Phone size={14} />} onClick={() => { setMode('phone'); setMessage(''); }}>Phone call</Button>
+        </div>
         {mode === 'web' && phase === 'live' && recording === 'platform' && <div className="studio-recording-live" role="status" aria-label="Recording time">
           <CircleDot size={15} /><span>{String(Math.floor(recordingElapsed / 60)).padStart(2, '0')}:{String(recordingElapsed % 60).padStart(2, '0')}</span>
         </div>}
@@ -321,7 +332,6 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
           error={!!destination && !validDestination}
           helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'} />
-        <div className="studio-recording-control">{recordingControl}</div>
         <Typography className="studio-call-note" variant="caption">
           Carrier charges may apply. Recordings are saved with the call and follow workspace retention settings.
         </Typography>
@@ -331,11 +341,12 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
         </> : phase === 'live' ? <Button variant="contained" color="error" startIcon={<Square size={16} />}
           disabled={endingCall || !phoneJob?.provider_call_id} onClick={() => void stop()}>
           {endingCall ? 'Ending call…' : 'End call'}
-        </Button> : <Button variant="contained" startIcon={<Phone size={17} />} onClick={() => void start()}
-          disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default' || !canPhoneTest || !validDestination}>Start call</Button>}
+        </Button> : <div className="studio-start-row"><div className="studio-recording-control">{recordingControl}</div>
+          <Button variant="contained" startIcon={<Phone size={17} />} onClick={() => void start()}
+            disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default' || !canPhoneTest || !validDestination}>Start call</Button>
+        </div>}
         {phoneBatch && <Typography className="studio-progress-note" variant="body2">{message}</Typography>}
       </> : <>
-        <div className="studio-recording-control">{recordingControl}</div>
         {phase === 'connecting' && <Typography className="studio-progress-note" variant="body2">
           Starting the browser session…
         </Typography>}
@@ -348,10 +359,10 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
             End session
           </Button>
         </div> : phase === 'connecting' ? <Button variant="outlined" onClick={() => void stop()}>Cancel</Button>
-          : <Button variant="contained" startIcon={<Mic size={17} />} onClick={() => void start()}
-            disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default'}>
-            Start
-          </Button>}
+          : <div className="studio-start-row"><div className="studio-recording-control">{recordingControl}</div>
+            <Button variant="contained" startIcon={<Mic size={17} />} onClick={() => void start()}
+              disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default'}>Start</Button>
+          </div>}
       </>}
     </>}
     {message && phase === 'idle' && <Alert className="studio-message" severity="info">{message}</Alert>}
@@ -376,6 +387,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const [criteriaText, setCriteriaText] = useState('');
   const [schemaText, setSchemaText] = useState('');
   const [activeStudio, setActiveStudio] = useState<AgentProfile | null>(null);
+  const [studioSessionMode, setStudioSessionMode] = useState<'idle' | 'web' | 'phone'>('idle');
   const [livePromptExpanded, setLivePromptExpanded] = useState(false);
   const [previewingAgentId, setPreviewingAgentId] = useState<string | null>(null);
   const [ttsPreviewText, setTtsPreviewText] = useState(ENGLISH_TTS_SAMPLE);
@@ -898,17 +910,21 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         </Paper>)}</div> : <div className="resource-empty agent-empty"><AudioLines size={27} /><Typography fontWeight={700}>No agents yet</Typography>
           <Typography color="text.secondary">Use Create agent in the header to configure its live voice, languages, and post-call analysis.</Typography>
         </div>}
-    <Dialog open={Boolean(activeStudio)} onClose={() => setActiveStudio(null)} maxWidth="sm" fullWidth scroll="paper" className="agent-test-dialog">
+    <Dialog open={Boolean(activeStudio)} disableEscapeKeyDown={studioSessionMode === 'web'}
+      onClose={(_, reason) => {
+        if (studioSessionMode === 'web' && (reason === 'backdropClick' || reason === 'escapeKeyDown')) return;
+        setActiveStudio(null);
+      }} maxWidth="sm" fullWidth scroll="paper" className="agent-test-dialog">
       {activeStudio && <>
         <DialogTitle className="agent-test-dialog-title">
           <div>
             <Typography component="span" variant="overline">Live test</Typography>
             <Typography component="div" variant="h6">{activeStudio.name}</Typography>
           </div>
-          <IconButton aria-label="Close agent test" onClick={() => setActiveStudio(null)}><X size={18} /></IconButton>
+          <IconButton aria-label="Close agent test" disabled={studioSessionMode === 'web'} onClick={() => setActiveStudio(null)}><X size={18} /></IconButton>
         </DialogTitle>
         <DialogContent dividers>
-          <VoiceStudio key={activeStudio.id} agent={activeStudio} readOnly={!canWrite} />
+          <VoiceStudio key={activeStudio.id} agent={activeStudio} readOnly={!canWrite} onSessionActivityChange={setStudioSessionMode} />
         </DialogContent>
       </>}
     </Dialog>
