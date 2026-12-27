@@ -3026,13 +3026,13 @@ html[data-theme="light"] .agent-detail-page.MuiPaper-root {
 .studio-wave-status > span.is-live { background: #35c99a; box-shadow: 0 0 10px rgba(53, 201, 154, .5); }
 .studio-waveform { display: flex; height: 76px; align-items: center; justify-content: center; gap: 5px; overflow: hidden; }
 .studio-waveform > span { width: 4px; min-height: 4px; flex: 0 1 4px; border-radius: 999px; background: linear-gradient(180deg, #c4b5fd, #8056d9); transition: height 65ms linear; transform-origin: center; }
-.studio-wave-panel.is-live .studio-waveform > span { box-shadow: 0 0 10px rgba(139, 92, 246, .2); }
-.studio-wave-panel.is-idle .studio-waveform > span,
-.studio-wave-panel.is-connecting .studio-waveform > span { animation: studio-wave-idle 920ms ease-in-out infinite; }
-.studio-wave-panel .studio-waveform > span:nth-child(4n + 1) { --studio-wave-peak: 2.1; animation-duration: 790ms; animation-delay: -540ms; }
-.studio-wave-panel .studio-waveform > span:nth-child(4n + 2) { --studio-wave-peak: 4.5; animation-duration: 1010ms; animation-delay: -310ms; }
-.studio-wave-panel .studio-waveform > span:nth-child(4n + 3) { --studio-wave-peak: 3.1; animation-duration: 850ms; animation-delay: -700ms; }
-.studio-wave-panel .studio-waveform > span:nth-child(4n) { --studio-wave-peak: 5.6; animation-duration: 1120ms; animation-delay: -140ms; }
+.studio-wave-panel.is-live .studio-wave-track > span { box-shadow: 0 0 10px rgba(139, 92, 246, .2); }
+.studio-wave-panel.is-idle .studio-wave-track > span,
+.studio-wave-panel.is-connecting .studio-wave-track > span { animation: studio-wave-idle 920ms ease-in-out infinite; }
+.studio-wave-panel .studio-wave-track > span:nth-child(4n + 1) { --studio-wave-peak: 2.1; animation-duration: 790ms; animation-delay: -540ms; }
+.studio-wave-panel .studio-wave-track > span:nth-child(4n + 2) { --studio-wave-peak: 4.5; animation-duration: 1010ms; animation-delay: -310ms; }
+.studio-wave-panel .studio-wave-track > span:nth-child(4n + 3) { --studio-wave-peak: 3.1; animation-duration: 850ms; animation-delay: -700ms; }
+.studio-wave-panel .studio-wave-track > span:nth-child(4n) { --studio-wave-peak: 5.6; animation-duration: 1120ms; animation-delay: -140ms; }
 .studio-wave-caption.MuiTypography-root { color: var(--cv-muted); }
 @keyframes studio-wave-idle {
   0%, 100% { transform: scaleY(.35); opacity: .45; }
@@ -3183,22 +3183,32 @@ html[data-theme="light"] .app-shell > main.main > header.topbar {
   width: min(100%, 310px);
   height: 62px;
   justify-self: center;
-  padding: 10px 17px;
-  border: 1px solid color-mix(in srgb, var(--cv-violet) 24%, transparent);
-  border-radius: 999px;
-  background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--cv-violet) 17%, transparent), transparent 72%);
-  box-shadow: inset 0 0 24px color-mix(in srgb, var(--cv-violet) 7%, transparent), 0 0 26px color-mix(in srgb, var(--cv-violet) 8%, transparent);
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .chatgpt-waveform.studio-waveform::before {
   position: absolute;
   z-index: -1;
-  inset: 5px 14px;
-  border-radius: inherit;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--cv-violet) 11%, transparent), transparent);
+  inset: 5px 4px;
+  border-radius: 50%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--cv-violet) 9%, transparent), transparent);
   content: "";
   filter: blur(8px);
 }
-.chatgpt-waveform.studio-waveform > span { width: 4px; flex-basis: 4px; min-height: 7px; }
+.studio-wave-track { display: flex; flex: 1 1 50%; height: 100%; align-items: center; justify-content: flex-start; gap: 3px; overflow: hidden; }
+.studio-wave-track > span { width: 3px; min-width: 2px; flex: 1 1 3px; min-height: 3px; }
+.studio-wave-agent { flex-direction: row-reverse; }
+.studio-wave-caller > span { background: linear-gradient(180deg, #80d8ff, #4e8df5); }
+.studio-wave-agent > span { background: linear-gradient(180deg, #d2b8ff, #9262e8); }
+.chatgpt-waveform.studio-waveform.is-caller-speaking .studio-wave-caller > span { filter: drop-shadow(0 0 5px rgba(88, 170, 255, .3)); }
+.chatgpt-waveform.studio-waveform.is-agent-speaking .studio-wave-agent > span { filter: drop-shadow(0 0 5px rgba(170, 118, 255, .3)); }
+.studio-recording-control { display: flex; justify-content: center; align-items: center; min-height: 34px; }
+.studio-recording-icon { color: var(--cv-text-secondary) !important; }
+.studio-recording-icon.is-recording { color: #fa6262 !important; }
+.studio-recording-icon.is-recording svg { fill: currentColor; }
 .studio-selected-mode { align-items: center; gap: 10px; }
 .studio-recording-live {
   display: inline-flex;

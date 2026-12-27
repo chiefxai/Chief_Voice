@@ -183,6 +183,14 @@ class CallCapacity:
         if reservation is not None and (not pending_only or not reservation.active):
             del self.reservations[session_id]
 
+    def reconcile_active(self, active_session_ids: set[str]) -> int:
+        """Drop active leases for sessions that the durable call store says ended."""
+        stale = [session_id for session_id, item in self.reservations.items()
+                 if item.active and session_id not in active_session_ids]
+        for session_id in stale:
+            del self.reservations[session_id]
+        return len(stale)
+
     def status(self, route: CallRoute) -> dict:
         self._expire_pending()
         scopes = self._scopes(route)

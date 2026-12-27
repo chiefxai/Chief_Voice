@@ -166,12 +166,16 @@ export const saveFeatureFlags = async (flags: FeatureFlag[]) =>
 export type RecordingMode = 'off' | 'provider' | 'platform';
 export type WorkspaceApiKey = { id: string; name: string; prefix: string; created_at: string;
   last_used_at: string | null; revoked_at: string | null };
-export type WorkspaceSettings = { platform_recording_enabled: boolean; api_keys: WorkspaceApiKey[] };
+export type WorkspaceSettings = { platform_recording_enabled: boolean; recording_notice_enabled: boolean; api_keys: WorkspaceApiKey[] };
 export const getWorkspaceSettings = async (workspaceId = customer) =>
   (await api.get<WorkspaceSettings>(`/customers/${encodeURIComponent(workspaceId)}/settings`)).data;
 export const setPlatformRecordingDefault = async (enabled: boolean, workspaceId = customer) =>
   (await api.put<{ platform_recording_enabled: boolean; mode: RecordingMode }>(
     `/customers/${encodeURIComponent(workspaceId)}/settings/recording`, { platform_recording_enabled: enabled },
+  )).data;
+export const setRecordingNoticeEnabled = async (enabled: boolean, workspaceId = customer) =>
+  (await api.put<{ recording_notice_enabled: boolean }>(
+    `/customers/${encodeURIComponent(workspaceId)}/settings/recording-notice`, { recording_notice_enabled: enabled },
   )).data;
 export const generateWorkspaceApiKey = async (name: string, workspaceId = customer) =>
   (await api.post<{ api_key: WorkspaceApiKey; key: string }>(
@@ -360,7 +364,7 @@ export function errorMessage(error: unknown): string {
       if (reason === 'capacity_unavailable') {
         const scopes = Array.isArray(scope) ? scope : typeof scope === 'string' ? [scope] : [];
         if (scopes.includes('runtime')) {
-          return 'Live voice is unavailable because no speech runtime is configured. Configure a hosted WebSocket runtime to test this agent.';
+          return 'No live voice call slots are available right now. End another call or try again in a moment.';
         }
         return `No call capacity is available${scopes.length ? ` (${scopes.join(', ')})` : ''}. Check the call capacity settings and try again.`;
       }

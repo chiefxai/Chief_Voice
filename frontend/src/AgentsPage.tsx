@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, IconButton, MenuItem, Paper, Stack, Switch, TextField, Typography,
+  FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { ArrowLeft, ArrowRight, AudioLines, BookOpen, CircleDot, Mic, MicOff, Pencil, Play, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
 import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
@@ -63,15 +63,17 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
   const recordingSettings = useQuery({ queryKey: ['recording'], queryFn: getRecording });
   const [phase, setPhase] = useState<'idle' | 'connecting' | 'live'>('idle');
   const [waveSpeaker, setWaveSpeaker] = useState<VoiceWaveSpeaker>('you');
-  const [waveform, setWaveform] = useState<number[]>(() => Array.from({ length: 32 }, () => 0.035));
+  const [waveforms, setWaveforms] = useState<{ you: number[]; agent: number[] }>(() => ({
+    you: Array.from({ length: 24 }, () => 0.035), agent: Array.from({ length: 24 }, () => 0.035),
+  }));
   const [message, setMessage] = useState('');
   const [mode, setMode] = useState<'choose' | 'web' | 'phone'>('choose');
   const [destination, setDestination] = useState('');
   const [recordingChoice, setRecordingChoice] = useState<'default' | 'off' | 'platform'>('default');
+  const [recordingMenuAnchor, setRecordingMenuAnchor] = useState<HTMLElement | null>(null);
   const recording: RecordingMode = recordingChoice === 'default' ? recordingSettings.data?.mode || 'off' : recordingChoice;
   const [recordingStartedAt, setRecordingStartedAt] = useState<number | null>(null);
   const [recordingElapsed, setRecordingElapsed] = useState(0);
-  const [recordingNoticeAccepted, setRecordingNoticeAccepted] = useState(false);
   const [phoneBatch, setPhoneBatch] = useState<Outbound | null>(null);
   const [muted, setMuted] = useState(false);
   const [endingCall, setEndingCall] = useState(false);
@@ -166,7 +168,6 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
 
   async function start() {
     if (mode === 'choose') return;
-    if (recording === 'platform' && !recordingNoticeAccepted) return;
     if (mode === 'phone') {
       if (!validDestination || !agent.outbound_number_id) return;
       const generation = ++startGeneration.current;
@@ -196,7 +197,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
     }
     const generation = ++startGeneration.current;
     setPhase('connecting'); setMessage('');
-    setWaveSpeaker('you'); setWaveform(Array.from({ length: 32 }, () => 0.035));
+    setWaveSpeaker('you'); setWaveforms({ you: Array.from({ length: 24 }, () => 0.035), agent: Array.from({ length: 24 }, () => 0.035) });
     try {
       const response = await api.post<{ session_id: string; websocket_url: string; runtime_ready_signal?: boolean }>(customerPath + '/direct-sessions', {
         channel: 'web', agent_id: agent.id, websocket_connection_id: agent.websocket_connection_id, recording,
@@ -207,7 +208,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
       if (import.meta.env.DEV) { url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; url.host = location.host; }
       const session = new VoiceSession(
         reason => { setPhase('idle'); setMuted(false); setRecordingStartedAt(null); setMessage(reason || 'Session ended.'); },
-        (speaker, levels) => { setWaveSpeaker(speaker); setWaveform(levels); },
+        (speaker, levels) => { setWaveSpeaker(speaker); setWaveforms(previous => ({ ...previous, [speaker]: levels })); },
       );
       liveSession.current = session;
       const connected = await session.start(url.toString(), response.data.runtime_ready_signal === true);
@@ -244,13 +245,30 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
     startGeneration.current++;
     liveSession.current?.stop(); liveSession.current = null;
     setPhase('idle'); setMuted(false); setRecordingStartedAt(null); setMessage('Session ended.');
-    setWaveSpeaker('you'); setWaveform(Array.from({ length: 32 }, () => 0.035));
+    setWaveSpeaker('you'); setWaveforms({ you: Array.from({ length: 24 }, () => 0.035), agent: Array.from({ length: 24 }, () => 0.035) });
     notify('Session ended.', 'info');
   }
   const canPhoneTest = agent.connection_type === 'telephony' && !!agent.outbound_number_id;
   const phoneJob = phoneBatch?.jobs[0];
   const phoneConnected = mode === 'phone' && phase === 'live' && phoneJob?.status === 'answered';
   const showWaveform = mode !== 'phone' || phoneConnected;
+  const recordingLabel = recordingChoice === 'default'
+    ? `Recording ${recordingSettings.data?.mode === 'platform' ? 'on' : recordingSettings.isPending ? 'loading' : 'off'}, using workspace default`
+    : recordingChoice === 'platform' ? 'Platform recording on' : 'Recording off';
+  const recordingControl = <>
+    <Tooltip title={recordingLabel}>
+      <span><IconButton className={`studio-recording-icon ${recording === 'platform' ? 'is-recording' : ''}`}
+        aria-label={recordingLabel} onClick={event => setRecordingMenuAnchor(event.currentTarget)}
+        disabled={phase !== 'idle'} size="small"><CircleDot size={19} /></IconButton></span>
+    </Tooltip>
+    <Menu anchorEl={recordingMenuAnchor} open={Boolean(recordingMenuAnchor)} onClose={() => setRecordingMenuAnchor(null)}>
+      <MenuItem selected={recordingChoice === 'default'} onClick={() => { setRecordingChoice('default'); setRecordingMenuAnchor(null); }}>
+        Default · workspace setting ({recordingSettings.data?.mode === 'platform' ? 'on' : recordingSettings.isPending ? 'loading' : 'off'})
+      </MenuItem>
+      <MenuItem selected={recordingChoice === 'off'} onClick={() => { setRecordingChoice('off'); setRecordingMenuAnchor(null); }}>Off</MenuItem>
+      <MenuItem selected={recordingChoice === 'platform'} onClick={() => { setRecordingChoice('platform'); setRecordingMenuAnchor(null); }}>Platform recording</MenuItem>
+    </Menu>
+  </>;
   const statusLabel = mode === 'choose' ? 'Voice test'
     : phase === 'connecting' ? mode === 'phone' ? 'Preparing phone call' : 'Preparing browser session'
       : phase === 'live' && mode === 'phone' ? endingCall ? 'Ending call'
@@ -260,10 +278,15 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
   return <Stack className="studio">
     <div className={`studio-wave-panel ${phase === 'live' && (mode !== 'phone' || phoneConnected) ? 'is-live' : phase === 'connecting' ? 'is-connecting' : 'is-idle'} ${mode === 'phone' && !phoneConnected ? 'is-phone-pending' : ''}`}>
       <div className="studio-wave-status"><span className={phase === 'live' && (mode !== 'phone' || phoneConnected) ? 'is-live' : ''} />{statusLabel}</div>
-      {showWaveform && <div className="studio-waveform chatgpt-waveform" role="img" aria-label={phase === 'live'
+      {showWaveform && <div className={`studio-waveform chatgpt-waveform ${waveSpeaker === 'agent' ? 'is-agent-speaking' : 'is-caller-speaking'}`} role="img" aria-label={phase === 'live'
         ? mode === 'phone' ? 'Phone call activity waveform' : `${waveSpeaker === 'agent' ? 'Agent' : muted ? 'Muted microphone' : 'Microphone'} audio waveform`
         : 'Audio waveform preview'}>
-        {waveform.map((level, index) => <span key={index} style={{ height: `${Math.max(5, Math.round(level * 100))}%` }} />)}
+        <div className="studio-wave-track studio-wave-caller" aria-hidden="true">
+          {waveforms.you.map((level, index) => <span key={index} style={{ height: `${Math.max(5, Math.round(level * 100))}%` }} />)}
+        </div>
+        <div className="studio-wave-track studio-wave-agent" aria-hidden="true">
+          {waveforms.agent.map((level, index) => <span key={index} style={{ height: `${Math.max(5, Math.round(level * 100))}%` }} />)}
+        </div>
       </div>}
       <Typography className="studio-wave-caption" variant="caption">
         {mode === 'choose' ? 'Choose how you want to talk with the agent.'
@@ -298,24 +321,10 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
           error={!!destination && !validDestination}
           helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'} />
-        <TextField select label="Recording" value={recordingChoice}
-          onChange={event => { setRecordingChoice(event.target.value as 'default' | 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
-          disabled={phase !== 'idle'} className="studio-recording-select">
-          <MenuItem value="default">Default · workspace setting ({recordingSettings.data?.mode === 'platform' ? 'on' : recordingSettings.isPending ? 'loading' : 'off'})</MenuItem>
-          <MenuItem value="off">Off</MenuItem>
-          <MenuItem value="platform">Platform recording</MenuItem>
-        </TextField>
+        <div className="studio-recording-control">{recordingControl}</div>
         <Typography className="studio-call-note" variant="caption">
           Carrier charges may apply. Recordings are saved with the call and follow workspace retention settings.
         </Typography>
-        {recording === 'platform' && <>
-          <Typography className="studio-call-note" variant="caption">
-            Tell the person before calling. The platform also announces that recording is on when the call connects.
-          </Typography>
-          <FormControlLabel control={<Switch checked={recordingNoticeAccepted}
-            onChange={event => setRecordingNoticeAccepted(event.target.checked)} disabled={phase !== 'idle'} />}
-            label="I have notified the person about recording" />
-        </>}
         {phase === 'connecting' ? <>
           <Typography className="studio-progress-note" variant="body2">{message || 'Preparing your call…'}</Typography>
           <Button variant="outlined" onClick={() => { startGeneration.current++; setPhase('idle'); setMessage('Call setup cancelled.'); }}>Cancel setup</Button>
@@ -323,25 +332,10 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           disabled={endingCall || !phoneJob?.provider_call_id} onClick={() => void stop()}>
           {endingCall ? 'Ending call…' : 'End call'}
         </Button> : <Button variant="contained" startIcon={<Phone size={17} />} onClick={() => void start()}
-          disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default' || !canPhoneTest || !validDestination
-            || (recording === 'platform' && !recordingNoticeAccepted)}>Start call</Button>}
+          disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default' || !canPhoneTest || !validDestination}>Start call</Button>}
         {phoneBatch && <Typography className="studio-progress-note" variant="body2">{message}</Typography>}
       </> : <>
-        <TextField select label="Recording" value={recordingChoice}
-          onChange={event => { setRecordingChoice(event.target.value as 'default' | 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
-          disabled={phase !== 'idle'} className="studio-recording-select">
-          <MenuItem value="default">Default · workspace setting ({recordingSettings.data?.mode === 'platform' ? 'on' : recordingSettings.isPending ? 'loading' : 'off'})</MenuItem>
-          <MenuItem value="off">Off</MenuItem>
-          <MenuItem value="platform">Platform recording</MenuItem>
-        </TextField>
-        {recording === 'platform' && <>
-          <Typography className="studio-call-note" variant="caption">
-            Tell the other participant before connecting. Recording follows workspace retention settings.
-          </Typography>
-          <FormControlLabel control={<Switch checked={recordingNoticeAccepted}
-            onChange={event => setRecordingNoticeAccepted(event.target.checked)} disabled={phase !== 'idle'} />}
-            label="I have notified the participant about recording" />
-        </>}
+        <div className="studio-recording-control">{recordingControl}</div>
         {phase === 'connecting' && <Typography className="studio-progress-note" variant="body2">
           Starting the browser session…
         </Typography>}
@@ -355,8 +349,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           </Button>
         </div> : phase === 'connecting' ? <Button variant="outlined" onClick={() => void stop()}>Cancel</Button>
           : <Button variant="contained" startIcon={<Mic size={17} />} onClick={() => void start()}
-            disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default'
-              || (recording === 'platform' && !recordingNoticeAccepted)}>
+            disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default'}>
             Start
           </Button>}
       </>}

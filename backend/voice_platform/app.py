@@ -362,6 +362,11 @@ async def lifespan(app: FastAPI):
             await finish_postcall_session(app.state, record.customer_id, record.session_id, "server_restarted")
             await capacity_call(app.state.capacity, "release", record.session_id)
             log_event("direct_session_recovered_after_restart", session_id=record.session_id)
+    reconciled = await capacity_call(
+        app.state.capacity, "reconcile_active", await asyncio.to_thread(store.active_capacity_session_ids),
+    )
+    if reconciled:
+        log_event("stale_capacity_reservations_reconciled", count=reconciled, phase="startup")
     workers = []
     if settings.service_role in {"all", "api"}:
         workers.extend([
@@ -388,6 +393,19 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+async def reserve_with_capacity_reconciliation(capacity, store, session_id: str, route: CallRoute,
+                                               **options) -> str | None:
+    blocked = await capacity_call(capacity, "reserve", session_id, route, **options)
+    if blocked is None:
+        return None
+    active_ids = await asyncio.to_thread(store.active_capacity_session_ids)
+    released = await capacity_call(capacity, "reconcile_active", active_ids)
+    if released:
+        log_event("stale_capacity_reservations_reconciled", count=released)
+        return await capacity_call(capacity, "reserve", session_id, route, **options)
+    return blocked
 
 
 async def refresh_directory(state) -> Directory:
@@ -728,6 +746,7 @@ async def _answer_call(
         if record.state in {"ended", "media_closed", "rejected"}:
             rejected = adapter.render_reject()
             return Response(rejected.body, media_type=rejected.media_type)
+        recording_notice_enabled = True
         if record.state == "answered":
             if not ticket_valid(record.answered_observed_at):
                 rejected = adapter.render_reject()
@@ -735,12 +754,15 @@ async def _answer_call(
             route = binding.route(settings.runtime_provider)
             customer_mode = await asyncio.to_thread(store.get_customer_recording_mode, record.customer_id)
             recording_mode = recording_override or customer_mode or binding.customer.recording_mode or settings.recording_mode
+            recording_notice_enabled = await asyncio.to_thread(
+                store.get_customer_recording_notice_enabled, record.customer_id,
+            )
             if job_id:
                 bound = await capacity_call(capacity, "bind", job_id, record.session_id, route)
                 blocked_by = None if bound else "outbound_reservation"
             else:
-                blocked_by = await capacity_call(capacity, "reserve",
-                    record.session_id, route,
+                blocked_by = await reserve_with_capacity_reconciliation(
+                    capacity, store, record.session_id, route,
                     reservation_seconds=45 if recording_mode != "off" else None,
                 )
             if blocked_by is not None:
@@ -773,7 +795,8 @@ async def _answer_call(
     url = f"wss://{origin}{MEDIA_PATH}/{account.capacity.provider}/{record.session_id}/{settings.ticket(record.session_id)}"
     response = adapter.render_answer(InboundAnswerRequest(
         media_url=url,
-        recording_notice=settings.recording_notice if record.state == "answered" and recording.mode != "off" else None,
+        recording_notice=(settings.recording_notice if record.state == "answered" and recording.mode != "off"
+                          and recording_notice_enabled else None),
         recording_callback=(
             settings.public_origin + adapter.recording_callback_path()
             if record.state == "answered" and recording.mode == "provider" else None
@@ -1403,7 +1426,9 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
             websocket_profile_id=websocket_profile_id,
             created_by_user_id=getattr(request.state, "auth_user", {}).get("id"),
         )
-        blocked = await capacity_call(state.capacity, "reserve", record.session_id, route, reservation_seconds=45)
+        blocked = await reserve_with_capacity_reconciliation(
+            state.capacity, state.store, record.session_id, route, reservation_seconds=45,
+        )
         if blocked:
             await asyncio.to_thread(state.store.reject_admission, record.session_id, blocked)
             raise HTTPException(409, {"reason": "capacity_unavailable", "scope": blocked})
@@ -2005,6 +2030,10 @@ class WorkspaceRecordingSettingBody(BaseModel):
     platform_recording_enabled: bool
 
 
+class RecordingNoticeSettingBody(BaseModel):
+    recording_notice_enabled: bool
+
+
 class WorkspaceApiKeyBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
@@ -2025,8 +2054,12 @@ async def get_workspace_settings(customer_id: str, request: Request) -> dict:
     mode = await asyncio.to_thread(state.store.get_customer_recording_mode, customer_id)
     if mode is None:
         mode = state.directory.customers[customer_id].recording_mode or state.settings.recording_mode
+    recording_notice_enabled = await asyncio.to_thread(
+        state.store.get_customer_recording_notice_enabled, customer_id,
+    )
     api_keys = await asyncio.to_thread(state.workspace_access.list_api_keys, customer_id)
-    return {"platform_recording_enabled": mode == "platform", "api_keys": api_keys}
+    return {"platform_recording_enabled": mode == "platform",
+            "recording_notice_enabled": recording_notice_enabled, "api_keys": api_keys}
 
 
 @app.put("/customers/{customer_id}/settings/recording")
@@ -2036,6 +2069,20 @@ async def update_workspace_recording_setting(customer_id: str, body: WorkspaceRe
     mode = "platform" if body.platform_recording_enabled else "off"
     await asyncio.to_thread(request.app.state.store.set_customer_recording_mode, customer_id, mode)
     return {"platform_recording_enabled": body.platform_recording_enabled, "mode": mode}
+
+
+@app.put("/customers/{customer_id}/settings/recording-notice")
+async def update_recording_notice_setting(customer_id: str, body: RecordingNoticeSettingBody,
+                                          request: Request) -> dict:
+    require_workspace_manager(customer_id, request)
+    state = request.app.state
+    mode = await asyncio.to_thread(state.store.get_customer_recording_mode, customer_id)
+    mode = mode or state.directory.customers[customer_id].recording_mode or state.settings.recording_mode
+    enabled = await asyncio.to_thread(
+        state.store.set_customer_recording_notice_enabled,
+        customer_id, body.recording_notice_enabled, mode,
+    )
+    return {"recording_notice_enabled": enabled}
 
 
 @app.post("/customers/{customer_id}/api-keys", status_code=201)

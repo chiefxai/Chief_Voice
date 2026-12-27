@@ -192,6 +192,22 @@ return 1
 """
 
 
+_RECONCILE_ACTIVE = r"""
+local active = {}
+for _, id in ipairs(cjson.decode(ARGV[1])) do active[id] = true end
+local removed = 0
+local rows = redis.call('HGETALL', KEYS[1])
+for i = 1, #rows, 2 do
+  local item = cjson.decode(rows[i + 1])
+  if item.active and not active[rows[i]] then
+    redis.call('HDEL', KEYS[1], rows[i])
+    removed = removed + 1
+  end
+end
+return removed
+"""
+
+
 _STATUS = r"""
 local rows = redis.call('HGETALL', KEYS[1])
 local now = tonumber(ARGV[1])
@@ -329,6 +345,10 @@ class RedisCallCapacity:
 
     def release(self, session_id: str, *, pending_only: bool = False) -> None:
         self.redis.eval(_RELEASE, 1, self.key, session_id, "1" if pending_only else "0")
+
+    def reconcile_active(self, active_session_ids: set[str]) -> int:
+        return int(self.redis.eval(_RECONCILE_ACTIVE, 1, self.key,
+                                   json.dumps(sorted(active_session_ids), separators=(",", ":"))))
 
     def status(self, route: CallRoute) -> dict:
         definitions = self._definitions(route, self.platform_limit, self.runtime_limits)

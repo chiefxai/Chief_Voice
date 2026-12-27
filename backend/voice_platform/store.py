@@ -145,10 +145,14 @@ class CallStore:
                 CREATE TABLE IF NOT EXISTS customer_recording_settings (
                     customer_id TEXT PRIMARY KEY,
                     mode TEXT NOT NULL CHECK (mode IN ('off', 'provider', 'platform')),
+                    recording_notice_enabled INTEGER NOT NULL DEFAULT 1,
                     updated_at TEXT NOT NULL
                 )
                 """
             )
+            customer_recording_columns = {row["name"] for row in db.execute("PRAGMA table_info(customer_recording_settings)")}
+            if "recording_notice_enabled" not in customer_recording_columns:
+                db.execute("ALTER TABLE customer_recording_settings ADD COLUMN recording_notice_enabled INTEGER NOT NULL DEFAULT 1")
             recording_columns = {row["name"] for row in db.execute("PRAGMA table_info(recordings)")}
             if "storage_key" not in recording_columns:
                 db.execute("ALTER TABLE recordings ADD COLUMN storage_key TEXT")
@@ -188,6 +192,28 @@ class CallStore:
                 "SELECT mode FROM customer_recording_settings WHERE customer_id = ?", (customer_id,),
             ).fetchone()
             return row["mode"] if row else None
+
+    def get_customer_recording_notice_enabled(self, customer_id: str) -> bool:
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT recording_notice_enabled FROM customer_recording_settings WHERE customer_id = ?",
+                (customer_id,),
+            ).fetchone()
+            return bool(row["recording_notice_enabled"]) if row else True
+
+    def set_customer_recording_notice_enabled(self, customer_id: str, enabled: bool, mode: str = "off") -> bool:
+        if mode not in {"off", "provider", "platform"}:
+            raise ValueError("Recording mode must be off, provider, or platform")
+        with self._connection() as db:
+            db.execute(
+                """INSERT INTO customer_recording_settings (customer_id, mode, recording_notice_enabled, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (customer_id) DO UPDATE SET
+                     recording_notice_enabled = excluded.recording_notice_enabled,
+                     updated_at = excluded.updated_at""",
+                (customer_id, mode, int(enabled), _utc_now()),
+            )
+        return bool(enabled)
 
     def get_recording(self, session_id: str) -> RecordingRecord:
         with self._connection() as db:
@@ -364,6 +390,14 @@ class CallStore:
                 "SELECT * FROM calls WHERE channel = 'telephony' AND stream_id IS NOT NULL AND hangup_observed_at IS NULL"
             )
             return [CallRecord(**dict(row)) for row in rows]
+
+    def active_capacity_session_ids(self) -> set[str]:
+        """Return answered calls that have not observed a hangup."""
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT session_id FROM calls WHERE answered_observed_at IS NOT NULL AND hangup_observed_at IS NULL"
+            )
+            return {str(row["session_id"]) for row in rows}
 
     def open_direct_calls(self) -> list[CallRecord]:
         """Find direct sessions whose worker exited while media was attached."""

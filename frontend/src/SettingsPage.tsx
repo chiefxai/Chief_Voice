@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, FormControlLabel, IconButton, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
 import { Check, Copy, KeyRound, Trash2 } from 'lucide-react';
-import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, revokeWorkspaceApiKey, setPlatformRecordingDefault } from './api';
+import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, revokeWorkspaceApiKey, setPlatformRecordingDefault, setRecordingNoticeEnabled } from './api';
 import { LoadingState } from './LoadingState';
 
 export default function SettingsPage({ workspaceId, canManage }: { workspaceId: string; canManage: boolean }) {
@@ -14,6 +14,13 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
   const settings = useQuery({ queryKey, queryFn: () => getWorkspaceSettings(workspaceId) });
   const saveRecording = useMutation({
     mutationFn: (enabled: boolean) => setPlatformRecordingDefault(enabled, workspaceId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey });
+      void queryClient.invalidateQueries({ queryKey: ['recording'] });
+    },
+  });
+  const saveRecordingNotice = useMutation({
+    mutationFn: (enabled: boolean) => setRecordingNoticeEnabled(enabled, workspaceId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey }),
   });
   const createKey = useMutation({
@@ -75,6 +82,18 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
               disabled={!canManage || saveRecording.isPending} onChange={event => saveRecording.mutate(event.target.checked)} />}
               label={<span><strong>Platform recording enabled by default</strong><small>Store call audio in the workspace recording bucket.</small></span>} />
             {saveRecording.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecording.error)}</Alert>}
+          </Paper>
+
+          <Paper className="panel settings-card" elevation={0}>
+            <Typography variant="h6">Recording notice</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>
+              Choose whether the platform announces recording to the caller when a recorded phone call connects.
+            </Typography>
+            <FormControlLabel className="settings-recording-toggle" control={<Switch checked={settings.data.recording_notice_enabled}
+              disabled={!canManage || saveRecordingNotice.isPending}
+              onChange={event => saveRecordingNotice.mutate(event.target.checked)} />}
+              label={<span><strong>Announce recording to the caller</strong><small>When off, the platform does not play a recording notice.</small></span>} />
+            {saveRecordingNotice.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecordingNotice.error)}</Alert>}
           </Paper>
           {!canManage && <Alert severity="info">Only workspace owners and admins can change these settings.</Alert>}
         </Stack>}
