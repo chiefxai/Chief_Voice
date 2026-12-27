@@ -11,6 +11,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { TableLoadingSkeleton, TableSkeletonRows } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
 function duration(seconds: number | null | undefined): string {
@@ -36,8 +37,8 @@ function dateInputValue(value: Date) {
   return `${year}-${month}-${day}`;
 }
 
-export default function UsagePage({ calls, onSelect }: {
-  calls: Call[]; onSelect: (call: Call) => void;
+export default function UsagePage({ calls, onSelect, loading = false }: {
+  calls: Call[]; onSelect: (call: Call) => void; loading?: boolean;
 }) {
   const notify = useToast();
   const { canWrite } = usePermissions();
@@ -167,7 +168,7 @@ export default function UsagePage({ calls, onSelect }: {
             { id: 'ai-cost', label: 'AI stage cost', width: 110, minWidth: 90 },
             { id: 'ai-customer-price', label: 'AI customer price', width: 135, minWidth: 105 },
             { id: 'recording', label: 'Recording', width: 160, minWidth: 110 },
-          ]}><tbody>{visibleCallEstimates.map(({ call, cost }) => <tr key={call.session_id}>
+          ]}><tbody>{loading ? <TableSkeletonRows columns={9} rows={8} /> : visibleCallEstimates.map(({ call, cost }) => <tr key={call.session_id}>
             <td><button type="button" className="usage-session-link" onClick={() => onSelect(call)}>
               {call.session_id.slice(0, 8)}
             </button></td>
@@ -187,7 +188,7 @@ export default function UsagePage({ calls, onSelect }: {
             <td>{call.ai_customer_price != null ? moneyIn(call.ai_customer_price, call.ai_usage?.currency) : '—'}</td>
             <td><span className="usage-recording">{call.recording.mode} · {call.recording.status}</span></td>
           </tr>)}</tbody></ResizableTable>
-        {calls.length === 0 && <div className="usage-empty"><Clock3 size={22} />
+        {calls.length === 0 && !loading && <div className="usage-empty"><Clock3 size={22} />
           <Typography fontWeight={650}>No usage records yet</Typography>
           <Typography variant="body2" color="text.secondary">Completed calls will appear here with their reported and billable durations.</Typography>
         </div>}
@@ -247,6 +248,7 @@ export default function UsagePage({ calls, onSelect }: {
         Connect a telephony provider to fetch its reported usage and call costs.
       </Typography>}
       {providerUsageRequest.isError && <Alert severity="error">{errorMessage(providerUsageRequest.error)}</Alert>}
+      {providerUsageRequest.isPending && <TableLoadingSkeleton columns={8} rows={6} label="Fetching provider usage" className="provider-usage-loading-table" />}
       {providerUsageRequest.data && <>
         <div className="provider-usage-summary">
           <div><small>Calls</small><strong>{providerUsageRequest.data.summary.calls}</strong></div>

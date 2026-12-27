@@ -3,8 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Activity, Building2, Clock3, PhoneCall, Users } from 'lucide-react';
 import { Alert, Paper, TablePagination, Typography } from '@mui/material';
 import { errorMessage, getPlatformAnalytics } from './api';
-import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
 export default function PlatformAnalyticsPage() {
@@ -31,7 +31,11 @@ export default function PlatformAnalyticsPage() {
       <span className="platform-admin-heading-icon"><Activity size={20} /></span>
     </div>
     {query.isError && <Alert severity="error">Could not load platform analytics. {errorMessage(query.error)}</Alert>}
-    {query.isPending ? <LoadingState label="Loading platform analytics…" variant="page" /> : data && <>
+    {query.isPending ? <Paper className="platform-admin-panel platform-user-usage-panel" elevation={0}>
+      <div className="platform-admin-panel-heading"><div><span className="eyebrow">Accounts</span>
+        <Typography component="h2">User usage</Typography></div></div>
+      <TableLoadingSkeleton columns={5} rows={7} label="Loading user usage" />
+    </Paper> : data && <>
       <div className="platform-admin-kpis">
         {cards.map(({ label, value, detail, icon: Icon }) => <Paper className="platform-admin-kpi" elevation={0} key={label}>
           <div className="platform-admin-kpi-label"><span><Icon size={16} /></span>{label}</div>

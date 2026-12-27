@@ -22,6 +22,7 @@ import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 import { AudioWavePlayer } from './AudioWavePlayer';
+import { TableSkeletonRows } from './TableLoadingSkeleton';
 import KnowledgeBasePage from './KnowledgeBasePage';
 import MCPServersPage from './MCPServersPage';
 import PlatformPricingPage from './PlatformPricingPage';
@@ -309,8 +310,9 @@ function duration(seconds: number | null) {
   return Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's';
 }
 function CallTable({ calls, onSelect, scrollClassName, emptyTitle = 'No calls yet',
-  emptyText = 'Completed and active sessions will appear here.', pagination, offset, limit, onPageChange, onLimitChange }: {
+  emptyText = 'Completed and active sessions will appear here.', pagination, offset, limit, onPageChange, onLimitChange, loading = false }: {
   calls: Call[]; onSelect: (call: Call) => void; scrollClassName?: string; emptyTitle?: string; emptyText?: string;
+  loading?: boolean;
   pagination?: PageInfo; offset?: number; limit?: number;
   onPageChange?: (offset: number) => void; onLimitChange?: (limit: number) => void;
 }) {
@@ -330,7 +332,7 @@ function CallTable({ calls, onSelect, scrollClassName, emptyTitle = 'No calls ye
       { id: 'duration', label: 'Duration', width: 92, minWidth: 70 },
       { id: 'status', label: 'Status', width: 118, minWidth: 85 },
       { id: 'actions', label: <span className="sr-only">Actions</span>, width: 76, minWidth: 48 },
-    ]}><tbody>{visibleCalls.length ? visibleCalls.map(call => <tr key={call.session_id} onClick={() => onSelect(call)} tabIndex={0}
+    ]}><tbody>{loading ? <TableSkeletonRows columns={6} rows={Math.min(rowsPerPage, 8)} /> : visibleCalls.length ? visibleCalls.map(call => <tr key={call.session_id} onClick={() => onSelect(call)} tabIndex={0}
     onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(call); } }}>
     <td><span className="session-id">{call.session_id.slice(0, 8)}</span></td>
     <td><span className="channel-label">{call.channel === 'telephony' ? <Phone size={14} /> : <Wifi size={14} />}
@@ -494,8 +496,8 @@ function OverviewStackedBar({ total, segments }: { total: number; segments: Over
     </div>
   </Paper>;
 }
-function Overview({ calls, routes, connected, recording, runtimeEnabled, navigate, select }: {
-  calls: Call[]; routes: Route[]; connected: boolean; recording?: string; runtimeEnabled: boolean;
+function Overview({ calls, routes, connected, recording, runtimeEnabled, navigate, select, loading = false }: {
+  calls: Call[]; routes: Route[]; connected: boolean; recording?: string; runtimeEnabled: boolean; loading?: boolean;
   navigate: (p: Destination) => void; select: (c: Call) => void;
 }) {
   const finished = calls.filter(c => c.duration_seconds != null);
@@ -552,7 +554,7 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
     <div className="overview-grid"><Paper className="panel table-panel" elevation={0}>
       <div className="panel-heading"><div><div className="eyebrow">Session activity</div><h3>Recent calls</h3></div>
         <Button size="small" onClick={() => navigate('Call history')}>View all <ChevronRight size={16} /></Button></div>
-      <CallTable calls={calls} onSelect={select} />
+      <CallTable calls={calls} onSelect={select} loading={loading} />
     </Paper><CapacityPanel routes={routes} runtimeEnabled={runtimeEnabled} /></div>
   </>;
 }
@@ -1009,11 +1011,11 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
             {incoming.length > 1 ? ' · ' + incoming.length + ' inbound sessions' : ''}</span></div>
         <Button variant="outlined" size="small" onClick={() => select(incomingCall)}>View session</Button>
       </div>}
-      {page === 'Overview' && (calls.isPending || capacity.isPending || recording.isPending
+      {page === 'Overview' && (capacity.isPending || recording.isPending
         ? <LoadingState label="Loading overview…" variant="page" />
         : <Overview calls={calls.data || []} routes={capacity.data?.routes || []} connected={connected}
           recording={recording.data?.mode} runtimeEnabled={capacity.data?.live_runtime?.enabled ?? true}
-          navigate={navigate} select={select} />)}
+          navigate={navigate} select={select} loading={calls.isPending} />)}
       {page === 'Call history' && (
         <div className="call-list-layout"><Paper className="panel call-list-panel table-panel" elevation={0}>
           <CallListToolbar eyebrow="Session log" title="Call history" search={filter} onSearch={setFilter}
@@ -1022,19 +1024,17 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
             onClearFilters={() => { setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all'); }} />
           {historyCalls.isError ? <Alert severity="error">{errorMessage(historyCalls.error)}</Alert>
             : <>
-              {historyCalls.isPending ? <LoadingState label="Loading calls…" variant="section" />
-                : <CallTable calls={filterCallRows(historyCalls.data?.items || [])}
+              <CallTable calls={filterCallRows(historyCalls.data?.items || [])} loading={historyCalls.isPending}
                   onSelect={select} scrollClassName="call-list-scroll"
                   pagination={historyCalls.data?.pagination} offset={historyOffset} limit={historyLimit}
                   onPageChange={setHistoryOffset} onLimitChange={limit => { setHistoryLimit(limit); setHistoryOffset(0); }}
                   emptyTitle={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all' ? 'No matching calls' : 'No calls yet'}
                   emptyText={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all'
-                    ? 'Try another search or filter.' : 'Completed and active sessions will appear here.'} />}
+                    ? 'Try another search or filter.' : 'Completed and active sessions will appear here.'} />
             </>}
         </Paper></div>)}
-      {page === 'Usage' && (calls.isPending ? <LoadingState label="Loading usage…" variant="page" />
-        : calls.isError ? <Alert severity="error">{errorMessage(calls.error)}</Alert>
-          : <UsagePage calls={calls.data || []} onSelect={select} />)}
+      {page === 'Usage' && (calls.isError ? <Alert severity="error">{errorMessage(calls.error)}</Alert>
+        : <UsagePage calls={calls.data || []} onSelect={select} loading={calls.isPending} />)}
       {page === 'Inbound' && <div className="call-list-layout"><Paper className="panel call-list-panel table-panel" elevation={0}>
         <CallListToolbar eyebrow="Inbound activity" title="Recent inbound calls" search={filter} onSearch={setFilter}
           channel={callChannelFilter} onChannelChange={setCallChannelFilter} status={callStatusFilter}
@@ -1042,14 +1042,13 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
           onClearFilters={() => { setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all'); }} />
         {inboundHistoryCalls.isError ? <Alert severity="error">{errorMessage(inboundHistoryCalls.error)}</Alert>
           : <>
-            {inboundHistoryCalls.isPending ? <LoadingState label="Loading inbound calls…" variant="section" />
-              : <CallTable calls={filterCallRows(inboundHistoryCalls.data?.items || [])}
+            <CallTable calls={filterCallRows(inboundHistoryCalls.data?.items || [])} loading={inboundHistoryCalls.isPending}
                 onSelect={select} scrollClassName="call-list-scroll"
                 pagination={inboundHistoryCalls.data?.pagination} offset={inboundOffset} limit={inboundLimit}
                 onPageChange={setInboundOffset} onLimitChange={limit => { setInboundLimit(limit); setInboundOffset(0); }}
                 emptyTitle={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all' ? 'No matching inbound calls' : 'No inbound calls yet'}
                 emptyText={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all'
-                  ? 'Try another search or filter.' : 'Completed inbound calls will appear here.'} />}
+                  ? 'Try another search or filter.' : 'Completed inbound calls will appear here.'} />
           </>}
       </Paper></div>}
       {page === 'Outbound' && (capacity.isPending ? <LoadingState label="Loading call routes…" variant="page" />

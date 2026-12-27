@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, Menu as MuiMenu, Skeleton,
+  Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, Menu as MuiMenu,
   InputAdornment, MenuItem, Paper, Stack, TablePagination, TextField, Typography,
 } from '@mui/material';
 import { ArrowLeft, Check, Eye, Filter, MoreVertical, Pencil, Phone, Plus, Search, ShieldCheck, Trash2, Workflow } from 'lucide-react';
@@ -15,6 +15,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { TableLoadingSkeleton, TableSkeletonRows } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
 type Limit = number | string;
@@ -298,7 +299,9 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
     onError: error => notify(errorMessage(error), 'error'),
   });
 
-  if (query.isPending) return <LoadingState label="Loading phone numbers…" variant="page" />;
+  if (query.isPending) return <div className="phone-numbers-page"><Paper className="phone-number-table-panel table-panel" elevation={0}>
+    <TableLoadingSkeleton columns={7} rows={7} label="Loading phone numbers" />
+  </Paper></div>;
   if (query.isError || !query.data) return <Alert severity="error">{
     axios.isAxiosError(query.error) && query.error.response?.status === 404
       ? 'Phone number settings are unavailable on this backend. Restart the local backend to load the current version.'
@@ -410,16 +413,7 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
                   setEditor('new');
                 }}>Configure</Button>}</td>
             </tr>;
-          })}{providerInventoryLoading && Array.from({ length: visibleNumbers.length ? 2 : 4 }, (_, row) =>
-            <tr key={`phone-number-loading-${row}`} className="phone-number-loading-row" aria-hidden="true">
-              <td><Skeleton variant="text" width="72%" /></td>
-              <td><Skeleton variant="text" width="82%" /><Skeleton variant="text" width="58%" /></td>
-              <td><Skeleton variant="rounded" width={82} height={22} /></td>
-              <td><Skeleton variant="text" width="75%" /></td>
-              <td><Skeleton variant="text" width="86%" /></td>
-              <td><Skeleton variant="text" width="30%" /></td>
-              <td><Skeleton variant="circular" width={24} height={24} /></td>
-            </tr>)}</tbody></ResizableTable>
+          })}{providerInventoryLoading && <TableSkeletonRows columns={7} rows={visibleNumbers.length ? 2 : 4} />}</tbody></ResizableTable>
         {filtered.length === 0 && !providerInventoryLoading && <div className="phone-number-empty">
           <span className="phone-number-empty-icon"><Phone size={20} /></span>
           <Typography fontWeight={650}>{connectionNumbers.length ? 'No matching phone numbers' :

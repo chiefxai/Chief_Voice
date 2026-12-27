@@ -6,6 +6,7 @@ import { getPlatformPricing, PlatformPricingRate, savePlatformPricing, errorMess
 import { useToast } from './ToastProvider';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
 const currencies = ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'JPY'];
@@ -67,7 +68,7 @@ export default function PlatformPricingPage() {
         </div>
       </div>
       <div className="platform-pricing-summary">{configuredCount} of {rows.length} rates configured. Leave an amount empty when the provider has not supplied a rate.</div>
-      {pricing.isPending ? <LoadingState label="Loading provider rates…" variant="section" /> : <>
+      {pricing.isPending ? <TableLoadingSkeleton columns={6} rows={7} label="Loading provider rates" /> : <>
         <div className="platform-pricing-table-wrap">
           <ResizableTable id="platform-pricing" className="platform-pricing-table" minWidth={900} columns={[
             { id: 'service', label: 'Service', width: 130, minWidth: 95 },

@@ -4,8 +4,8 @@ import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, MenuItem, Paper, Stack, Switch, TextField, Typography,
 } from '@mui/material';
-import { ArrowLeft, ArrowRight, AudioLines, BookOpen, Mic, MicOff, Pencil, Play, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
-import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile, Outbound } from './api';
+import { ArrowLeft, ArrowRight, AudioLines, BookOpen, CircleDot, Mic, MicOff, Pencil, Play, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
+import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -60,13 +60,17 @@ const blankAgent = (): AgentDraft => ({ name: '', connection_type: 'websocket', 
 function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnly?: boolean }) {
   const notify = useToast();
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
+  const recordingSettings = useQuery({ queryKey: ['recording'], queryFn: getRecording });
   const [phase, setPhase] = useState<'idle' | 'connecting' | 'live'>('idle');
   const [waveSpeaker, setWaveSpeaker] = useState<VoiceWaveSpeaker>('you');
   const [waveform, setWaveform] = useState<number[]>(() => Array.from({ length: 32 }, () => 0.035));
   const [message, setMessage] = useState('');
   const [mode, setMode] = useState<'choose' | 'web' | 'phone'>('choose');
   const [destination, setDestination] = useState('');
-  const [recording, setRecording] = useState<'off' | 'platform'>('off');
+  const [recordingChoice, setRecordingChoice] = useState<'default' | 'off' | 'platform'>('default');
+  const recording: RecordingMode = recordingChoice === 'default' ? recordingSettings.data?.mode || 'off' : recordingChoice;
+  const [recordingStartedAt, setRecordingStartedAt] = useState<number | null>(null);
+  const [recordingElapsed, setRecordingElapsed] = useState(0);
   const [recordingNoticeAccepted, setRecordingNoticeAccepted] = useState(false);
   const [phoneBatch, setPhoneBatch] = useState<Outbound | null>(null);
   const [muted, setMuted] = useState(false);
@@ -78,6 +82,17 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
   const normalizedDestination = destination.trim().replace(/[\s().-]/g, '');
   const validDestination = /^\+?[1-9]\d{1,14}$/.test(normalizedDestination)
     ? normalizedDestination.startsWith('+') ? normalizedDestination : `+${normalizedDestination}` : '';
+
+  useEffect(() => {
+    if (phase !== 'live' || mode !== 'web' || recording !== 'platform' || recordingStartedAt === null) {
+      setRecordingElapsed(0);
+      return;
+    }
+    const update = () => setRecordingElapsed(Math.floor((Date.now() - recordingStartedAt) / 1000));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [phase, mode, recording, recordingStartedAt]);
 
   function updatePhoneBatch(batch: Outbound | null) {
     phoneBatchRef.current = batch;
@@ -191,12 +206,13 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
       const url = new URL(response.data.websocket_url);
       if (import.meta.env.DEV) { url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; url.host = location.host; }
       const session = new VoiceSession(
-        reason => { setPhase('idle'); setMuted(false); setMessage(reason || 'Session ended.'); },
+        reason => { setPhase('idle'); setMuted(false); setRecordingStartedAt(null); setMessage(reason || 'Session ended.'); },
         (speaker, levels) => { setWaveSpeaker(speaker); setWaveform(levels); },
       );
       liveSession.current = session;
       const connected = await session.start(url.toString(), response.data.runtime_ready_signal === true);
       if (generation !== startGeneration.current || !connected) return;
+      setRecordingStartedAt(recording === 'platform' ? Date.now() : null);
       setPhase('live'); notify('Voice session started.', 'success');
     } catch (error) {
       if (generation !== startGeneration.current) return;
@@ -227,7 +243,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
     }
     startGeneration.current++;
     liveSession.current?.stop(); liveSession.current = null;
-    setPhase('idle'); setMuted(false); setMessage('Session ended.');
+    setPhase('idle'); setMuted(false); setRecordingStartedAt(null); setMessage('Session ended.');
     setWaveSpeaker('you'); setWaveform(Array.from({ length: 32 }, () => 0.035));
     notify('Session ended.', 'info');
   }
@@ -244,7 +260,7 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
   return <Stack className="studio">
     <div className={`studio-wave-panel ${phase === 'live' && (mode !== 'phone' || phoneConnected) ? 'is-live' : phase === 'connecting' ? 'is-connecting' : 'is-idle'} ${mode === 'phone' && !phoneConnected ? 'is-phone-pending' : ''}`}>
       <div className="studio-wave-status"><span className={phase === 'live' && (mode !== 'phone' || phoneConnected) ? 'is-live' : ''} />{statusLabel}</div>
-      {showWaveform && <div className="studio-waveform" role="img" aria-label={phase === 'live'
+      {showWaveform && <div className="studio-waveform chatgpt-waveform" role="img" aria-label={phase === 'live'
         ? mode === 'phone' ? 'Phone call activity waveform' : `${waveSpeaker === 'agent' ? 'Agent' : muted ? 'Muted microphone' : 'Microphone'} audio waveform`
         : 'Audio waveform preview'}>
         {waveform.map((level, index) => <span key={index} style={{ height: `${Math.max(5, Math.round(level * 100))}%` }} />)}
@@ -272,15 +288,20 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
       </Button>
     </div> : <>
       <div className="studio-selected-mode"><Chip icon={mode === 'web' ? <Wifi size={15} /> : <Phone size={15} />}
-        label={mode === 'web' ? 'Browser' : 'Phone call'} size="small" /></div>
+        label={mode === 'web' ? 'Browser' : 'Phone call'} size="small" />
+        {mode === 'web' && phase === 'live' && recording === 'platform' && <div className="studio-recording-live" role="status" aria-label="Recording time">
+          <CircleDot size={15} /><span>{String(Math.floor(recordingElapsed / 60)).padStart(2, '0')}:{String(recordingElapsed % 60).padStart(2, '0')}</span>
+        </div>}
+      </div>
       {mode === 'phone' ? <>
         <TextField label="Number to call" type="tel" placeholder="+14155550123"
           value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
           error={!!destination && !validDestination}
           helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'} />
-        <TextField select label="Recording" value={recording}
-          onChange={event => { setRecording(event.target.value as 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
+        <TextField select label="Recording" value={recordingChoice}
+          onChange={event => { setRecordingChoice(event.target.value as 'default' | 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
           disabled={phase !== 'idle'} className="studio-recording-select">
+          <MenuItem value="default">Default · workspace setting ({recordingSettings.data?.mode === 'platform' ? 'on' : recordingSettings.isPending ? 'loading' : 'off'})</MenuItem>
           <MenuItem value="off">Off</MenuItem>
           <MenuItem value="platform">Platform recording</MenuItem>
         </TextField>
@@ -302,13 +323,14 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           disabled={endingCall || !phoneJob?.provider_call_id} onClick={() => void stop()}>
           {endingCall ? 'Ending call…' : 'End call'}
         </Button> : <Button variant="contained" startIcon={<Phone size={17} />} onClick={() => void start()}
-          disabled={readOnly || !canPhoneTest || !validDestination
+          disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default' || !canPhoneTest || !validDestination
             || (recording === 'platform' && !recordingNoticeAccepted)}>Start call</Button>}
         {phoneBatch && <Typography className="studio-progress-note" variant="body2">{message}</Typography>}
       </> : <>
-        <TextField select label="Recording" value={recording}
-          onChange={event => { setRecording(event.target.value as 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
+        <TextField select label="Recording" value={recordingChoice}
+          onChange={event => { setRecordingChoice(event.target.value as 'default' | 'off' | 'platform'); setRecordingNoticeAccepted(false); }}
           disabled={phase !== 'idle'} className="studio-recording-select">
+          <MenuItem value="default">Default · workspace setting ({recordingSettings.data?.mode === 'platform' ? 'on' : recordingSettings.isPending ? 'loading' : 'off'})</MenuItem>
           <MenuItem value="off">Off</MenuItem>
           <MenuItem value="platform">Platform recording</MenuItem>
         </TextField>
@@ -333,7 +355,8 @@ function VoiceStudio({ agent, readOnly = false }: { agent: AgentProfile; readOnl
           </Button>
         </div> : phase === 'connecting' ? <Button variant="outlined" onClick={() => void stop()}>Cancel</Button>
           : <Button variant="contained" startIcon={<Mic size={17} />} onClick={() => void start()}
-            disabled={readOnly || (recording === 'platform' && !recordingNoticeAccepted)}>
+            disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default'
+              || (recording === 'platform' && !recordingNoticeAccepted)}>
             Start
           </Button>}
       </>}
