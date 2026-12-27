@@ -63,12 +63,19 @@ class PlatformPricingStore:
                 );
                 CREATE TABLE IF NOT EXISTS platform_provider_rates (
                     category TEXT NOT NULL, provider_id TEXT NOT NULL, metric TEXT NOT NULL,
-                    provider_cost TEXT, customer_price TEXT, updated_at TEXT NOT NULL,
+                    provider_cost TEXT, customer_price TEXT,
+                    first_pulse_seconds INTEGER, incremental_pulse_seconds INTEGER,
+                    updated_at TEXT NOT NULL,
                     PRIMARY KEY(category, provider_id, metric)
                 );
                 INSERT INTO platform_pricing_meta (singleton, currency) VALUES (1, 'USD')
                 ON CONFLICT (singleton) DO NOTHING;
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(platform_provider_rates)")}
+            if "first_pulse_seconds" not in columns:
+                db.execute("ALTER TABLE platform_provider_rates ADD COLUMN first_pulse_seconds INTEGER")
+            if "incremental_pulse_seconds" not in columns:
+                db.execute("ALTER TABLE platform_provider_rates ADD COLUMN incremental_pulse_seconds INTEGER")
 
     def get(self) -> dict:
         with self._connection() as db:
@@ -83,6 +90,10 @@ class PlatformPricingStore:
                 entries.append({**provider, "metric": metric, "metric_label": metric_label,
                                 "provider_cost": row.get("provider_cost"),
                                 "customer_price": row.get("customer_price"),
+                                "first_pulse_seconds": (row.get("first_pulse_seconds") or 60)
+                                if category == "telephony" else None,
+                                "incremental_pulse_seconds": (row.get("incremental_pulse_seconds") or 60)
+                                if category == "telephony" else None,
                                 "updated_at": row.get("updated_at")})
         return {"currency": meta["currency"] if meta else "USD", "rates": entries}
 
@@ -94,7 +105,7 @@ class PlatformPricingStore:
                    for provider in provider_catalog() for metric, _ in METRICS[provider["category"]]}
         if len(rates) > len(allowed):
             raise ValueError("Too many provider rate entries")
-        normalized: list[tuple[str, str, str, str | None, str | None]] = []
+        normalized: list[tuple[str, str, str, str | None, str | None, int | None, int | None]] = []
         seen: set[tuple[str, str, str]] = set()
         for entry in rates:
             key = (entry.get("category"), entry.get("provider_id"), entry.get("metric"))
@@ -102,15 +113,25 @@ class PlatformPricingStore:
                 raise ValueError("Provider rate entries must match unique catalog items")
             cost = _amount(entry.get("provider_cost"))
             price = _amount(entry.get("customer_price"))
-            if cost is not None or price is not None:
-                normalized.append((*key, cost, price))
+            first = entry.get("first_pulse_seconds")
+            incremental = entry.get("incremental_pulse_seconds")
+            if key[0] == "telephony":
+                if first is None and incremental is None:
+                    first, incremental = 60, 60
+                if (type(first) is not int or type(incremental) is not int
+                        or not 1 <= first <= 3600 or not 1 <= incremental <= 3600):
+                    raise ValueError("Telephony first and incremental pulses must be integers from 1 to 3600 seconds")
+            else:
+                first = incremental = None
+            normalized.append((*key, cost, price, first, incremental))
             seen.add(key)
         updated_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         with self._connection() as db:
             db.execute("UPDATE platform_pricing_meta SET currency = ? WHERE singleton = 1", (currency,))
             db.execute("DELETE FROM platform_provider_rates")
             db.executemany("""INSERT INTO platform_provider_rates
-                (category, provider_id, metric, provider_cost, customer_price, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)""",
+                (category, provider_id, metric, provider_cost, customer_price,
+                 first_pulse_seconds, incremental_pulse_seconds, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 [(*entry, updated_at) for entry in normalized])
         return self.get()

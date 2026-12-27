@@ -93,6 +93,7 @@ export const removeWorkspaceMember = async (workspaceId: string, userId: string)
 
 export type PlatformPricingRate = { category: 'telephony' | 'stt' | 'tts' | 'llm'; provider_id: string;
   provider_label: string; metric: string; metric_label: string; provider_cost: string | null;
+  first_pulse_seconds: number | null; incremental_pulse_seconds: number | null;
   customer_price: string | null; updated_at: string | null };
 export type PlatformPricing = { currency: string; rates: PlatformPricingRate[] };
 export const getPlatformPricing = async () => (await api.get<PlatformPricing>('/platform-admin/pricing')).data;
@@ -217,6 +218,7 @@ export type Call = {
   direction: 'inbound' | 'outbound' | 'direct';
   state: string; outcome: string | null; answered_observed_at: string | null;
   duration_seconds: number | null; bill_duration_seconds: number | null;
+  carrier_chargeable?: boolean; platform_billable_seconds?: number | null;
   observed_media_span_ms: number | null; postcall_status: string | null;
   ai_usage?: AiUsage; ai_stage_cost?: number | null; ai_customer_price?: number | null;
   media_close_reason: string | null; recording: {

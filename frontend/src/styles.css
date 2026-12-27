@@ -1475,6 +1475,11 @@ html[data-theme="light"] ::selection { color: #fff; background: #7153cf; }
 .platform-price-input.MuiTextField-root { width: 132px; }
 .platform-price-input .MuiInputBase-root { min-height: 38px; font-size: 12px; }
 .platform-price-input input { padding: 8px 9px; }
+.platform-pulse-controls { display: flex; gap: 6px; margin-top: 8px; }
+.platform-pulse-input.MuiTextField-root { width: 82px; }
+.platform-pulse-input .MuiInputBase-root { min-height: 32px; font-size: 11px; }
+.platform-pulse-input .MuiInputBase-input { padding: 6px 7px; }
+.platform-pulse-input .MuiInputLabel-root { font-size: 10px; }
 .platform-pricing-loading { display: grid; min-height: 240px; flex: 1; place-items: center; color: var(--cv-muted); }
 @media (max-width: 760px) {
   .platform-pricing-toolbar { align-items: stretch; flex-direction: column; }

@@ -53,6 +53,7 @@ from .usage_pricing import UsagePricingStore
 from .usage_meter import UsageMeterStore
 from .credits import CreditFundingService, CreditLedgerStore
 from .platform_pricing import PlatformPricingStore
+from .telephony_billing import pulse_billable_seconds
 from .platform_capabilities import PlatformAgentCapabilitiesStore
 from .platform_models import PlatformModelCatalogStore
 from .platform_credentials import PlatformProviderCredentialStore, PROVIDER_CREDENTIAL_FIELDS
@@ -566,21 +567,33 @@ async def expire_unconnected_direct_sessions(state) -> None:
 
 
 async def charge_telephony_call(state, call: CallRecord) -> None:
-    if call.channel != "telephony" or not call.bill_duration_seconds or call.bill_duration_seconds <= 0:
+    if call.channel != "telephony":
+        return
+    binding = state.directory.numbers.get(call.number_id) if call.number_id else None
+    # Customer-owned carrier accounts bill their workspace directly. ChiefVoice
+    # only meters carrier credits for numbers on platform-owned accounts.
+    if binding is None or binding.account.owner_customer_id is not None:
         return
     direction = "outbound" if call.outbound_job_id else "inbound"
     metric = f"{direction}_minute"
     try:
         pricing = await asyncio.to_thread(state.platform_pricing.get)
+        provider_id = call.provider.split("@", 1)[0]
         rate = next((item for item in pricing["rates"]
-                     if item["category"] == "telephony" and item["provider_id"] == call.provider
+                     if item["category"] == "telephony" and item["provider_id"] == provider_id
                      and item["metric"] == metric), None)
-        if rate and rate.get("customer_price") is not None:
+        duration = call.duration_seconds if call.duration_seconds is not None else call.bill_duration_seconds
+        billable_seconds = pulse_billable_seconds(
+            duration,
+            rate.get("first_pulse_seconds") if rate else None,
+            rate.get("incremental_pulse_seconds") if rate else None,
+        )
+        if rate and rate.get("customer_price") is not None and billable_seconds:
             await asyncio.to_thread(state.credit_ledger.charge_usage, call.customer_id, [{
                 "event_id": f"call:{call.session_id}:telephony",
                 "category": "telephony", "provider_id": call.provider,
                 "model_id": call.provider, "metric": metric,
-                "quantity": call.bill_duration_seconds / 60,
+                "quantity": billable_seconds / 60,
                 "customer_rate": rate["customer_price"], "currency": pricing["currency"],
             }])
     except Exception as exc:
@@ -2467,6 +2480,8 @@ class PlatformProviderRateBody(BaseModel):
     metric: str = Field(min_length=1, max_length=80)
     provider_cost: str | None = Field(default=None, max_length=50)
     customer_price: str | None = Field(default=None, max_length=50)
+    first_pulse_seconds: int | None = Field(default=None, ge=1, le=3600)
+    incremental_pulse_seconds: int | None = Field(default=None, ge=1, le=3600)
 
 
 class PlatformPricingBody(BaseModel):
@@ -3359,6 +3374,25 @@ async def customer_calls(customer_id: str, request: Request,
             items = await asyncio.gather(*(load_detail(record) for record in records))
         else:
             items = [call_list_item(record) for record in records]
+        pricing = await asyncio.to_thread(request.app.state.platform_pricing.get)
+        rate_by_provider_metric = {
+            (rate["provider_id"], rate["metric"]): rate
+            for rate in pricing["rates"] if rate["category"] == "telephony"
+        }
+        for record, item in zip(records, items):
+            binding = request.app.state.directory.numbers.get(record.number_id) if record.number_id else None
+            platform_managed = bool(
+                record.channel == "telephony" and binding and binding.account.owner_customer_id is None
+            )
+            direction_name = "outbound" if record.outbound_job_id else "inbound"
+            pulse_rate = rate_by_provider_metric.get((record.provider.split("@", 1)[0], f"{direction_name}_minute"))
+            duration = record.duration_seconds if record.duration_seconds is not None else record.bill_duration_seconds
+            item["carrier_chargeable"] = platform_managed
+            item["platform_billable_seconds"] = pulse_billable_seconds(
+                duration,
+                pulse_rate.get("first_pulse_seconds") if pulse_rate else None,
+                pulse_rate.get("incremental_pulse_seconds") if pulse_rate else None,
+            ) if platform_managed else None
         return paged_collection("calls", items, total, limit, offset)
 
     return await cached_read(

@@ -11,7 +11,7 @@ import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 
 const currencies = ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'JPY'];
-type Draft = { provider_cost: string; customer_price: string };
+type Draft = { provider_cost: string; customer_price: string; first_pulse_seconds: string; incremental_pulse_seconds: string };
 
 export default function PlatformPricingPage() {
   const notify = useToast();
@@ -26,6 +26,8 @@ export default function PlatformPricingPage() {
     setCurrency(pricing.data.currency);
     setDrafts(Object.fromEntries(pricing.data.rates.map(rate => [rateKey(rate), {
       provider_cost: rate.provider_cost || '', customer_price: rate.customer_price || '',
+      first_pulse_seconds: String(rate.first_pulse_seconds ?? 60),
+      incremental_pulse_seconds: String(rate.incremental_pulse_seconds ?? 60),
     }])));
   }, [pricing.data]);
 
@@ -36,17 +38,24 @@ export default function PlatformPricingPage() {
   const configuredCount = useMemo(() => Object.values(drafts).filter(row => row.provider_cost || row.customer_price).length, [drafts]);
   const hasUnsavedChanges = useMemo(() => currency !== (pricing.data?.currency || 'USD') || rows.some(rate => {
     const draft = drafts[rateKey(rate)];
-    return draft && (draft.provider_cost !== (rate.provider_cost || '') || draft.customer_price !== (rate.customer_price || ''));
+    return draft && (draft.provider_cost !== (rate.provider_cost || '') || draft.customer_price !== (rate.customer_price || '')
+      || draft.first_pulse_seconds !== String(rate.first_pulse_seconds ?? 60)
+      || draft.incremental_pulse_seconds !== String(rate.incremental_pulse_seconds ?? 60));
   }), [rows, drafts, currency, pricing.data?.currency]);
   const save = useMutation({ mutationFn: async () => savePlatformPricing({ currency,
-    rates: rows.map(rate => ({ ...rate, ...drafts[rateKey(rate)] })) }),
+    rates: rows.map(rate => {
+      const draft = drafts[rateKey(rate)];
+      return { ...rate, provider_cost: draft.provider_cost, customer_price: draft.customer_price,
+        first_pulse_seconds: rate.category === 'telephony' ? Number(draft.first_pulse_seconds) : null,
+        incremental_pulse_seconds: rate.category === 'telephony' ? Number(draft.incremental_pulse_seconds) : null };
+    }) }),
     onSuccess: result => { void client.setQueryData(['platform-pricing'], result); notify('Platform prices saved.', 'success'); },
     onError: error => notify(errorMessage(error), 'error'),
   });
   function update(rate: PlatformPricingRate, field: keyof Draft, value: string) {
     const key = rateKey(rate);
     setDrafts(current => {
-      const draft = current[key] || { provider_cost: '', customer_price: '' };
+      const draft = current[key] || { provider_cost: '', customer_price: '', first_pulse_seconds: '60', incremental_pulse_seconds: '60' };
       return { ...current, [key]: { ...draft, [field]: value } };
     });
   }
@@ -68,7 +77,7 @@ export default function PlatformPricingPage() {
     <Paper className="platform-pricing-panel" elevation={0}>
       <div className="platform-pricing-panel-heading">
         <div><Typography component="h2">Provider rates</Typography>
-          <Typography variant="body2" color="text.secondary">Platform-wide rates by provider and usage unit.</Typography></div>
+          <Typography variant="body2" color="text.secondary">Platform-wide rates by provider and usage unit. Carrier pulse rounding applies only to ChiefVoice-managed numbers.</Typography></div>
         <span>{configuredCount} / {rows.length} configured</span>
       </div>
       {pricing.isPending ? <TableLoadingSkeleton columns={6} rows={7} label="Loading provider rates" /> : <>
@@ -81,14 +90,21 @@ export default function PlatformPricingPage() {
             { id: 'customer-price', label: `Customer price (${currency})`, width: 190, minWidth: 130 },
             { id: 'price-difference', label: 'Price difference', width: 150, minWidth: 110 },
           ]}><tbody>{visibleRows.map(rate => {
-              const draft = drafts[rateKey(rate)] || { provider_cost: '', customer_price: '' };
+              const draft = drafts[rateKey(rate)] || { provider_cost: '', customer_price: '', first_pulse_seconds: '60', incremental_pulse_seconds: '60' };
               const cost = Number(draft.provider_cost); const price = Number(draft.customer_price);
               const spread = draft.provider_cost !== '' && draft.customer_price !== '' && Number.isFinite(cost) && Number.isFinite(price)
                 ? `${(price - cost >= 0 ? '+' : '')}${(price - cost).toFixed(4)} ${currency}` : '—';
               return <tr key={rateKey(rate)}>
                 <td><span className="platform-service-label">{serviceName(rate.category)}</span></td>
                 <td><strong>{rate.provider_label}</strong></td>
-                <td>{rate.metric_label}</td>
+                <td><span>{rate.metric_label}</span>{rate.category === 'telephony' && <div className="platform-pulse-controls">
+                  <TextField className="platform-pulse-input" label="First pulse (s)" size="small" type="number"
+                    inputProps={{ min: 1, max: 3600, step: 1 }} value={draft.first_pulse_seconds}
+                    onChange={event => update(rate, 'first_pulse_seconds', event.target.value)} />
+                  <TextField className="platform-pulse-input" label="Next pulse (s)" size="small" type="number"
+                    inputProps={{ min: 1, max: 3600, step: 1 }} value={draft.incremental_pulse_seconds}
+                    onChange={event => update(rate, 'incremental_pulse_seconds', event.target.value)} />
+                </div>}</td>
                 <td><TextField className="platform-price-input" size="small" type="number" inputProps={{ min: 0, step: 'any', 'aria-label': `${rate.provider_label} provider cost per ${rate.metric_label}` }}
                   value={draft.provider_cost} onChange={event => update(rate, 'provider_cost', event.target.value)} placeholder="Not set" /></td>
                 <td><TextField className="platform-price-input" size="small" type="number" inputProps={{ min: 0, step: 'any', 'aria-label': `${rate.provider_label} customer price per ${rate.metric_label}` }}
@@ -102,7 +118,7 @@ export default function PlatformPricingPage() {
           onPageChange={(_, nextPage) => setPage(nextPage)}
           onRowsPerPageChange={event => { setLimit(Number(event.target.value)); setPage(0); }} />
       </>}
-      <div className="platform-pricing-note">Leave an amount blank when that provider has not supplied a rate. Phone-number rates remain under workspace Usage.</div>
+      <div className="platform-pricing-note">Set the first and next pulse in seconds (for example 60 / 60 or 60 / 6). Customer-owned carrier accounts are never charged carrier credits.</div>
     </Paper>
   </div>;
 }

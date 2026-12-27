@@ -83,12 +83,14 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
     notify('Usage rates saved.', 'success'); }, onError: error => notify(errorMessage(error), 'error') });
   const rateByNumber = new Map((pricing.data?.rates || []).map(rate => [rate.number_id, rate]));
   function costFor(call: Call): number | null {
-    if (call.channel !== 'telephony' || !call.number_id || call.bill_duration_seconds == null) return null;
+    if (call.channel !== 'telephony' || call.carrier_chargeable === false || !call.number_id) return null;
+    const billedSeconds = call.platform_billable_seconds ?? call.bill_duration_seconds;
+    if (billedSeconds == null) return null;
     const rate = rateByNumber.get(call.number_id);
     const amount = call.direction === 'outbound' ? rate?.outbound_per_minute : rate?.inbound_per_minute;
     if (amount == null) return null;
     const parsed = Number(amount);
-    return Number.isFinite(parsed) ? parsed * call.bill_duration_seconds / 60 : null;
+    return Number.isFinite(parsed) ? parsed * billedSeconds / 60 : null;
   }
   const callEstimates = calls.map(call => ({ call, cost: costFor(call) }));
   const visibleTablePage = Math.floor(offset / limit);
@@ -189,9 +191,12 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
             <td>{startedAt(call.answered_observed_at)}</td>
             <td>{duration(call.duration_seconds ?? (call.observed_media_span_ms == null
               ? null : Math.round(call.observed_media_span_ms / 1000)))}</td>
-            <td>{duration(call.bill_duration_seconds ?? (call.channel === 'telephony' || call.observed_media_span_ms == null
-              ? null : Math.round(call.observed_media_span_ms / 1000)))}</td>
-            <td>{costLabel(cost)}</td>
+            <td>{duration(call.channel === 'telephony'
+              ? (call.carrier_chargeable === false ? null : call.platform_billable_seconds ?? call.bill_duration_seconds)
+              : (call.bill_duration_seconds ?? (call.observed_media_span_ms == null ? null : Math.round(call.observed_media_span_ms / 1000))))}</td>
+            <td>{call.channel === 'telephony' && call.carrier_chargeable === false
+              ? <span title="This carrier account is customer-owned. ChiefVoice credits only cover agent usage.">Not charged</span>
+              : costLabel(cost)}</td>
             <td title={usageHint(call.ai_usage)}>{call.ai_stage_cost != null
               ? moneyIn(call.ai_stage_cost, call.ai_usage?.currency)
               : call.ai_usage?.usage_missing ? <span className="usage-not-metered">Usage missing</span>
