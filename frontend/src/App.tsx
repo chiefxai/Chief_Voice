@@ -860,7 +860,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     window.location.reload();
   }, onError: e => notify(errorMessage(e), 'error') });
   const live = useLiveCalls();
-  const calls = useQuery({ queryKey: ['calls-summary'], queryFn: () => getCalls(), refetchInterval: 30000,
+  const calls = useQuery({ queryKey: ['calls-summary'], queryFn: () => getCalls(),
     enabled: (page === 'Overview' && featureEnabled('overview')) ||
       (page === 'Inbound' && featureEnabled('inbound')) || (page === 'Outbound' && featureEnabled('outbound')) });
   const usageCalls = useQuery({ queryKey: ['usage-calls-page', usageLimit, usageOffset],
@@ -877,7 +877,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   const selectedCallId = openedCallId || routeCallId;
   const selectedCallQuery = useQuery({ queryKey: ['call-detail', selectedCallId],
     queryFn: () => getCall(selectedCallId!), enabled: Boolean(selectedCallId), staleTime: 15_000 });
-  const capacity = useQuery({ queryKey: ['capacity'], queryFn: getCapacity, refetchInterval: 15000,
+  const capacity = useQuery({ queryKey: ['capacity'], queryFn: getCapacity,
     enabled: ['overview', 'phone_numbers', 'agents', 'websocket', 'inbound', 'outbound'].some(featureEnabled) });
   const recording = useQuery({ queryKey: ['recording'], queryFn: getRecording,
     enabled: ['phone_numbers', 'agents'].some(featureEnabled) });
