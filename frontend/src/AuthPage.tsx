@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
-import { Alert, Button, Paper, Stack, TextField, Typography } from '@mui/material';
-import { AudioLines } from 'lucide-react';
+import { Alert, Button, IconButton, InputAdornment, Paper, Stack, TextField, Typography } from '@mui/material';
+import { AudioLines, Eye, EyeOff } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { errorMessage, login, register } from './api';
 import { recordUiAction } from './telemetry';
@@ -18,6 +18,10 @@ export default function AuthPage() {
   const [email, setEmail] = useState('');
   const [workspace, setWorkspace] = useState('My workspace');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const passwordsMatch = !creating || (confirmPassword.length > 0 && password === confirmPassword);
   const mutation = useMutation({
     mutationFn: () => creating ? register(name, email, password, workspace) : login(email, password),
     onSuccess: async session => {
@@ -40,14 +44,27 @@ export default function AuthPage() {
       {creating && <><TextField label="Your name" autoComplete="name" required value={name} onChange={e => setName(e.target.value)} />
         <TextField label="Workspace name" required value={workspace} onChange={e => setWorkspace(e.target.value)} /></>}
       <TextField label="Email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} />
-      <TextField label="Password" type="password" autoComplete={creating ? 'new-password' : 'current-password'} required
-        inputProps={{ minLength: creating ? 12 : 1, maxLength: 128 }} value={password} onChange={e => setPassword(e.target.value)} />
+      <TextField label="Password" type={showPassword ? 'text' : 'password'} autoComplete={creating ? 'new-password' : 'current-password'} required
+        inputProps={{ minLength: creating ? 12 : 1, maxLength: 128 }} value={password} onChange={e => setPassword(e.target.value)}
+        slotProps={{ input: { endAdornment: <InputAdornment position="end"><IconButton type="button" className="auth-password-toggle"
+          aria-label={showPassword ? 'Hide password' : 'Show password'} edge="end" onClick={() => setShowPassword(value => !value)}>
+          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+        </IconButton></InputAdornment> } }} />
+      {creating && <TextField label="Confirm password" type={showConfirmPassword ? 'text' : 'password'} autoComplete="new-password" required
+        inputProps={{ minLength: 12, maxLength: 128 }} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)}
+        error={confirmPassword.length > 0 && password !== confirmPassword}
+        helperText={confirmPassword.length > 0 && password !== confirmPassword ? 'Passwords do not match.' : undefined}
+        slotProps={{ input: { endAdornment: <InputAdornment position="end"><IconButton type="button" className="auth-password-toggle"
+          aria-label={showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'} edge="end"
+          onClick={() => setShowConfirmPassword(value => !value)}>
+          {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+        </IconButton></InputAdornment> } }} />}
       {creating && <Typography className="auth-hint" variant="caption">Use 12 or more characters. You’ll be the owner of this workspace.</Typography>}
       {mutation.isError && <Alert severity="error">{errorMessage(mutation.error)}</Alert>}
-      <Button type="submit" variant="contained" size="large" disabled={mutation.isPending}>
+      <Button type="submit" variant="contained" size="large" disabled={mutation.isPending || !passwordsMatch}>
         {mutation.isPending ? <LoadingState label={creating ? 'Creating account…' : 'Signing in…'} variant="compact" className="app-loading-button" /> : creating ? 'Create account' : 'Sign in'}
       </Button>
-      <Button type="button" onClick={() => { recordUiAction('auth', 'switch_form'); setCreating(value => !value); mutation.reset(); }}>
+      <Button type="button" onClick={() => { recordUiAction('auth', 'switch_form'); setCreating(value => !value); setConfirmPassword(''); setShowPassword(false); setShowConfirmPassword(false); mutation.reset(); }}>
         {creating ? 'Already have an account? Sign in' : 'Create an account'}
       </Button>
     </Stack></form>

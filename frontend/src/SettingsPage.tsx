@@ -30,8 +30,6 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
   });
 
   return <div className="workspace-settings-page">
-    <div className="page-heading"><div><div className="eyebrow">WORKSPACE</div><h1>Settings</h1>
-      <p>Manage API access and the default recording behavior for new calls.</p></div></div>
     {settings.isPending ? <LoadingState label="Loading workspace settings…" variant="section" />
       : settings.isError ? <Alert severity="error">Could not load settings. {errorMessage(settings.error)}</Alert>
         : <Stack spacing={2.5}>

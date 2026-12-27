@@ -2924,6 +2924,39 @@ html[data-theme="light"] .call-detail-panel.MuiPaper-root {
   .call-detail-drawer-content { padding: 18px 16px 24px; }
   .call-detail-resize-handle { display: none; }
 }
+
+/* Keep secondary workspace surfaces on the page canvas. */
+.agent-card.MuiPaper-root { background: transparent !important; }
+.form-grid > .outbound-form-panel.MuiPaper-root,
+.form-grid > .outbound-status-panel.MuiPaper-root { background: transparent !important; }
+.websocket-create-page {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.websocket-create-page-heading { margin-bottom: 22px; }
+.websocket-create-form { max-width: 760px; }
+.websocket-create-header-actions { display: flex; align-items: center; gap: 10px; }
+.websocket-create-back.MuiButton-root { min-width: 0; color: var(--cv-muted); }
+.sidebar-profile:hover,
+.sidebar-profile[aria-expanded="true"] {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+html[data-theme="light"] .sidebar-profile:hover,
+html[data-theme="light"] .sidebar-profile[aria-expanded="true"] {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+@media (max-width: 600px) {
+  .websocket-create-header-actions { gap: 4px; }
+  .websocket-create-back.MuiButton-root { padding-inline: 7px; }
+}
 .call-recording-player-wrap { display: grid; width: min(100%, 680px); gap: 9px; margin-top: 14px; }
 .call-recording-player { display: block; width: 100%; height: 42px; }
 .call-transcript-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -3102,4 +3135,44 @@ html[data-theme="light"] .app-shell > main.main > header.topbar {
 @media (max-width: 520px) {
   .agent-detail-header-actions .MuiButton-root { width: 34px; height: 34px; min-width: 34px; padding: 0; overflow: hidden; font-size: 0; }
   .agent-detail-header-actions .MuiButton-startIcon { margin: 0; }
+}
+
+/* Auth pages adapt their spacing to available viewport width and height. */
+.auth-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  padding: clamp(16px, 4vw, 48px);
+  overflow-y: auto;
+}
+.auth-card {
+  box-sizing: border-box;
+  width: min(100%, 480px);
+  padding: clamp(22px, 4vw, 36px);
+}
+.auth-card form, .auth-card form .MuiStack-root { width: 100%; }
+.auth-card .MuiTextField-root { min-width: 0; }
+.auth-password-toggle.MuiIconButton-root { width: 36px; height: 36px; color: var(--cv-muted); }
+.auth-password-toggle.MuiIconButton-root:hover { color: var(--cv-violet); background: color-mix(in srgb, var(--cv-violet) 10%, transparent); }
+@media (max-width: 900px) {
+  .auth-screen { padding: 28px; }
+  .auth-card { width: min(100%, 500px); }
+}
+@media (max-width: 600px) {
+  .auth-screen { place-items: center; padding: 16px; }
+  .auth-card { width: min(100%, 480px); padding: 24px 20px; border-radius: 18px !important; }
+  .auth-heading { gap: 11px; margin: 27px 0 21px; }
+  .auth-heading h1 { font-size: clamp(22px, 6vw, 26px); }
+  .auth-brand { font-size: 19px; }
+  .auth-card form .MuiStack-root { gap: 14px; }
+}
+@media (max-width: 380px) {
+  .auth-screen { padding: 10px; }
+  .auth-card { padding: 21px 16px; }
+  .auth-heading .auth-icon { width: 36px; height: 36px; flex-basis: 36px; }
+  .auth-heading p { font-size: 13px; }
+}
+@media (max-height: 640px) {
+  .auth-screen { align-items: start; padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: 16px; }
+  .auth-heading { margin-top: 22px; }
 }

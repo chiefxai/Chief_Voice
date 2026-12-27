@@ -666,7 +666,7 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
     onError: e => { setError(errorMessage(e)); notify(errorMessage(e), 'error'); } });
   const refresh = useMutation({ mutationFn: async () => (await api.get<Outbound>(customerPath + '/outbound/' + batch?.batch_id)).data,
     onSuccess: setBatch, onError: e => { setError(errorMessage(e)); notify(errorMessage(e), 'error'); } });
-  return <div className="form-grid"><Paper className="panel form-panel" elevation={0}>
+  return <div className="form-grid"><Paper className="panel form-panel outbound-form-panel" elevation={0}>
     <div className="eyebrow">Telephony</div><h3>Outbound calls</h3>
     <Stack spacing={2.2} sx={{ mt: 3 }}>
       <div className="outbound-call-types" role="group" aria-label="Outbound call type">
@@ -714,7 +714,7 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
         onClick={() => submit.mutate()}>{submit.isPending ? <LoadingState label="Submitting…" variant="compact" className="app-loading-button" /> : callType === 'single' ? 'Place call' : `Start bulk call · ${callDestinations.length}`}</Button>
       {error && <Alert severity="error">{error}</Alert>}
     </Stack></Paper>
-    <Paper className="panel form-panel" elevation={0}><div className="eyebrow">Dispatch</div><h3>{callType === 'single' ? 'Call status' : 'Bulk batch status'}</h3>
+    <Paper className="panel form-panel outbound-status-panel" elevation={0}><div className="eyebrow">Dispatch</div><h3>{callType === 'single' ? 'Call status' : 'Bulk batch status'}</h3>
       {batch ? <><Typography variant="body2" sx={{ my: 2, overflowWrap: 'anywhere' }}>{batch.batch_id}</Typography>
         <Status value={batch.status} />{batch.jobs.map(j => <div className="job-row" key={j.job_id}><span>{j.destination}</span><Status value={j.status} /></div>)}
         <Button sx={{ mt: 2 }} onClick={() => refresh.mutate()} startIcon={<RefreshCw size={15} />}>Refresh status</Button></>
@@ -986,6 +986,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
         startIcon={<Plus size={16} />} onClick={() => routerNavigate(`${pagePaths.WebSocket}/new`)}>
         <span>Add connection</span>
       </Button>}
+      {canWrite && page === 'WebSocket' && websocketCreateMode && <div id="websocket-create-header-actions" className="websocket-create-header-actions" />}
       {canWrite && page === 'Phone numbers' && <Button className="phone-number-header-add" variant="contained" size="small" aria-label="Add connection"
         startIcon={<Plus size={16} />} onClick={() => setPhoneNumberCreateRequest(request => request + 1)}>
         <span>Add connection</span>

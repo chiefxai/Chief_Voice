@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Portal, Stack, TextField, Typography } from '@mui/material';
 import { ArrowLeft, Eye, Radio, ShieldCheck, Trash2, Wifi } from 'lucide-react';
 import { api, customerPath, errorMessage, getProviderProfiles, ProviderProfile } from './api';
 import { useToast } from './ToastProvider';
@@ -84,11 +84,17 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
     if (!canWrite) return <Alert severity="warning" action={<Button onClick={() => navigate('/websocket')}>Back to WebSocket</Button>}>
       You don’t have permission to create WebSocket connections in this workspace.
     </Alert>;
-    return <Paper className="panel form-panel websocket-create-page" elevation={0}>
-      <div className="websocket-create-page-heading">
-        <Button className="agent-back-link" startIcon={<ArrowLeft size={16} />} onClick={() => navigate('/websocket')}>
-          Back to WebSocket
+    return <>
+      <Portal container={() => document.getElementById('websocket-create-header-actions')}>
+        <Button className="websocket-create-back" startIcon={<ArrowLeft size={16} />} onClick={() => navigate('/websocket')}>
+          WebSocket
         </Button>
+        <Button variant="contained" disabled={!label.trim() || create.isPending} onClick={() => create.mutate()}>
+          {create.isPending ? <LoadingState label="Adding…" variant="compact" className="app-loading-button" /> : 'Add connection'}
+        </Button>
+      </Portal>
+      <div className="websocket-create-page">
+      <div className="websocket-create-page-heading">
         <div className="eyebrow">Connection setup</div>
         <Typography component="h2" variant="h4">Add WebSocket connection</Typography>
         <Typography variant="body2" color="text.secondary">
@@ -111,13 +117,8 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
           helperText="One IPv4 or IPv6 address/CIDR range per line." />
         {create.isError && <Alert severity="error">{errorMessage(create.error)}</Alert>}
       </Stack>
-      <div className="websocket-create-page-actions">
-        <Button disabled={create.isPending} onClick={() => navigate('/websocket')}>Cancel</Button>
-        <Button variant="contained" disabled={!label.trim() || create.isPending} onClick={() => create.mutate()}>
-          {create.isPending ? <LoadingState label="Adding…" variant="compact" className="app-loading-button" /> : 'Add connection'}
-        </Button>
       </div>
-    </Paper>;
+    </>;
   }
 
   return <div className="resource-page websocket-page">
