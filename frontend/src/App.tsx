@@ -9,10 +9,10 @@ import {
   Activity, AudioLines, Check, ChevronDown, ChevronRight,
   BookOpen, Cable, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
   CircleDollarSign, Filter, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, Waves, Wifi, X,
-  Settings2,
+  Settings2, Trash2,
 } from 'lucide-react';
 import {
-  api, AgentProfile, Call, customer, customerPath, errorMessage, getAgents, getCall, getCalls, getCallsPage, getCapacity, getWorkspaces, type PageInfo,
+  api, AgentProfile, Call, customer, customerPath, deleteWorkspace, errorMessage, getAgents, getCall, getCalls, getCallsPage, getCapacity, getWorkspaces, type PageInfo,
   getFeatureFlags, getRecording, getWorkspaceCredits, Outbound, Route, WorkspaceCredits,
 } from './api';
 import { useLiveCalls } from './useLiveCalls';
@@ -96,14 +96,28 @@ function SidebarLogo({ collapsed, interactive, onToggle }: {
 }
 function WorkspaceSwitcher({ compact = false, sidebar = false }: { compact?: boolean; sidebar?: boolean }) {
   const notify = useToast();
+  const queryClient = useQueryClient();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [creating, setCreating] = useState(false);
+  const [deletingWorkspace, setDeletingWorkspace] = useState<{ id: string; label: string } | null>(null);
   const [name, setName] = useState('');
   const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: getWorkspaces });
   const current = workspaces.data?.find(w => w.id === customer);
   const create = useMutation({
     mutationFn: async () => (await api.post<{ id: string; label: string }>('/workspaces', { label: name.trim() })).data,
     onSuccess: workspace => { setCreating(false); switchWorkspace(workspace.id); },
+    onError: e => notify(errorMessage(e), 'error'),
+  });
+  const remove = useMutation({
+    mutationFn: (workspaceId: string) => deleteWorkspace(workspaceId),
+    onSuccess: (_result, workspaceId) => {
+      const remaining = workspaces.data?.filter(w => w.id !== workspaceId) || [];
+      setDeletingWorkspace(null);
+      void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+      void queryClient.invalidateQueries({ queryKey: ['auth-session'] });
+      notify('Workspace deleted', 'success');
+      if (workspaceId === customer && remaining[0]) switchWorkspace(remaining[0].id);
+    },
     onError: e => notify(errorMessage(e), 'error'),
   });
   return <>
@@ -122,6 +136,11 @@ function WorkspaceSwitcher({ compact = false, sidebar = false }: { compact?: boo
       {workspaces.data?.map(w => <MenuItem key={w.id} selected={w.id === customer}
         onClick={() => { setAnchor(null); switchWorkspace(w.id); }}>
         <span style={{ flex: 1 }}>{w.label}</span>{w.id === customer && <Check size={16} />}
+        {w.role === 'owner' && w.deletable && <Tooltip title={`Delete ${w.label}`}>
+          <IconButton size="small" aria-label={`Delete ${w.label}`} onClick={event => {
+            event.stopPropagation(); setAnchor(null); remove.reset(); setDeletingWorkspace({ id: w.id, label: w.label });
+          }} sx={{ ml: 1 }}><Trash2 size={16} /></IconButton>
+        </Tooltip>}
       </MenuItem>)}
       <Divider />
       <MenuItem onClick={() => { setAnchor(null); setName(''); create.reset(); setCreating(true); }}>
@@ -139,6 +158,21 @@ function WorkspaceSwitcher({ compact = false, sidebar = false }: { compact?: boo
         <Button variant="contained" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
           {create.isPending ? <LoadingState label="Creating workspace…" variant="compact" className="app-loading-button" /> : 'Create'}
         </Button></DialogActions>
+    </Dialog>
+    <Dialog open={!!deletingWorkspace} onClose={remove.isPending ? undefined : () => setDeletingWorkspace(null)} fullWidth maxWidth="xs">
+      <DialogTitle>Delete workspace?</DialogTitle>
+      <DialogContent>
+        <Typography>
+          Delete <strong>{deletingWorkspace?.label}</strong>? All workspace members will lose access, and its saved setup and API keys will be removed. Historical calls and usage records are retained.
+        </Typography>
+        {remove.isError && <Alert severity="error" sx={{ mt: 2 }}>{errorMessage(remove.error)}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setDeletingWorkspace(null)} disabled={remove.isPending}>Cancel</Button>
+        <Button color="error" variant="contained" disabled={remove.isPending} onClick={() => deletingWorkspace && remove.mutate(deletingWorkspace.id)}>
+          {remove.isPending ? <LoadingState label="Deleting workspace…" variant="compact" className="app-loading-button" /> : 'Delete workspace'}
+        </Button>
+      </DialogActions>
     </Dialog>
   </>;
 }

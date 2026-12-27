@@ -1457,6 +1457,7 @@ async def list_workspaces(request: Request, limit: int = Query(DEFAULT_PAGE_LIMI
         items, total = await asyncio.to_thread(
             request.app.state.workspace_access.memberships_page, session["user"]["id"], limit, offset,
         )
+        items = [{**item, "deletable": bool(item.get("deletable"))} for item in items]
         return paged_collection("workspaces", items, total, limit, offset)
     stored = await asyncio.to_thread(request.app.state.workspace_store.list)
     labels = {w["id"]: w["label"] for w in stored}
@@ -1492,6 +1493,30 @@ async def create_workspace(body: WorkspaceBody, request: Request) -> dict:
         workspace = await asyncio.to_thread(request.app.state.workspace_store.create, label)
     request.app.state.directory.customers[workspace["id"]] = Customer(workspace["id"], "unlimited")
     return workspace
+
+
+@app.delete("/workspaces/{customer_id}")
+async def delete_workspace(customer_id: str, request: Request) -> dict:
+    session = current_session(request)
+    access: WorkspaceAccessStore = request.app.state.workspace_access
+    role = await asyncio.to_thread(access.role_for, session["user"]["id"], customer_id)
+    if role != "owner":
+        raise HTTPException(403, "Only the workspace owner can delete this workspace")
+    memberships = await asyncio.to_thread(access.memberships, session["user"]["id"])
+    if len(memberships) <= 1:
+        raise HTTPException(409, "Create or join another workspace before deleting your last workspace")
+    deleted = await asyncio.to_thread(access.delete_workspace, customer_id)
+    if not deleted:
+        raise HTTPException(404, "Workspace unavailable")
+    state = request.app.state
+    async with state.directory_lock:
+        if customer_id not in state.deployment_directory.customers:
+            state.directory.customers.pop(customer_id, None)
+            state.directory.accounts = {key: account for key, account in state.directory.accounts.items()
+                                        if account.owner_customer_id != customer_id}
+            state.directory.numbers = {key: binding for key, binding in state.directory.numbers.items()
+                                       if binding.customer.customer_id != customer_id}
+    return {"deleted": True, "workspace_id": customer_id}
 
 
 @app.websocket("/customers/{customer_id}/events")

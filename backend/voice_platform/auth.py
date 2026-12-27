@@ -39,6 +39,7 @@ class WorkspaceAccessStore(Protocol):
     def create_workspace(self, user_id: str, label: str) -> dict: ...
     def memberships(self, user_id: str) -> list[dict]: ...
     def memberships_page(self, user_id: str, limit: int, offset: int) -> tuple[list[dict], int]: ...
+    def delete_workspace(self, workspace_id: str) -> bool: ...
     def role_for(self, user_id: str, workspace_id: str) -> Role | None: ...
     def members(self, workspace_id: str) -> list[dict]: ...
     def credit_account_for_workspace(self, workspace_id: str) -> str | None: ...
@@ -217,11 +218,40 @@ class SQLiteWorkspaceAccessStore:
     def memberships_page(self, user_id: str, limit: int, offset: int) -> tuple[list[dict], int]:
         with closing(self._connection()) as db:
             total = int(db.execute("SELECT COUNT(*) FROM workspace_memberships WHERE user_id = ?", (user_id,)).fetchone()[0])
-            rows = db.execute("""SELECT m.workspace_id AS id, COALESCE(w.label, m.workspace_id) AS label, m.role
+            rows = db.execute("""SELECT m.workspace_id AS id, COALESCE(w.label, m.workspace_id) AS label, m.role,
+                    CASE WHEN w.id IS NULL THEN 0 ELSE 1 END AS deletable
                 FROM workspace_memberships m LEFT JOIN console_workspaces w ON w.id = m.workspace_id
                 WHERE m.user_id = ? ORDER BY COALESCE(w.label, m.workspace_id), m.workspace_id LIMIT ? OFFSET ?""",
                               (user_id, limit, offset)).fetchall()
         return [dict(row) for row in rows], total
+
+    def delete_workspace(self, workspace_id: str) -> bool:
+        """Remove a console workspace, memberships, keys, and its saved configuration."""
+        with closing(self._connection()) as db, db:
+            if db.execute("SELECT 1 FROM console_workspaces WHERE id = ?", (workspace_id,)).fetchone() is None:
+                return False
+            profile_ids = [row[0] for row in db.execute(
+                "SELECT id FROM provider_profiles WHERE customer_id = ?", (workspace_id,))]
+            if profile_ids:
+                placeholders = ",".join("?" for _ in profile_ids)
+                db.execute(f"DELETE FROM provider_profile_credentials WHERE profile_id IN ({placeholders})", profile_ids)
+            batch_ids = [row[0] for row in db.execute(
+                "SELECT batch_id FROM outbound_batches WHERE customer_id = ?", (workspace_id,))]
+            if batch_ids:
+                placeholders = ",".join("?" for _ in batch_ids)
+                db.execute(f"DELETE FROM outbound_jobs WHERE batch_id IN ({placeholders})", batch_ids)
+                db.execute(f"DELETE FROM outbound_batches WHERE batch_id IN ({placeholders})", batch_ids)
+            # Historical calls and usage remain available for audit/retention. Remove workspace setup.
+            for table in (
+                "workspace_api_keys", "workspace_memberships", "provider_profiles", "number_settings",
+                "agent_profiles", "mcp_servers", "knowledge_sources", "knowledge_bases",
+                "postcall_configs", "usage_pricing", "telephony_usage_rates", "customer_recording_settings",
+            ):
+                columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                key = "workspace_id" if table in {"workspace_api_keys", "workspace_memberships"} else "customer_id"
+                if key in columns:
+                    db.execute(f"DELETE FROM {table} WHERE {key} = ?", (workspace_id,))
+            return db.execute("DELETE FROM console_workspaces WHERE id = ?", (workspace_id,)).rowcount > 0
 
     def role_for(self, user_id: str, workspace_id: str) -> Role | None:
         with closing(self._connection()) as db:

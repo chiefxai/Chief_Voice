@@ -65,7 +65,7 @@ api.interceptors.response.use(response => {
 
 export const customerPath = `/customers/${encodeURIComponent(customer)}`;
 export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'viewer';
-export type Workspace = { id: string; label: string; role?: WorkspaceRole };
+export type Workspace = { id: string; label: string; role?: WorkspaceRole; deletable?: boolean };
 export type AuthSession = { user: { id: string; email: string; display_name: string; created_at: string };
   workspaces: Workspace[]; workspace_pagination?: PageInfo; expires_at?: string; is_super_admin: boolean };
 export const getAuthSession = async () => (await api.get<AuthSession>('/auth/me')).data;
@@ -80,6 +80,8 @@ export const getWorkspacesPage = async (limit = 100, offset = 0) => {
   return { items: data.workspaces, pagination: data.pagination } satisfies PageResult<Workspace>;
 };
 export const getWorkspaces = async () => (await getWorkspacesPage()).items;
+export const deleteWorkspace = async (workspaceId: string) =>
+  (await api.delete<{ deleted: boolean; workspace_id: string }>(`/workspaces/${encodeURIComponent(workspaceId)}`)).data;
 export type WorkspaceMember = AuthSession['user'] & { role: WorkspaceRole };
 export type WorkspaceMembers = { members: WorkspaceMember[]; current_user_id: string; current_role: WorkspaceRole; pagination: PageInfo };
 export const getWorkspaceMembers = async (workspaceId: string, limit = 100, offset = 0) =>
