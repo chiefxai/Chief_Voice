@@ -392,10 +392,27 @@ class CallStore:
             return [CallRecord(**dict(row)) for row in rows]
 
     def active_capacity_session_ids(self) -> set[str]:
-        """Return answered calls that have not observed a hangup."""
+        """Return sessions that can still use a live media runtime."""
         with self._connection() as db:
             rows = db.execute(
-                "SELECT session_id FROM calls WHERE answered_observed_at IS NOT NULL AND hangup_observed_at IS NULL"
+                """SELECT session_id FROM calls
+                   WHERE answered_observed_at IS NOT NULL AND hangup_observed_at IS NULL
+                     AND admission_rejected_reason IS NULL AND media_closed_at IS NULL
+                     AND (stream_id IS NOT NULL OR julianday(answered_observed_at) >= julianday('now', '-2 minutes'))"""
+            )
+            return {str(row["session_id"]) for row in rows}
+
+    def stale_capacity_session_ids(self) -> set[str]:
+        """Return persisted call leases that can no longer own runtime capacity."""
+        with self._connection() as db:
+            rows = db.execute(
+                """SELECT session_id FROM calls
+                   WHERE hangup_observed_at IS NOT NULL OR admission_rejected_reason IS NOT NULL
+                      OR media_closed_at IS NOT NULL
+                      OR (answered_observed_at IS NOT NULL AND stream_id IS NULL
+                          AND julianday(answered_observed_at) < julianday('now', '-2 minutes'))
+                   ORDER BY COALESCE(media_closed_at, hangup_observed_at, answered_observed_at) DESC
+                   LIMIT 1000"""
             )
             return {str(row["session_id"]) for row in rows}
 

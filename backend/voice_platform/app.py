@@ -362,9 +362,7 @@ async def lifespan(app: FastAPI):
             await finish_postcall_session(app.state, record.customer_id, record.session_id, "server_restarted")
             await capacity_call(app.state.capacity, "release", record.session_id)
             log_event("direct_session_recovered_after_restart", session_id=record.session_id)
-    reconciled = await capacity_call(
-        app.state.capacity, "reconcile_active", await asyncio.to_thread(store.active_capacity_session_ids),
-    )
+    reconciled = await reconcile_capacity_sessions(app.state.capacity, store)
     if reconciled:
         log_event("stale_capacity_reservations_reconciled", count=reconciled, phase="startup")
     workers = []
@@ -400,12 +398,19 @@ async def reserve_with_capacity_reconciliation(capacity, store, session_id: str,
     blocked = await capacity_call(capacity, "reserve", session_id, route, **options)
     if blocked is None:
         return None
-    active_ids = await asyncio.to_thread(store.active_capacity_session_ids)
-    released = await capacity_call(capacity, "reconcile_active", active_ids)
+    released = await reconcile_capacity_sessions(capacity, store)
     if released:
         log_event("stale_capacity_reservations_reconciled", count=released)
         return await capacity_call(capacity, "reserve", session_id, route, **options)
     return blocked
+
+
+async def reconcile_capacity_sessions(capacity, store) -> int:
+    active_ids, stale_ids = await asyncio.gather(
+        asyncio.to_thread(store.active_capacity_session_ids),
+        asyncio.to_thread(store.stale_capacity_session_ids),
+    )
+    return await capacity_call(capacity, "reconcile_active", active_ids, stale_ids)
 
 
 async def refresh_directory(state) -> Directory:

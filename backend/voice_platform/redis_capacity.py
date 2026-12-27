@@ -195,11 +195,13 @@ return 1
 _RECONCILE_ACTIVE = r"""
 local active = {}
 for _, id in ipairs(cjson.decode(ARGV[1])) do active[id] = true end
+local stale = {}
+for _, id in ipairs(cjson.decode(ARGV[2])) do stale[id] = true end
 local removed = 0
 local rows = redis.call('HGETALL', KEYS[1])
 for i = 1, #rows, 2 do
   local item = cjson.decode(rows[i + 1])
-  if item.active and not active[rows[i]] then
+  if stale[rows[i]] or (item.active and not active[rows[i]]) then
     redis.call('HDEL', KEYS[1], rows[i])
     removed = removed + 1
   end
@@ -341,14 +343,17 @@ class RedisCallCapacity:
             raise ValueError("Recovered call conflicts with its existing capacity route")
 
     def media_closed(self, session_id: str) -> None:
-        self.redis.eval(_CHANGE_ACTIVE, 1, self.key, session_id, "0")
+        # The media runtime is gone, so don't wait indefinitely for a carrier
+        # hangup webhook to release its runtime slot.
+        self.release(session_id)
 
     def release(self, session_id: str, *, pending_only: bool = False) -> None:
         self.redis.eval(_RELEASE, 1, self.key, session_id, "1" if pending_only else "0")
 
-    def reconcile_active(self, active_session_ids: set[str]) -> int:
+    def reconcile_active(self, active_session_ids: set[str], stale_session_ids: set[str] | None = None) -> int:
         return int(self.redis.eval(_RECONCILE_ACTIVE, 1, self.key,
-                                   json.dumps(sorted(active_session_ids), separators=(",", ":"))))
+                                   json.dumps(sorted(active_session_ids), separators=(",", ":")),
+                                   json.dumps(sorted(stale_session_ids or set()), separators=(",", ":"))))
 
     def status(self, route: CallRoute) -> dict:
         definitions = self._definitions(route, self.platform_limit, self.runtime_limits)

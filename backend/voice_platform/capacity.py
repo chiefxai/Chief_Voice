@@ -174,19 +174,23 @@ class CallCapacity:
         self.reservations.setdefault(reservation_id, Reservation(route, None))
 
     def media_closed(self, session_id: str) -> None:
-        reservation = self.reservations.get(session_id)
-        if reservation:
-            reservation.active = False
+        # A closed media bridge cannot use runtime capacity. Keeping an
+        # inactive, non-expiring reservation would consume a slot forever if
+        # the carrier hangup callback never arrives.
+        self.reservations.pop(session_id, None)
 
     def release(self, session_id: str, *, pending_only: bool = False) -> None:
         reservation = self.reservations.get(session_id)
         if reservation is not None and (not pending_only or not reservation.active):
             del self.reservations[session_id]
 
-    def reconcile_active(self, active_session_ids: set[str]) -> int:
+    def reconcile_active(self, active_session_ids: set[str], stale_session_ids: set[str] | None = None) -> int:
         """Drop active leases for sessions that the durable call store says ended."""
         stale = [session_id for session_id, item in self.reservations.items()
                  if item.active and session_id not in active_session_ids]
+        stale.extend(session_id for session_id in (stale_session_ids or set())
+                     if session_id in self.reservations)
+        stale = list(set(stale))
         for session_id in stale:
             del self.reservations[session_id]
         return len(stale)
