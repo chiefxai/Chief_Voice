@@ -43,11 +43,11 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
   return <div className="workspace-settings-page">
     {settings.isPending ? <LoadingState label="Loading workspace settings…" variant="section" />
       : settings.isError ? <Alert severity="error">Could not load settings. {errorMessage(settings.error)}</Alert>
-        : <Stack spacing={2.5}>
+        : <Stack spacing={1.5}>
           <Paper className="panel settings-card" elevation={0}>
             <div className="settings-card-heading"><div className="settings-card-icon"><KeyRound size={19} /></div>
               <div><Typography variant="h6">API keys</Typography>
-                <Typography variant="body2" color="text.secondary">Use a key as a bearer token when calling the workspace API. The secret is shown only once.</Typography></div>
+                <Typography variant="body2" color="text.secondary">Create and manage workspace API access.</Typography></div>
             </div>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} className="settings-api-key-create">
               <TextField size="small" label="Key name" value={keyName} disabled={!canManage || createKey.isPending}
@@ -79,18 +79,12 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
 
           <Paper className="panel settings-card" elevation={0}>
             <Typography variant="h6">Default call recording</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>
-              Choose whether new calls are recorded by ChiefVoice. This does not change recording settings on existing calls.
-            </Typography>
             <FormControlLabel className="settings-recording-toggle" control={<Switch checked={settings.data.platform_recording_enabled}
               disabled={!canManage || saveRecording.isPending} onChange={event => saveRecording.mutate(event.target.checked)} />}
-              label={<span><strong>Platform recording enabled by default</strong><small>Store call audio in the workspace recording bucket.</small></span>} />
+              label={<span><strong>Platform recording</strong><small>Enabled by default for new calls</small></span>} />
             {saveRecording.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecording.error)}</Alert>}
             <div className="settings-test-mode">
               <Typography variant="h6">Default live test</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>
-                Choose which test mode opens when you play an agent.
-              </Typography>
               <Stack direction="row" spacing={1} className="settings-test-mode-toggle">
                 <Button variant={settings.data.default_test_mode === 'web' ? 'contained' : 'outlined'}
                   disabled={!canManage || saveDefaultTestMode.isPending}
@@ -105,13 +99,10 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
 
           <Paper className="panel settings-card" elevation={0}>
             <Typography variant="h6">Recording notice</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>
-              Choose whether the platform announces recording to the caller when a recorded phone call connects.
-            </Typography>
             <FormControlLabel className="settings-recording-toggle" control={<Switch checked={settings.data.recording_notice_enabled}
               disabled={!canManage || saveRecordingNotice.isPending}
               onChange={event => saveRecordingNotice.mutate(event.target.checked)} />}
-              label={<span><strong>Announce recording to the caller</strong><small>When off, the platform does not play a recording notice.</small></span>} />
+              label={<span><strong>Recording notice</strong><small>Announce recording to phone callers</small></span>} />
             {saveRecordingNotice.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecordingNotice.error)}</Alert>}
           </Paper>
           {!canManage && <Alert severity="info">Only workspace owners and admins can change these settings.</Alert>}

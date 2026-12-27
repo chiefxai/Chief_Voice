@@ -527,7 +527,7 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
     { label: 'Avg. call duration', value: duration(avg), note: 'Reported call durations' },
     { label: 'Recording mode', value: recording ? (recording === 'provider' ? 'Provider' : recording[0].toUpperCase() + recording.slice(1)) : '—', note: 'Telephony default' },
   ];
-  return <>
+  return <div className="overview-page">
     {connected && !runtimeEnabled && <Alert severity="warning" sx={{ mb: 2 }}>
       Live browser and phone sessions are disabled because this environment has no hosted speech runtime. Configure a reachable WebSocket runtime and set its call capacity above zero to enable agent testing.
     </Alert>}
@@ -556,7 +556,7 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
         <Button size="small" onClick={() => navigate('Call history')}>View all <ChevronRight size={16} /></Button></div>
       <CallTable calls={calls} onSelect={select} loading={loading} />
     </Paper><CapacityPanel routes={routes} runtimeEnabled={runtimeEnabled} /></div>
-  </>;
+  </div>;
 }
 
 type OutboundCallType = 'single' | 'bulk';

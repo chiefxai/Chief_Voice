@@ -854,7 +854,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               event.preventDefault(); navigate(`/agents/${encodeURIComponent(agent.id)}`);
             }
           }}
-          aria-label={`${agent.name} agent card. Press Enter to open configuration. Speech recognition ${providerName(agent.stt_provider)}, ${agent.stt_model}. Language model ${providerName(agent.llm_provider)}, ${agent.llm_model}.`}>
+          aria-label={`${agent.name} agent card. Press Enter to open configuration. Voice ${displayVoiceName(agent)}.`}>
           <div className="agent-card-head"><span className="setting-icon"><AudioLines size={19} /></span><div className="setting-main">
             <strong>{agent.name}</strong><small>Voice agent</small></div>
             {canWrite && <IconButton className="agent-card-test" size="small" aria-label={`Test ${agent.name}`}
@@ -862,20 +862,10 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
             <Chip className={`agent-post-call-chip ${agent.post_call_enabled ? 'is-enabled' : ''}`} size="small"
               label={agent.post_call_enabled ? 'Post-call on' : 'Post-call off'} />
           </div>
-          <div className="agent-card-pipeline" aria-label="Speech and language models">
-            <div title={`${providerName(agent.stt_provider)} · ${agent.stt_model}`}>
-              <small>Speech recognition · STT</small><strong>{stageModelLabel(agent.stt_provider, agent.stt_model)}</strong>
-              <span>{providerName(agent.stt_provider)}</span>
-            </div>
-            <div title={`${providerName(agent.llm_provider)} · ${agent.llm_model}`}>
-              <small>Language model · LLM</small><strong>{stageModelLabel(agent.llm_provider, agent.llm_model)}</strong>
-              <span>{providerName(agent.llm_provider)}</span>
-            </div>
-            <div className="agent-card-tts" title={`${providerName(agent.tts_provider)} · ${agent.tts_model} · ${displayVoiceName(agent)}`}>
-              <span className="agent-card-tts-mark"><Volume2 size={15} /></span>
-              <div><small>Voice · {providerName(agent.tts_provider)}</small><strong>{displayVoiceName(agent)}</strong></div>
-              <span className="agent-card-tts-model">{stageModelLabel(agent.tts_provider, agent.tts_model)}</span>
-            </div>
+          <div className="agent-card-voice" title={`${providerName(agent.tts_provider)} · ${agent.tts_model}`}>
+            <span className="agent-card-voice-icon"><Volume2 size={15} /></span>
+            <span><small>Voice</small><strong>{displayVoiceName(agent)}</strong></span>
+            <span className="agent-card-voice-provider">{providerName(agent.tts_provider)}</span>
           </div>
           {agent.post_call_enabled && <div className="agent-card-postcall" title={`${providerName(agent.post_call_provider)} · ${agent.post_call_model || 'Provider default'}`}>
             <small>Post-call analysis · {providerName(agent.post_call_provider)}</small>
