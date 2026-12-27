@@ -59,7 +59,7 @@ const groups: { title: string; items: { name: Page; icon: typeof Activity }[] }[
   { title: '', items: [{ name: 'Overview', icon: LayoutDashboard }] },
   { title: 'Calls', items: [
     { name: 'Call history', icon: List }, { name: 'Inbound', icon: PhoneIncoming },
-    { name: 'Outbound', icon: PhoneCall }, { name: 'Usage', icon: Activity },
+    { name: 'Outbound', icon: PhoneCall },
   ] },
   { title: 'Agent setup', items: [
     { name: 'Agents', icon: AudioLines }, { name: 'Workflows', icon: GitBranch }, { name: 'Knowledge base', icon: BookOpen },
@@ -68,7 +68,9 @@ const groups: { title: string; items: { name: Page; icon: typeof Activity }[] }[
   { title: 'Deploy', items: [
     { name: 'Phone numbers', icon: Phone }, { name: 'WebSocket', icon: Wifi },
   ] },
-  { title: 'Workspace', items: [{ name: 'Settings', icon: Settings2 }] },
+  { title: 'Workspace', items: [
+    { name: 'Usage', icon: Activity }, { name: 'Settings', icon: Settings2 },
+  ] },
 ];
 const featureForPage: Partial<Record<Page, string>> = {
   Overview: 'overview', 'Call history': 'call_history', Usage: 'usage', Inbound: 'inbound', Outbound: 'outbound',
