@@ -8,6 +8,7 @@ import {
   Activity, AudioLines, Check, ChevronDown, ChevronRight,
   BookOpen, Cable, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
   CircleDollarSign, Filter, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, Waves, Wifi, X,
+  Settings2,
 } from 'lucide-react';
 import {
   api, AgentProfile, Call, customer, customerPath, errorMessage, getAgents, getCall, getCalls, getCallsPage, getCapacity, getWorkspaces, type PageInfo,
@@ -33,17 +34,18 @@ import AgentsPage from './AgentsPage';
 import { useColorMode } from './ColorModeProvider';
 import AuthPage from './AuthPage';
 import WorkspaceTeamDialog from './WorkspaceTeamDialog';
+import SettingsPage from './SettingsPage';
 import { PermissionsProvider, usePermissions } from './Permissions';
 import { AuthSession, getAuthSession, logout, WorkspaceRole } from './api';
 import { recordUiAction } from './telemetry';
 import { Navigate, Route as RouterRoute, Routes, useLocation, useNavigate } from 'react-router-dom';
 
-type Page = 'Overview' | 'Call history' | 'Usage' | 'Inbound' | 'Outbound' | 'WebSocket' | 'Agents' | 'Workflows' | 'Phone numbers' | 'Knowledge base' | 'MCP servers' | 'Platform pricing' | 'Feature flags';
+type Page = 'Overview' | 'Call history' | 'Usage' | 'Inbound' | 'Outbound' | 'WebSocket' | 'Agents' | 'Workflows' | 'Phone numbers' | 'Knowledge base' | 'MCP servers' | 'Settings' | 'Platform pricing' | 'Feature flags';
 type Destination = Page | 'Voice studio';
 const pagePaths: Record<Page, string> = {
   Overview: '/overview', 'Call history': '/calls', Usage: '/usage', Inbound: '/inbound', Outbound: '/outbound',
   WebSocket: '/websocket', Agents: '/agents', Workflows: '/workflows', 'Phone numbers': '/phone-numbers',
-  'Knowledge base': '/knowledge-base', 'MCP servers': '/mcp-servers', 'Platform pricing': '/platform/pricing',
+  'Knowledge base': '/knowledge-base', 'MCP servers': '/mcp-servers', Settings: '/settings', 'Platform pricing': '/platform/pricing',
   'Feature flags': '/platform/features',
 };
 const pageForPath = (path: string): Page | undefined =>
@@ -64,6 +66,7 @@ const groups: { title: string; items: { name: Page; icon: typeof Activity }[] }[
   { title: 'Deploy', items: [
     { name: 'Phone numbers', icon: Phone }, { name: 'WebSocket', icon: Wifi },
   ] },
+  { title: 'Workspace', items: [{ name: 'Settings', icon: Settings2 }] },
 ];
 const featureForPage: Partial<Record<Page, string>> = {
   Overview: 'overview', 'Call history': 'call_history', Usage: 'usage', Inbound: 'inbound', Outbound: 'outbound',
@@ -729,6 +732,13 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
     catch { return `${aiCurrency} ${value.toFixed(4)}`; }
   };
   const transcript = useQuery({ queryKey: ['transcript', call.session_id], queryFn: async () => (await api.get(path + '/transcript')).data });
+  const [showAllTranscript, setShowAllTranscript] = useState(false);
+  useEffect(() => setShowAllTranscript(false), [call.session_id]);
+  const transcriptEntries = transcript.data?.entries ?? [];
+  const transcriptPreviewLimit = 5;
+  const visibleTranscriptEntries = showAllTranscript
+    ? transcriptEntries
+    : transcriptEntries.slice(0, transcriptPreviewLimit);
   const analysis = useQuery({ queryKey: ['analysis', call.session_id], queryFn: async () => (await api.get(path + '/postcall')).data,
     refetchInterval: query => ['waiting', 'queued', 'running'].includes(query.state.data?.status) ? 5000 : false });
   return <Paper className="panel form-panel call-detail-panel" elevation={0}><div className="panel-heading"><div><div className="eyebrow">SESSION DETAIL</div><h3>{call.session_id.slice(0, 12)}</h3></div>
@@ -766,10 +776,15 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
       <AudioWavePlayer src={path + '/recording'} />
     </div>}
     <Divider sx={{ my: 3 }} />
-    <Typography fontWeight={700}>Transcript</Typography>
+    <div className="call-transcript-heading">
+      <Typography fontWeight={700}>Transcript</Typography>
+      {transcriptEntries.length > transcriptPreviewLimit && <Button size="small" onClick={() => setShowAllTranscript(value => !value)}>
+        {showAllTranscript ? 'Show less' : `Show more · ${transcriptEntries.length - transcriptPreviewLimit}`}
+      </Button>}
+    </div>
     {transcript.isPending ? <LoadingState label="Loading transcript…" variant="inline" /> : transcript.isError ? <Typography color="text.secondary">Transcript unavailable.</Typography>
-      : transcript.data.entries?.length ? transcript.data.entries.map((e: { speaker: string; text: string }, i: number) =>
-        <div className="transcript-line" key={i}><strong>{e.speaker}</strong><span>{e.text}</span></div>)
+      : transcriptEntries.length ? visibleTranscriptEntries.map((e: { event_id?: string; speaker: string; text: string }, i: number) =>
+        <div className="transcript-line" key={e.event_id || i}><strong>{e.speaker}</strong><span>{e.text}</span></div>)
         : <Typography variant="body2" color="text.secondary">No final transcript entries.</Typography>}
     <Divider sx={{ my: 3 }} /><Typography fontWeight={700}>Post-call analysis</Typography>
     {analysis.isPending ? <LoadingState label="Loading analysis…" variant="inline" /> : analysis.isError
@@ -807,6 +822,9 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   const [teamOpen, setTeamOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [profileMenuAnchor, setProfileMenuAnchor] = useState<HTMLElement | null>(null);
+  const [openedCallId, setOpenedCallId] = useState<string | null>(null);
+  const [callDetailWidth, setCallDetailWidth] = useState(720);
+  const callDetailResizing = useRef(false);
   const [callChannelFilter, setCallChannelFilter] = useState('all');
   const [callStatusFilter, setCallStatusFilter] = useState('all');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -832,12 +850,13 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       (page === 'Inbound' && featureEnabled('inbound')) || (page === 'Outbound' && featureEnabled('outbound')) });
   const historyCalls = useQuery({ queryKey: ['call-history-page', historyLimit, historyOffset],
     queryFn: () => getCallsPage(historyLimit, historyOffset), refetchInterval: 30000,
-    enabled: page === 'Call history' && !location.pathname.startsWith(`${pagePaths['Call history']}/`) });
+    enabled: page === 'Call history' });
   const inboundHistoryCalls = useQuery({ queryKey: ['inbound-call-history-page', inboundLimit, inboundOffset],
     queryFn: () => getCallsPage(inboundLimit, inboundOffset, 'inbound'), refetchInterval: 30000,
     enabled: page === 'Inbound' && featureEnabled('inbound') });
-  const selectedCallId = location.pathname.startsWith(`${pagePaths['Call history']}/`)
+  const routeCallId = location.pathname.startsWith(`${pagePaths['Call history']}/`)
     ? decodeURIComponent(location.pathname.slice(pagePaths['Call history'].length + 1)) : null;
+  const selectedCallId = openedCallId || routeCallId;
   const selectedCallQuery = useQuery({ queryKey: ['call-detail', selectedCallId],
     queryFn: () => getCall(selectedCallId!), enabled: Boolean(selectedCallId), staleTime: 15_000 });
   const capacity = useQuery({ queryKey: ['capacity'], queryFn: getCapacity, refetchInterval: 15000,
@@ -851,15 +870,36 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   useEffect(() => {
     setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all');
   }, [page]);
+  useEffect(() => {
+    const onPointerMove = (event: PointerEvent) => {
+      if (!callDetailResizing.current) return;
+      const width = Math.max(420, Math.min(window.innerWidth - 16, window.innerWidth - event.clientX));
+      setCallDetailWidth(width);
+    };
+    const onPointerUp = () => { callDetailResizing.current = false; };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, []);
   function navigate(p: Destination) {
     recordUiAction('app', p === 'Voice studio' ? 'navigate_voice_studio' : `navigate_${p.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`);
     const nextPage: Page = p === 'Voice studio' ? 'Agents' : p;
+    setOpenedCallId(null);
     routerNavigate(pagePaths[nextPage]);
     setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all'); setMenuOpen(false);
   }
   function select(c: Call) {
-    routerNavigate(`${pagePaths['Call history']}/${encodeURIComponent(c.session_id)}`);
+    setOpenedCallId(c.session_id);
     setMenuOpen(false);
+  }
+  function closeCallDetail() {
+    setOpenedCallId(null);
+    if (routeCallId) routerNavigate(pagePaths['Call history']);
   }
   const connected = capacity.isSuccess;
   function filterCallRows(rows: Call[]) {
@@ -973,14 +1013,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
         : <Overview calls={calls.data || []} routes={capacity.data?.routes || []} connected={connected}
           recording={recording.data?.mode} runtimeEnabled={capacity.data?.live_runtime?.enabled ?? true}
           navigate={navigate} select={select} />)}
-      {page === 'Call history' && (selectedCallId ? selectedCallQuery.isPending
-        ? <LoadingState label="Loading call…" variant="page" />
-        : selectedCallQuery.isError || !selectedCallQuery.data
-          ? <Alert severity="warning" action={<Button onClick={() => routerNavigate(pagePaths['Call history'])}>Back to calls</Button>}>
-            This call is unavailable.
-          </Alert>
-          : <CallDetail key={selectedCallQuery.data.session_id} call={selectedCallQuery.data}
-            close={() => routerNavigate(pagePaths['Call history'])} /> :
+      {page === 'Call history' && (
         <div className="call-list-layout"><Paper className="panel call-list-panel table-panel" elevation={0}>
           <CallListToolbar eyebrow="Session log" title="Call history" search={filter} onSearch={setFilter}
             channel={callChannelFilter} onChannelChange={setCallChannelFilter} status={callStatusFilter}
@@ -1023,7 +1056,6 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       {page === 'WebSocket' && <WebSocketPage pageMode={websocketCreateMode ? 'create' : 'list'} />}
       {page === 'Agents' && <AgentsPage agentId={selectedAgentId} pageMode={agentPageMode} />}
       {page === 'Workflows' && <Paper className="panel workflow-placeholder" elevation={0}>
-        <div className="panel-heading"><div><div className="eyebrow">Agent setup</div><h3>Workflows</h3></div></div>
         <Empty title="No workflows configured" text="Workflow creation and execution are not connected yet." />
       </Paper>}
       {page === 'Phone numbers' && <PhoneNumbersPage routes={capacity.data?.routes || []} createRequest={canWrite ? phoneNumberCreateRequest : 0}
@@ -1032,9 +1064,29 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
         onCreateHandled={() => setKnowledgeCreateRequest(0)} />}
       {page === 'MCP servers' && <MCPServersPage createRequest={canWrite ? mcpCreateRequest : 0}
         onCreateHandled={() => setMcpCreateRequest(0)} />}
+      {page === 'Settings' && <SettingsPage key={customer} workspaceId={customer} canManage={canManageMembers} />}
       {page === 'Platform pricing' && session.is_super_admin && <PlatformPricingPage />}
       {page === 'Feature flags' && session.is_super_admin && <FeatureFlagsPage />}
     </div></main>
+    <Drawer anchor="right" open={Boolean(selectedCallId)} onClose={closeCallDetail}
+      slotProps={{ paper: { className: 'call-detail-drawer-paper', style: { width: Math.min(callDetailWidth, window.innerWidth) } } }}>
+      <div className="call-detail-drawer-shell">
+        <div className="call-detail-resize-handle" role="separator" aria-label="Resize call details panel"
+          aria-orientation="vertical" aria-valuemin={420} aria-valuemax={Math.max(420, window.innerWidth - 16)}
+          aria-valuenow={Math.round(callDetailWidth)} tabIndex={0}
+          onPointerDown={event => { event.preventDefault(); callDetailResizing.current = true; }}
+          onKeyDown={event => {
+            if (event.key === 'ArrowLeft') setCallDetailWidth(width => Math.max(420, width - 40));
+            if (event.key === 'ArrowRight') setCallDetailWidth(width => Math.min(window.innerWidth - 16, width + 40));
+          }} />
+        <div className="call-detail-drawer-content">
+          {selectedCallQuery.isPending ? <LoadingState label="Loading call…" variant="page" />
+            : selectedCallQuery.isError || !selectedCallQuery.data
+              ? <Alert severity="warning" action={<Button onClick={closeCallDetail}>Close</Button>}>This call is unavailable.</Alert>
+              : <CallDetail key={selectedCallQuery.data.session_id} call={selectedCallQuery.data} close={closeCallDetail} />}
+        </div>
+      </div>
+    </Drawer>
     <CopilotDrawer open={featureEnabled('copilot') && copilotOpen} page={page} onClose={() => setCopilotOpen(false)} onNavigate={navigate} />
     <WorkspaceTeamDialog open={teamOpen} onClose={() => setTeamOpen(false)} workspaceId={customer} />
   </div>;

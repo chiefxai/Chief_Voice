@@ -1087,10 +1087,16 @@ def _require_customer(customer_id: str, request: Request | WebSocket) -> None:
     credentials = [settings.operator_token]
     if customer.token:
         credentials.append(customer.token)
-    if not any(hmac.compare_digest(supplied, f"Bearer {token}".encode()) for token in credentials):
-        raise HTTPException(401)
-    # Legacy bearer credentials are privileged service credentials, not browser sessions.
-    request.state.workspace_role = "owner"
+    if any(hmac.compare_digest(supplied, f"Bearer {token}".encode()) for token in credentials):
+        # Legacy deployment credentials are privileged service credentials, not browser sessions.
+        request.state.workspace_role = "owner"
+        return
+    authorization = request.headers.get("authorization", "")
+    scheme, _, bearer = authorization.partition(" ")
+    if scheme.lower() == "bearer" and request.app.state.workspace_access.api_key_valid(customer_id, bearer.strip()):
+        request.state.workspace_role = "admin"
+        return
+    raise HTTPException(401)
 
 
 AUTH_COOKIE = "chiefvoice_session"
@@ -1993,6 +1999,62 @@ async def update_telephony_number(customer_id: str, number_id: str, body: Number
 
 class RecordingConfigBody(BaseModel):
     mode: str
+
+
+class WorkspaceRecordingSettingBody(BaseModel):
+    platform_recording_enabled: bool
+
+
+class WorkspaceApiKeyBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+def require_workspace_manager(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    session = current_session(request)
+    role = request.app.state.workspace_access.role_for(session["user"]["id"], customer_id)
+    if role not in {"owner", "admin"}:
+        raise HTTPException(403, "Only workspace owners and admins can manage settings")
+    return session
+
+
+@app.get("/customers/{customer_id}/settings")
+async def get_workspace_settings(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    state = request.app.state
+    mode = await asyncio.to_thread(state.store.get_customer_recording_mode, customer_id)
+    if mode is None:
+        mode = state.directory.customers[customer_id].recording_mode or state.settings.recording_mode
+    api_keys = await asyncio.to_thread(state.workspace_access.list_api_keys, customer_id)
+    return {"platform_recording_enabled": mode == "platform", "api_keys": api_keys}
+
+
+@app.put("/customers/{customer_id}/settings/recording")
+async def update_workspace_recording_setting(customer_id: str, body: WorkspaceRecordingSettingBody,
+                                             request: Request) -> dict:
+    require_workspace_manager(customer_id, request)
+    mode = "platform" if body.platform_recording_enabled else "off"
+    await asyncio.to_thread(request.app.state.store.set_customer_recording_mode, customer_id, mode)
+    return {"platform_recording_enabled": body.platform_recording_enabled, "mode": mode}
+
+
+@app.post("/customers/{customer_id}/api-keys", status_code=201)
+async def create_workspace_api_key(customer_id: str, body: WorkspaceApiKeyBody, request: Request) -> dict:
+    require_workspace_manager(customer_id, request)
+    try:
+        key = await asyncio.to_thread(request.app.state.workspace_access.create_api_key, customer_id, body.name)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"api_key": {k: v for k, v in key.items() if k != "key"}, "key": key["key"]}
+
+
+@app.delete("/customers/{customer_id}/api-keys/{key_id}")
+async def revoke_workspace_api_key(customer_id: str, key_id: str, request: Request) -> dict:
+    require_workspace_manager(customer_id, request)
+    revoked = await asyncio.to_thread(request.app.state.workspace_access.revoke_api_key, customer_id, key_id)
+    if not revoked:
+        raise HTTPException(404, "API key unavailable")
+    return {"revoked": True, "id": key_id}
 
 
 @app.put("/customers/{customer_id}/recording-config")

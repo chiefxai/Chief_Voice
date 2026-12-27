@@ -355,6 +355,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
   const providerProfiles = useQuery({ queryKey: ['provider-profiles'], queryFn: getProviderProfiles });
   const [editing, setEditing] = useState<AgentProfile | null | false>(false);
+  const [agentHeaderSlot, setAgentHeaderSlot] = useState<HTMLElement | null>(null);
   const [form, setForm] = useState<AgentDraft>(blankAgent());
   const [criteriaText, setCriteriaText] = useState('');
   const [schemaText, setSchemaText] = useState('');
@@ -724,13 +725,18 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
 
   const agentHeaderActions = selectedAgent && canWrite && pageMode === 'detail'
     ? <div className="agent-detail-page-actions">
+      <IconButton aria-label="Back to agents" title="Back to agents" onClick={() => navigate('/agents')}>
+        <ArrowLeft size={18} />
+      </IconButton>
       <Button size="small" aria-label="Test agent" startIcon={<Mic size={15} />} onClick={() => setActiveStudio(selectedAgent)}>Test agent</Button>
       <Button size="small" variant="contained" aria-label="Configure agent" startIcon={<Pencil size={15} />}
         onClick={() => navigate(`/agents/${encodeURIComponent(selectedAgent.id)}/edit`)}>Configure agent</Button>
       <IconButton color="error" aria-label={`Delete ${selectedAgent.name}`} title="Delete agent"
         onClick={() => setRemove(selectedAgent)}><Trash2 size={17} /></IconButton>
     </div> : null;
-  const agentHeaderSlot = typeof document === 'undefined' ? null : document.getElementById('agent-detail-header-actions');
+  useEffect(() => {
+    setAgentHeaderSlot(typeof document === 'undefined' ? null : document.getElementById('agent-detail-header-actions'));
+  }, [agentId, pageMode]);
 
   return <>
     {agentHeaderActions && agentHeaderSlot && createPortal(agentHeaderActions, agentHeaderSlot)}
@@ -740,10 +746,6 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         : agentId ? selectedAgent ? <Paper className="panel agent-detail-page" elevation={0}>
           <div className="agent-detail-page-heading">
             <div>
-              <Button className="agent-back-link" startIcon={<ArrowLeft size={16} />} onClick={() => navigate('/agents')}>
-                All agents
-              </Button>
-              <div className="agent-detail-kicker"><AudioLines size={14} /><span>Agent configuration</span></div>
               <Typography component="h2" variant="h4">{selectedAgent.name}</Typography>
               <Typography className="agent-detail-description" variant="body2" color="text.secondary">
                 Review and configure this agent’s connection, voice models, and post-call setup.

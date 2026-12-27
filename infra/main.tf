@@ -622,7 +622,8 @@ resource "google_cloud_run_v2_service" "services" {
         container_port = 8080
       }
       resources {
-        limits = { cpu = "2", memory = "2Gi" }
+        limits   = { cpu = "2", memory = "2Gi" }
+        cpu_idle = true
       }
 
       env {
@@ -864,7 +865,8 @@ resource "google_cloud_run_v2_service" "speech" {
         container_port = 8080
       }
       resources {
-        limits = { cpu = "2", memory = "2Gi" }
+        limits   = { cpu = "2", memory = "2Gi" }
+        cpu_idle = true
       }
       dynamic "env" {
         for_each = each.key == "tts" ? ["tts"] : []

@@ -558,28 +558,27 @@ class ManagedRealtimeRuntime:
                     text = await self._transcribe(pcm)
                 if not text:
                     self.empty_transcript_turns += 1
-                    final_attempt = self.empty_transcript_turns > 3
                     self._emit_event("runtime_stage_result", stage=f"{self.stt_provider}.transcribe", provider=self.stt_provider,
                                      model=model, outcome="empty")
                     self._emit_event(
                         "runtime_turn_recovery", reason="empty_transcript",
                         attempt=self.empty_transcript_turns,
-                        recovery="end_call" if final_attempt else "ask_repeat",
+                        recovery="ask_repeat",
                         input_duration_ms=round(len(pcm) / 48), **self._pcm_metrics(pcm),
                     )
+                    repeat_instruction = (
+                        "The caller spoke, but their last answer could not be understood. "
+                        "Briefly ask them to repeat it in the same language. Do not mention "
+                        "speech recognition or a technical problem."
+                        if self.empty_transcript_turns == 1 else
+                        "The caller is speaking, but their last answer is still unclear. "
+                        "Apologize briefly and ask them to say it again a little more slowly. "
+                        "Keep the conversation open. Do not mention speech recognition, "
+                        "technical problems, or end the call."
+                    )
                     self._start_response(
-                        (
-                            "After three attempts to understand the caller, their latest audio "
-                            "is still unclear. Briefly apologize, say you could not hear them, "
-                            "and give a polite goodbye in the caller's language. Do not ask "
-                            "another question."
-                            if final_attempt else
-                            "The caller spoke, but their last answer could not be understood. "
-                            "Briefly ask them to repeat it in the same language. Do not mention "
-                            "speech recognition or a technical problem."
-                        ),
+                        repeat_instruction,
                         add_to_history=False,
-                        end_call_after_response=final_attempt,
                     )
                     continue
                 text = text.strip()

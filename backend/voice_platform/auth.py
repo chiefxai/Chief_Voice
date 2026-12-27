@@ -45,6 +45,10 @@ class WorkspaceAccessStore(Protocol):
     def add_member(self, workspace_id: str, user_id: str, role: Role) -> None: ...
     def update_role(self, workspace_id: str, user_id: str, role: Role) -> dict | None: ...
     def remove_member(self, workspace_id: str, user_id: str) -> bool: ...
+    def create_api_key(self, workspace_id: str, name: str) -> dict: ...
+    def list_api_keys(self, workspace_id: str) -> list[dict]: ...
+    def revoke_api_key(self, workspace_id: str, key_id: str) -> bool: ...
+    def api_key_valid(self, workspace_id: str, token: str) -> bool: ...
     def add_workspace(self, workspace_id: str, user_id: str, role: Role = "owner") -> None: ...
     def is_empty(self) -> bool: ...
 
@@ -165,6 +169,12 @@ class SQLiteWorkspaceAccessStore:
                 created_at TEXT NOT NULL, PRIMARY KEY(workspace_id, user_id)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS workspace_members_user_idx ON workspace_memberships(user_id)")
+            db.execute("""CREATE TABLE IF NOT EXISTS workspace_api_keys (
+                id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, name TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, created_at TEXT NOT NULL,
+                last_used_at TEXT, revoked_at TEXT
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS workspace_api_keys_workspace_idx ON workspace_api_keys(workspace_id, created_at)")
 
     def _connection(self) -> sqlite3.Connection:
         db = db_connect(self.path, timeout=5)
@@ -256,6 +266,49 @@ class SQLiteWorkspaceAccessStore:
             db.execute("DELETE FROM workspace_memberships WHERE workspace_id = ? AND user_id = ?",
                        (workspace_id, user_id))
         return True
+
+    def create_api_key(self, workspace_id: str, name: str) -> dict:
+        name = name.strip()
+        if not name or len(name) > 80:
+            raise ValueError("Enter an API key name up to 80 characters")
+        token = "cv_live_" + secrets.token_urlsafe(32)
+        key_id = str(uuid4())
+        created_at = self._now()
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        prefix = token[:16]
+        with closing(self._connection()) as db, db:
+            db.execute("""INSERT INTO workspace_api_keys
+                (id, workspace_id, name, token_hash, prefix, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)""",
+                       (key_id, workspace_id, name, token_hash, prefix, created_at))
+        return {"id": key_id, "name": name, "prefix": prefix, "created_at": created_at, "key": token}
+
+    def list_api_keys(self, workspace_id: str) -> list[dict]:
+        with closing(self._connection()) as db:
+            rows = db.execute("""SELECT id, name, prefix, created_at, last_used_at, revoked_at
+                FROM workspace_api_keys WHERE workspace_id = ? ORDER BY created_at DESC, id""",
+                              (workspace_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def revoke_api_key(self, workspace_id: str, key_id: str) -> bool:
+        with closing(self._connection()) as db, db:
+            result = db.execute("""UPDATE workspace_api_keys SET revoked_at = ?
+                WHERE workspace_id = ? AND id = ? AND revoked_at IS NULL""",
+                                (self._now(), workspace_id, key_id))
+            return result.rowcount == 1
+
+    def api_key_valid(self, workspace_id: str, token: str) -> bool:
+        if not token:
+            return False
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with closing(self._connection()) as db, db:
+            row = db.execute("""SELECT id FROM workspace_api_keys
+                WHERE workspace_id = ? AND token_hash = ? AND revoked_at IS NULL""",
+                             (workspace_id, token_hash)).fetchone()
+            if row is None:
+                return False
+            db.execute("UPDATE workspace_api_keys SET last_used_at = ? WHERE id = ?", (self._now(), row["id"]))
+            return True
 
 
 def create_auth_provider(provider_id: str, path: str) -> AuthProvider:

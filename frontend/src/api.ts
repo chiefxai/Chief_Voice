@@ -164,6 +164,21 @@ export const saveFeatureFlags = async (flags: FeatureFlag[]) =>
   (await api.put<FeatureFlags>('/platform-admin/feature-flags', { flags: flags.map(({ id, enabled }) => ({ id, enabled })) })).data;
 
 export type RecordingMode = 'off' | 'provider' | 'platform';
+export type WorkspaceApiKey = { id: string; name: string; prefix: string; created_at: string;
+  last_used_at: string | null; revoked_at: string | null };
+export type WorkspaceSettings = { platform_recording_enabled: boolean; api_keys: WorkspaceApiKey[] };
+export const getWorkspaceSettings = async (workspaceId = customer) =>
+  (await api.get<WorkspaceSettings>(`/customers/${encodeURIComponent(workspaceId)}/settings`)).data;
+export const setPlatformRecordingDefault = async (enabled: boolean, workspaceId = customer) =>
+  (await api.put<{ platform_recording_enabled: boolean; mode: RecordingMode }>(
+    `/customers/${encodeURIComponent(workspaceId)}/settings/recording`, { platform_recording_enabled: enabled },
+  )).data;
+export const generateWorkspaceApiKey = async (name: string, workspaceId = customer) =>
+  (await api.post<{ api_key: WorkspaceApiKey; key: string }>(
+    `/customers/${encodeURIComponent(workspaceId)}/api-keys`, { name },
+  )).data;
+export const revokeWorkspaceApiKey = async (keyId: string, workspaceId = customer) =>
+  (await api.delete(`/customers/${encodeURIComponent(workspaceId)}/api-keys/${encodeURIComponent(keyId)}`)).data;
 export type AiUsage = {
   stt: { audio_seconds: number; provider_cost: number | null; customer_price: number | null; provider_priced?: boolean; customer_priced?: boolean };
   tts: { characters: number; provider_cost: number | null; customer_price: number | null; provider_priced?: boolean; customer_priced?: boolean };
