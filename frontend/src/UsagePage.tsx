@@ -5,7 +5,7 @@ import {
   MenuItem, Paper, Stack, TablePagination, TextField, Typography,
 } from '@mui/material';
 import { Check, Clock3, Filter, MoreVertical, Search, Settings2 } from 'lucide-react';
-import { api, Call, customerPath, errorMessage, getProviderProfiles, getProviderUsage,
+import { api, Call, customerPath, errorMessage, getProviderProfiles, getProviderUsage, PageInfo,
   getTelephonyConfig, getUsagePricing, TelephonyUsageRate } from './api';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -37,8 +37,10 @@ function dateInputValue(value: Date) {
   return `${year}-${month}-${day}`;
 }
 
-export default function UsagePage({ calls, onSelect, loading = false }: {
-  calls: Call[]; onSelect: (call: Call) => void; loading?: boolean;
+export default function UsagePage({ calls, onSelect, loading = false, pagination, offset = 0, limit = DEFAULT_TABLE_PAGE_SIZE,
+  onPageChange, onLimitChange }: {
+  calls: Call[]; onSelect: (call: Call) => void; loading?: boolean; pagination?: PageInfo; offset?: number; limit?: number;
+  onPageChange?: (offset: number) => void; onLimitChange?: (limit: number) => void;
 }) {
   const notify = useToast();
   const { canWrite } = usePermissions();
@@ -49,8 +51,6 @@ export default function UsagePage({ calls, onSelect, loading = false }: {
   const [ratesOpen, setRatesOpen] = useState(false);
   const [currency, setCurrency] = useState('USD');
   const [rateDrafts, setRateDrafts] = useState<Record<string, { inbound: string; outbound: string }>>({});
-  const [tablePage, setTablePage] = useState(0);
-  const [tableLimit, setTableLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const [providerPage, setProviderPage] = useState(0);
   const [providerLimit, setProviderLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const [providerProfileId, setProviderProfileId] = useState('');
@@ -89,9 +89,7 @@ export default function UsagePage({ calls, onSelect, loading = false }: {
     return Number.isFinite(parsed) ? parsed * call.bill_duration_seconds / 60 : null;
   }
   const callEstimates = calls.map(call => ({ call, cost: costFor(call) }));
-  const lastTablePage = Math.max(0, Math.ceil(callEstimates.length / tableLimit) - 1);
-  const visibleTablePage = Math.min(tablePage, lastTablePage);
-  const visibleCallEstimates = callEstimates.slice(visibleTablePage * tableLimit, visibleTablePage * tableLimit + tableLimit);
+  const visibleTablePage = Math.floor(offset / limit);
   const currencyCode = pricing.data?.currency || 'USD';
   function money(value: number | null) {
     if (value === null) return '—';
@@ -168,7 +166,7 @@ export default function UsagePage({ calls, onSelect, loading = false }: {
             { id: 'ai-cost', label: 'AI stage cost', width: 110, minWidth: 90 },
             { id: 'ai-customer-price', label: 'AI customer price', width: 135, minWidth: 105 },
             { id: 'recording', label: 'Recording', width: 160, minWidth: 110 },
-          ]}><tbody>{loading ? <TableSkeletonRows columns={9} rows={8} /> : visibleCallEstimates.map(({ call, cost }) => <tr key={call.session_id}>
+          ]}><tbody>{loading ? <TableSkeletonRows columns={9} rows={8} /> : callEstimates.map(({ call, cost }) => <tr key={call.session_id}>
             <td><button type="button" className="usage-session-link" onClick={() => onSelect(call)}>
               {call.session_id.slice(0, 8)}
             </button></td>
@@ -193,10 +191,10 @@ export default function UsagePage({ calls, onSelect, loading = false }: {
           <Typography variant="body2" color="text.secondary">Completed calls will appear here with their reported and billable durations.</Typography>
         </div>}
         </div>
-        <TablePagination className="table-pagination" component="div" count={callEstimates.length} page={visibleTablePage}
-          rowsPerPage={tableLimit} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Limit:"
-          onPageChange={(_, nextPage) => setTablePage(nextPage)}
-          onRowsPerPageChange={event => { setTableLimit(Number(event.target.value)); setTablePage(0); }} />
+        <TablePagination className="table-pagination" component="div" count={pagination?.total ?? callEstimates.length} page={visibleTablePage}
+          rowsPerPage={limit} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Limit:"
+          onPageChange={(_, nextPage) => onPageChange?.(nextPage * limit)}
+          onRowsPerPageChange={event => onLimitChange?.(Number(event.target.value))} />
       </div>
     </Paper>
 

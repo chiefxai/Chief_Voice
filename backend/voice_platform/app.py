@@ -1034,9 +1034,11 @@ async def call_detail(session_id: UUID, request: Request, customer_id: str | Non
     if record.media_connected_at and record.media_closed_at:
         span = datetime.fromisoformat(record.media_closed_at) - datetime.fromisoformat(record.media_connected_at)
         media_span_ms = max(0, round(span.total_seconds() * 1000))
-    recording = await asyncio.to_thread(store.get_recording, str(session_id))
-    postcall = await asyncio.to_thread(request.app.state.postcall.get_job, record.customer_id, str(session_id))
-    ai_usage = await asyncio.to_thread(request.app.state.usage_meter.get_session, record.customer_id, str(session_id))
+    recording, postcall, ai_usage = await asyncio.gather(
+        asyncio.to_thread(store.get_recording, str(session_id)),
+        asyncio.to_thread(request.app.state.postcall.get_job, record.customer_id, str(session_id)),
+        asyncio.to_thread(request.app.state.usage_meter.get_session, record.customer_id, str(session_id)),
+    )
     provider_name = record.provider.split("@", 1)[0] if record.channel == "telephony" else None
     return {
         **asdict(record), "state": record.state, "observed_media_span_ms": media_span_ms,
@@ -1054,6 +1056,24 @@ async def call_detail(session_id: UUID, request: Request, customer_id: str | Non
             "download_path": (
                 f"/customers/{customer_id}/calls/{session_id}/recording" if customer_id else f"/calls/{session_id}/recording"
             ) if recording.status == "ready" else None,
+        },
+    }
+
+
+def call_list_item(record: CallRecord) -> dict:
+    """Build the table/dashboard representation without cross-store lookups."""
+    media_span_ms = None
+    if record.media_connected_at and record.media_closed_at:
+        span = datetime.fromisoformat(record.media_closed_at) - datetime.fromisoformat(record.media_connected_at)
+        media_span_ms = max(0, round(span.total_seconds() * 1000))
+    return {
+        **asdict(record), "state": record.state, "observed_media_span_ms": media_span_ms,
+        "direction": ("outbound" if record.outbound_job_id else "inbound") if record.channel == "telephony" else "direct",
+        "provider": record.provider.split("@", 1)[0] if record.channel == "telephony" else None,
+        "carrier_account": record.provider.split("@", 1)[1] if "@" in record.provider else None,
+        "postcall_status": None, "recording": {
+            "mode": "unknown", "status": "unloaded", "duration_ms": None,
+            "failure_reason": None, "download_path": None,
         },
     }
 
@@ -3220,7 +3240,8 @@ async def customer_call(customer_id: str, session_id: UUID, request: Request) ->
 @app.get("/customers/{customer_id}/calls")
 async def customer_calls(customer_id: str, request: Request,
                          limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
-                         offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET), direction: str | None = Query(default=None)) -> dict:
+                         offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET), direction: str | None = Query(default=None),
+                         include_details: bool = Query(default=False)) -> dict:
     require_customer(customer_id, request)
     require_any_feature(request, "overview", "call_history", "usage", "inbound", "outbound")
     if direction not in {None, "inbound", "outbound", "direct"}:
@@ -3230,12 +3251,21 @@ async def customer_calls(customer_id: str, request: Request,
         records, total = await asyncio.to_thread(
             request.app.state.store.list_customer_calls_page, customer_id, limit, offset, direction,
         )
-        items = [await call_detail(UUID(record.session_id), request, customer_id) for record in records]
+        if include_details:
+            detail_slots = asyncio.Semaphore(8)
+
+            async def load_detail(record: CallRecord) -> dict:
+                async with detail_slots:
+                    return await call_detail(UUID(record.session_id), request, customer_id)
+
+            items = await asyncio.gather(*(load_detail(record) for record in records))
+        else:
+            items = [call_list_item(record) for record in records]
         return paged_collection("calls", items, total, limit, offset)
 
     return await cached_read(
         request, "customer-calls", customer_id,
-        {"limit": limit, "offset": offset, "direction": direction},
+        {"limit": limit, "offset": offset, "direction": direction, "include_details": include_details},
         CUSTOMER_CALLS_CACHE_TTL_SECONDS, load_calls,
     )
 

@@ -325,14 +325,14 @@ export const getProviderUsage = async (profileId: string, startDate: string, end
   (await api.get<ProviderUsageSnapshot>(`${customerPath}/provider-profiles/${encodeURIComponent(profileId)}/usage`, {
     params: { start_date: startDate, end_date: endDate, limit, offset },
   })).data;
-export const getCallsPage = async (limit = 100, offset = 0, direction?: Call['direction']) => {
+export const getCallsPage = async (limit = 100, offset = 0, direction?: Call['direction'], includeDetails = false) => {
   const data = (await api.get<{ calls: Call[]; pagination: PageInfo }>(`${customerPath}/calls`, {
-    params: { limit, offset, direction },
+    params: { limit, offset, direction, include_details: includeDetails },
   })).data;
   return { items: data.calls, pagination: data.pagination } satisfies PageResult<Call>;
 };
-export const getCalls = async (limit = 100, offset = 0, direction?: Call['direction']) =>
-  (await getCallsPage(limit, offset, direction)).items;
+export const getCalls = async (limit = 100, offset = 0, direction?: Call['direction'], includeDetails = false) =>
+  (await getCallsPage(limit, offset, direction, includeDetails)).items;
 export const getCall = async (sessionId: string) => (await api.get<Call>(
   `${customerPath}/calls/${encodeURIComponent(sessionId)}`)).data;
 export const getCapacityPage = async (limit = 100, offset = 0) =>

@@ -846,6 +846,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   const [inboundOffset, setInboundOffset] = useState(0);
   const [historyLimit, setHistoryLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const [inboundLimit, setInboundLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
+  const [usageOffset, setUsageOffset] = useState(0);
+  const [usageLimit, setUsageLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const [phoneNumberCreateRequest, setPhoneNumberCreateRequest] = useState(0);
   const [knowledgeCreateRequest, setKnowledgeCreateRequest] = useState(0);
   const [mcpCreateRequest, setMcpCreateRequest] = useState(0);
@@ -855,9 +857,12 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     window.location.reload();
   }, onError: e => notify(errorMessage(e), 'error') });
   const live = useLiveCalls();
-  const calls = useQuery({ queryKey: ['calls'], queryFn: () => getCalls(), refetchInterval: 30000,
-    enabled: (page === 'Overview' && featureEnabled('overview')) || (page === 'Usage' && featureEnabled('usage')) ||
+  const calls = useQuery({ queryKey: ['calls-summary'], queryFn: () => getCalls(), refetchInterval: 30000,
+    enabled: (page === 'Overview' && featureEnabled('overview')) ||
       (page === 'Inbound' && featureEnabled('inbound')) || (page === 'Outbound' && featureEnabled('outbound')) });
+  const usageCalls = useQuery({ queryKey: ['usage-calls-page', usageLimit, usageOffset],
+    queryFn: () => getCallsPage(usageLimit, usageOffset, undefined, true),
+    refetchInterval: 30000, enabled: page === 'Usage' && featureEnabled('usage') });
   const historyCalls = useQuery({ queryKey: ['call-history-page', historyLimit, historyOffset],
     queryFn: () => getCallsPage(historyLimit, historyOffset), refetchInterval: 30000,
     enabled: page === 'Call history' });
@@ -1039,8 +1044,11 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
                     ? 'Try another search or filter.' : 'Completed and active sessions will appear here.'} />
             </>}
         </Paper></div>)}
-      {page === 'Usage' && (calls.isError ? <Alert severity="error">{errorMessage(calls.error)}</Alert>
-        : <UsagePage calls={calls.data || []} onSelect={select} loading={calls.isPending} />)}
+      {page === 'Usage' && (usageCalls.isError ? <Alert severity="error">{errorMessage(usageCalls.error)}</Alert>
+        : <UsagePage calls={usageCalls.data?.items || []} pagination={usageCalls.data?.pagination}
+          offset={usageOffset} limit={usageLimit} onPageChange={setUsageOffset}
+          onLimitChange={value => { setUsageLimit(value); setUsageOffset(0); }}
+          onSelect={select} loading={usageCalls.isPending} />)}
       {page === 'Inbound' && <div className="call-list-layout"><Paper className="panel call-list-panel table-panel" elevation={0}>
         <CallListToolbar eyebrow="Inbound activity" title="Recent inbound calls" search={filter} onSearch={setFilter}
           channel={callChannelFilter} onChannelChange={setCallChannelFilter} status={callStatusFilter}
