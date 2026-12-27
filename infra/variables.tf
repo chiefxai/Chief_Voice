@@ -139,8 +139,31 @@ variable "cloud_run_max_instances" {
 }
 
 variable "cloud_run_concurrency" {
-  type    = number
-  default = 20
+  description = "Legacy shared concurrency fallback for non-production API and media services."
+  type        = number
+  default     = 20
+}
+
+variable "cloud_run_api_concurrency" {
+  description = "Optional concurrency override for the API Cloud Run service. Production defaults to 60; non-production environments use cloud_run_concurrency."
+  type        = number
+  default     = null
+  nullable    = true
+  validation {
+    condition     = var.cloud_run_api_concurrency == null || (floor(var.cloud_run_api_concurrency) == var.cloud_run_api_concurrency && var.cloud_run_api_concurrency >= 1 && var.cloud_run_api_concurrency <= 1000)
+    error_message = "cloud_run_api_concurrency must be an integer from 1 to 1000 when set."
+  }
+}
+
+variable "cloud_run_media_concurrency" {
+  description = "Optional concurrency override for the media Cloud Run service. Production defaults to 40; non-production environments use cloud_run_concurrency."
+  type        = number
+  default     = null
+  nullable    = true
+  validation {
+    condition     = var.cloud_run_media_concurrency == null || (floor(var.cloud_run_media_concurrency) == var.cloud_run_media_concurrency && var.cloud_run_media_concurrency >= 1 && var.cloud_run_media_concurrency <= 1000)
+    error_message = "cloud_run_media_concurrency must be an integer from 1 to 1000 when set."
+  }
 }
 
 variable "runtime_url" {

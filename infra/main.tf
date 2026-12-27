@@ -39,6 +39,20 @@ locals {
     api   = local.service_name
     media = local.media_service_name
   }
+  cloud_run_concurrency_by_service = {
+    api = var.cloud_run_api_concurrency != null ? var.cloud_run_api_concurrency : (
+      var.environment == "prod" ? 60 : var.cloud_run_concurrency
+    )
+    media = var.cloud_run_media_concurrency != null ? var.cloud_run_media_concurrency : (
+      var.environment == "prod" ? 40 : var.cloud_run_concurrency
+    )
+  }
+  speech_concurrency_by_service = {
+    tts = var.environment == "prod" ? 2 : 1
+    stt = var.environment == "prod" ? 3 : 1
+  }
+  speech_max_instances = var.environment == "prod" ? 10 : 1
+  speech_stt_memory    = var.environment == "prod" ? "3584Mi" : "2Gi"
 }
 
 # Preserve an existing AWS recording bucket during the storage migration. These
@@ -606,7 +620,7 @@ resource "google_cloud_run_v2_service" "services" {
   template {
     service_account                  = google_service_account.api.email
     timeout                          = "3600s"
-    max_instance_request_concurrency = var.cloud_run_concurrency
+    max_instance_request_concurrency = local.cloud_run_concurrency_by_service[each.key]
     scaling {
       max_instance_count = var.cloud_run_max_instances
     }
@@ -855,9 +869,9 @@ resource "google_cloud_run_v2_service" "speech" {
   template {
     service_account                  = google_service_account.speech.email
     timeout                          = "120s"
-    max_instance_request_concurrency = 1
+    max_instance_request_concurrency = local.speech_concurrency_by_service[each.key]
     scaling {
-      max_instance_count = 1
+      max_instance_count = local.speech_max_instances
     }
     containers {
       image = each.key == "tts" ? local.speech_tts_image : local.speech_stt_image
@@ -865,7 +879,10 @@ resource "google_cloud_run_v2_service" "speech" {
         container_port = 8080
       }
       resources {
-        limits   = { cpu = "2", memory = "2Gi" }
+        limits = {
+          cpu    = "2"
+          memory = each.key == "stt" ? local.speech_stt_memory : "2Gi"
+        }
         cpu_idle = true
       }
       dynamic "env" {
