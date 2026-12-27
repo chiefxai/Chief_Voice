@@ -1,15 +1,17 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Activity, Building2, Clock3, PhoneCall, Users } from 'lucide-react';
-import { Alert, Paper, TablePagination, Typography } from '@mui/material';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Building2, Clock3, PhoneCall, RefreshCw, Users } from 'lucide-react';
+import { Alert, IconButton, Paper, TablePagination, Typography } from '@mui/material';
 import { errorMessage, getPlatformAnalytics } from './api';
 import { ResizableTable } from './ResizableTable';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
+import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 
 export default function PlatformAnalyticsPage() {
   const [userPage, setUserPage] = useState(0);
   const [userLimit, setUserLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
+  const client = useQueryClient();
   const query = useQuery({ queryKey: ['platform-analytics', userPage, userLimit],
     queryFn: () => getPlatformAnalytics(userLimit, userPage * userLimit) });
   const data = query.data;
@@ -23,13 +25,10 @@ export default function PlatformAnalyticsPage() {
   ] : [];
 
   return <div className="platform-admin-page platform-analytics-page">
-    <div className="platform-admin-page-heading">
-      <div><span className="eyebrow">Platform administration</span>
-        <Typography component="h1">Analytics</Typography>
-        <Typography variant="body2" color="text.secondary">Usage across every ChiefVoice workspace.</Typography>
-      </div>
-      <span className="platform-admin-heading-icon"><Activity size={20} /></span>
-    </div>
+    <PlatformAdminPageHeader eyebrow="Platform administration" title="Analytics"
+      description="Usage across every ChiefVoice workspace."
+      actions={<IconButton className="platform-admin-refresh" aria-label="Refresh analytics" title="Refresh analytics"
+        onClick={() => { void client.invalidateQueries({ queryKey: ['platform-analytics'] }); }}><RefreshCw size={17} /></IconButton>} />
     {query.isError && <Alert severity="error">Could not load platform analytics. {errorMessage(query.error)}</Alert>}
     {query.isPending ? <Paper className="platform-admin-panel platform-user-usage-panel" elevation={0}>
       <div className="platform-admin-panel-heading"><div><span className="eyebrow">Accounts</span>

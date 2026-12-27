@@ -1162,8 +1162,6 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
       <ChevronRight className="sidebar-profile-chevron" size={15} />
     </button></div>
   </>;
-  const refreshData = () => { recordUiAction('platform_admin', 'refresh'); void queryClient.invalidateQueries(); };
-
   return <div className={'app-shell platform-admin-shell ' + (sidebarCollapsed ? 'sidebar-collapsed' : '')}>
     <aside className={'sidebar desktop-sidebar ' + (sidebarCollapsed ? 'collapsed' : '')}>{sidebarContent(true)}</aside>
     <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} slotProps={{ paper: { className: 'mobile-drawer-paper' } }}>
@@ -1180,9 +1178,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
       </MenuItem>
     </MuiMenu>
     <main className="main"><header className="topbar">
-      <div className="crumb"><span>Platform</span><ChevronRight size={15} /><strong>{page}</strong>
-        <IconButton className="crumb-refresh" aria-label={`Refresh ${page}`} title={`Refresh ${page}`} onClick={refreshData}><RefreshCw size={16} /></IconButton>
-      </div>
+      <div className="crumb"><span>Platform</span><ChevronRight size={15} /><strong>{page}</strong></div>
       <div className="top-meta"><IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen}
         onClick={() => setMenuOpen(true)}><Menu size={22} /></IconButton></div>
     </header>

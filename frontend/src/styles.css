@@ -3549,3 +3549,26 @@ html[data-theme="light"] .chatgpt-waveform.studio-waveform::before { box-shadow:
 @media (max-width: 600px) {
   .chatgpt-waveform.studio-waveform { width: 156px; height: 156px; }
 }
+
+/* Platform admin pages use a shared, compact header with actions beside the title. */
+.platform-admin-page-header { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 20px; padding: 2px 0 4px; }
+.platform-admin-page-header-copy { display: grid; min-width: 0; gap: 3px; }
+.platform-admin-page-header h1.MuiTypography-root { margin: 0; color: var(--cv-text); font: 600 25px/1.2 "Space Grotesk", sans-serif; letter-spacing: -.5px; }
+.platform-admin-page-header p { color: var(--cv-muted); }
+.platform-admin-page-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-end; gap: 9px; }
+.platform-admin-page-actions .MuiButton-root { min-height: 38px; white-space: nowrap; }
+.platform-admin-refresh.MuiIconButton-root { width: 38px; height: 38px; border: 1px solid var(--cv-border); border-radius: 10px; color: var(--cv-muted); }
+.platform-admin-refresh.MuiIconButton-root:hover { border-color: color-mix(in srgb, var(--cv-violet) 45%, var(--cv-border)); color: var(--cv-violet); background: color-mix(in srgb, var(--cv-violet) 8%, transparent); }
+.platform-pricing-page { min-height: 0; }
+.platform-pricing-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--cv-border); }
+.platform-pricing-panel-heading h2.MuiTypography-root { margin: 0 0 3px; color: var(--cv-text); font: 600 17px/1.3 "Space Grotesk", sans-serif; }
+.platform-pricing-panel-heading p { color: var(--cv-muted); }
+.platform-pricing-panel-heading > span { flex: 0 0 auto; color: var(--cv-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.platform-pricing-currency.MuiTextField-root { min-width: 106px; }
+.platform-pricing-note { margin-top: 12px; color: var(--cv-muted); font-size: 11px; line-height: 1.45; }
+.feature-flags-page { display: flex; min-width: 0; width: 100%; max-width: none; margin: 0; flex-direction: column; gap: 18px; }
+@media (max-width: 600px) {
+  .platform-admin-page-header { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .platform-admin-page-header h1.MuiTypography-root { font-size: 22px; }
+  .platform-admin-page-actions { width: 100%; flex-wrap: wrap; justify-content: flex-start; }
+}

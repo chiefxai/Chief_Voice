@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Paper, Switch, Typography } from '@mui/material';
-import { SlidersHorizontal } from 'lucide-react';
+import { Alert, IconButton, Paper, Switch, Typography } from '@mui/material';
+import { RefreshCw } from 'lucide-react';
 import { errorMessage, FeatureFlag, getFeatureFlags, saveFeatureFlags } from './api';
 import { useToast } from './ToastProvider';
 import { LoadingState } from './LoadingState';
+import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 
 export default function FeatureFlagsPage() {
   const notify = useToast();
@@ -24,12 +25,11 @@ export default function FeatureFlagsPage() {
     update.mutate(flags.map(item => item.id === flag.id ? { ...item, enabled } : item));
   }
 
-  return <div className="feature-flags-page">
-    <div className="feature-flags-heading">
-      <span className="feature-flags-icon"><SlidersHorizontal size={20} /></span>
-      <div><Typography component="h1">Feature flags</Typography>
-        <Typography variant="body2" color="text.secondary">Control which ChiefVoice features are available across workspaces.</Typography></div>
-    </div>
+  return <div className="platform-admin-page feature-flags-page">
+    <PlatformAdminPageHeader eyebrow="Platform administration" title="Feature flags"
+      description="Control which ChiefVoice features are available across workspaces."
+      actions={<IconButton className="platform-admin-refresh" aria-label="Refresh feature flags" title="Refresh feature flags"
+        onClick={() => { void client.invalidateQueries({ queryKey: ['feature-flags'] }); }}><RefreshCw size={17} /></IconButton>} />
     {query.isError && <Alert severity="error">Could not load feature flags. {errorMessage(query.error)}</Alert>}
     <Paper className="feature-flags-panel" elevation={0}>
       <div className="feature-flags-panel-heading">

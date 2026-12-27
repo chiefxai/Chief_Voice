@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, MenuItem, Paper, TablePagination, TextField, Typography } from '@mui/material';
-import { CircleDollarSign, Save } from 'lucide-react';
+import { RefreshCw, Save } from 'lucide-react';
 import { getPlatformPricing, PlatformPricingRate, savePlatformPricing, errorMessage } from './api';
 import { useToast } from './ToastProvider';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
+import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 
 const currencies = ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'JPY'];
 type Draft = { provider_cost: string; customer_price: string };
@@ -33,6 +34,10 @@ export default function PlatformPricingPage() {
   const visiblePage = Math.min(page, pages);
   const visibleRows = rows.slice(visiblePage * limit, visiblePage * limit + limit);
   const configuredCount = useMemo(() => Object.values(drafts).filter(row => row.provider_cost || row.customer_price).length, [drafts]);
+  const hasUnsavedChanges = useMemo(() => currency !== (pricing.data?.currency || 'USD') || rows.some(rate => {
+    const draft = drafts[rateKey(rate)];
+    return draft && (draft.provider_cost !== (rate.provider_cost || '') || draft.customer_price !== (rate.customer_price || ''));
+  }), [rows, drafts, currency, pricing.data?.currency]);
   const save = useMutation({ mutationFn: async () => savePlatformPricing({ currency,
     rates: rows.map(rate => ({ ...rate, ...drafts[rateKey(rate)] })) }),
     onSuccess: result => { void client.setQueryData(['platform-pricing'], result); notify('Platform prices saved.', 'success'); },
@@ -46,28 +51,26 @@ export default function PlatformPricingPage() {
     });
   }
 
-  return <div className="platform-pricing-page">
-    <div className="platform-pricing-intro">
-      <div className="platform-pricing-icon"><CircleDollarSign size={20} /></div>
-      <div><Typography component="h1">Platform pricing</Typography>
-        <Typography variant="body2" color="text.secondary">Set internal provider costs and customer prices by service and usage unit.</Typography></div>
-    </div>
+  return <div className="platform-admin-page platform-pricing-page">
+    <PlatformAdminPageHeader eyebrow="Platform administration" title="Pricing"
+      description="Set provider costs and customer prices for platform usage."
+      actions={<>
+        <TextField className="platform-pricing-currency" select size="small" label="Currency" value={currency}
+          onChange={event => setCurrency(event.target.value)}>
+          {currencies.map(code => <MenuItem value={code} key={code}>{code}</MenuItem>)}
+        </TextField>
+        <Button variant="contained" startIcon={<Save size={16} />} disabled={!hasUnsavedChanges || pricing.isPending || pricing.isError || save.isPending}
+          onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : 'Save changes'}</Button>
+        <Button className="platform-admin-refresh" variant="outlined" startIcon={<RefreshCw size={16} />} disabled={pricing.isFetching || hasUnsavedChanges}
+          onClick={() => { void client.invalidateQueries({ queryKey: ['platform-pricing'] }); }}>Refresh</Button>
+      </>} />
     {pricing.isError && <Alert severity="error">Could not load platform pricing. {errorMessage(pricing.error)}</Alert>}
     <Paper className="platform-pricing-panel" elevation={0}>
-      <div className="platform-pricing-toolbar">
-        <div><span className="eyebrow">Rate catalog</span>
-          <Typography component="h2">Provider rates</Typography>
-          <Typography variant="body2" color="text.secondary">Prices are platform-wide. Per-call meters count STT audio, TTS characters, and provider-reported LLM input/output tokens. Customer Usage reports phone-number rates separately.</Typography>
-        </div>
-        <div className="platform-pricing-actions">
-          <TextField select size="small" label="Currency" value={currency} onChange={event => setCurrency(event.target.value)}>
-            {currencies.map(code => <MenuItem value={code} key={code}>{code}</MenuItem>)}
-          </TextField>
-          <Button variant="contained" startIcon={<Save size={16} />} disabled={pricing.isPending || pricing.isError || save.isPending}
-            onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving prices…" variant="compact" className="app-loading-button" /> : 'Save prices'}</Button>
-        </div>
+      <div className="platform-pricing-panel-heading">
+        <div><Typography component="h2">Provider rates</Typography>
+          <Typography variant="body2" color="text.secondary">Platform-wide rates by provider and usage unit.</Typography></div>
+        <span>{configuredCount} / {rows.length} configured</span>
       </div>
-      <div className="platform-pricing-summary">{configuredCount} of {rows.length} rates configured. Leave an amount empty when the provider has not supplied a rate.</div>
       {pricing.isPending ? <TableLoadingSkeleton columns={6} rows={7} label="Loading provider rates" /> : <>
         <div className="platform-pricing-table-wrap">
           <ResizableTable id="platform-pricing" className="platform-pricing-table" minWidth={900} columns={[
@@ -99,6 +102,7 @@ export default function PlatformPricingPage() {
           onPageChange={(_, nextPage) => setPage(nextPage)}
           onRowsPerPageChange={event => { setLimit(Number(event.target.value)); setPage(0); }} />
       </>}
+      <div className="platform-pricing-note">Leave an amount blank when that provider has not supplied a rate. Phone-number rates remain under workspace Usage.</div>
     </Paper>
   </div>;
 }

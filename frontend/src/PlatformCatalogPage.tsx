@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, AudioLines, Cable, KeyRound, Mic, Phone, Radio, Sparkles } from 'lucide-react';
-import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material';
+import { Activity, Cable, KeyRound, Phone, Radio, RefreshCw, Sparkles } from 'lucide-react';
+import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material';
 import { addPlatformModel, deletePlatformProviderCredentials, errorMessage, getPlatformCatalog,
   retirePlatformModel, saveLangChainCapabilities, savePlatformProviderCredentials,
   setPlatformModelDefault, type PlatformAgentCapabilities, type PlatformCatalog, type PlatformCatalogAgent,
@@ -9,6 +9,7 @@ import { addPlatformModel, deletePlatformProviderCredentials, errorMessage, getP
 import { LoadingState } from './LoadingState';
 import { stageModelLabel } from './stageModelLabel';
 import { useToast } from './ToastProvider';
+import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 
 export type PlatformCatalogCategory = 'Agents' | 'LLM' | 'STT' | 'TTS' | 'Telephony';
 
@@ -19,8 +20,6 @@ const descriptions: Record<PlatformCatalogCategory, string> = {
   TTS: 'Speech synthesis providers and IDs. Set defaults and migrate agents before retiring a model.',
   Telephony: 'Carrier integrations and supported calling capabilities.',
 };
-const icons = { Agents: Sparkles, LLM: Activity, STT: Mic, TTS: AudioLines, Telephony: Phone };
-
 export default function PlatformCatalogPage({ category }: { category: PlatformCatalogCategory }) {
   const client = useQueryClient();
   const notify = useToast();
@@ -36,17 +35,13 @@ export default function PlatformCatalogPage({ category }: { category: PlatformCa
     },
     onError: error => notify(errorMessage(error), 'error'),
   });
-  const Icon = icons[category];
   const entries = category === 'Agents' ? query.data?.agents : query.data?.[category.toLowerCase() as 'llm' | 'stt' | 'tts' | 'telephony'];
 
   return <div className="platform-admin-page platform-catalog-page">
-    <div className="platform-admin-page-heading">
-      <div><span className="eyebrow">Platform catalog</span>
-        <Typography component="h1">{category}</Typography>
-        <Typography variant="body2" color="text.secondary">{descriptions[category]}</Typography>
-      </div>
-      <span className="platform-admin-heading-icon"><Icon size={20} /></span>
-    </div>
+    <PlatformAdminPageHeader eyebrow="Platform catalog" title={category} description={descriptions[category]}
+      actions={<IconButton className="platform-admin-refresh" aria-label={`Refresh ${category.toLowerCase()} catalog`}
+        title={`Refresh ${category.toLowerCase()} catalog`} onClick={() => { void client.invalidateQueries({ queryKey: ['platform-catalog'] }); }}>
+        <RefreshCw size={17} /></IconButton>} />
     {query.isError && <Alert severity="error">Could not load the platform catalog. {errorMessage(query.error)}</Alert>}
     {query.isPending ? <LoadingState label={`Loading ${category.toLowerCase()} catalog…`} variant="page" /> : <>
       <div className="platform-catalog-grid">
