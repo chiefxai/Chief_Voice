@@ -19,6 +19,15 @@ type AgentDraft = Omit<AgentProfile, 'id' | 'created_at' | 'updated_at' | 'core_
 };
 const COMMON_LANGUAGES = ['English', 'Hindi', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Bengali', 'Marathi', 'Gujarati',
   'Punjabi', 'Odia', 'Urdu', 'Arabic', 'Spanish', 'French', 'German', 'Portuguese', 'Japanese', 'Korean', 'Chinese'];
+function normalizeTestPhoneNumber(value: string): string {
+  const compact = value.trim().replace(/[\s().-]/g, '');
+  if (/^\+[1-9]\d{9,14}$/.test(compact)) return compact;
+  const digits = compact.replace(/\D/g, '');
+  const e164 = /^\d{10}$/.test(digits) ? `+91${digits}`
+    : /^0\d{10}$/.test(digits) ? `+91${digits.slice(1)}`
+      : /^91\d{10}$/.test(digits) ? `+${digits}` : '';
+  return /^\+[1-9]\d{9,14}$/.test(e164) ? e164 : '';
+}
 const TTS_PREVIEW_SAMPLES: Record<string, string> = {
   'en-IN': 'Hello! I’m ready to help. How can I assist you today?',
   'hi-IN': 'नमस्ते! मैं आपकी सहायता के लिए तैयार हूँ।',
@@ -102,9 +111,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   const liveSession = useRef<VoiceSession | null>(null);
   const phoneBatchRef = useRef<Outbound | null>(null);
   const outboundNumber = telephony.data?.numbers.find(number => number.id === agent.outbound_number_id);
-  const normalizedDestination = destination.trim().replace(/[\s().-]/g, '');
-  const validDestination = /^\+?[1-9]\d{1,14}$/.test(normalizedDestination)
-    ? normalizedDestination.startsWith('+') ? normalizedDestination : `+${normalizedDestination}` : '';
+  const validDestination = normalizeTestPhoneNumber(destination);
   const selectedContact = savedContacts.find(contact => contact.phone === validDestination) || null;
   const showSaveContact = !!validDestination && !selectedContact;
   const activeLevels = waveSpeaker === 'agent' ? waveforms.agent : waveforms.you;
@@ -303,7 +310,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
       <MenuItem selected={recordingChoice === 'platform'} onClick={() => { setRecordingChoice('platform'); setRecordingMenuAnchor(null); }}>Platform recording</MenuItem>
     </Menu>
   </>;
-  const statusLabel = phase === 'connecting' ? mode === 'phone' ? 'Preparing phone call' : 'Preparing browser session'
+  const statusLabel = phase === 'connecting' ? mode === 'phone' ? 'Connecting phone call' : 'Connecting to agent'
       : phase === 'live' && mode === 'phone' ? endingCall ? 'Ending call'
         : phoneJob?.status === 'answered' ? 'Call connected' : 'Calling your phone'
         : phase === 'live' ? waveSpeaker === 'agent' ? 'Agent speaking' : muted ? 'Microphone muted' : 'Listening to you'
@@ -311,7 +318,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   return <Stack className="studio">
     <div className={`studio-wave-panel ${phase === 'live' && (mode !== 'phone' || phoneConnected) ? 'is-live' : phase === 'connecting' ? 'is-connecting' : 'is-idle'} ${mode === 'phone' && !phoneConnected ? 'is-phone-pending' : ''}`}>
       <div className="studio-wave-status"><span className={phase === 'live' && (mode !== 'phone' || phoneConnected) ? 'is-live' : ''} />{statusLabel}</div>
-      {showWaveform && <div className={`studio-waveform chatgpt-waveform ${waveSpeaker === 'agent' ? 'is-agent-speaking' : 'is-caller-speaking'}`} role="img" aria-label={phase === 'live'
+      {showWaveform && <div className={`studio-waveform chatgpt-waveform ${phase === 'connecting' ? 'is-connecting' : ''} ${waveSpeaker === 'agent' ? 'is-agent-speaking' : 'is-caller-speaking'}`} role="img" aria-label={phase === 'connecting' ? 'Connecting to agent' : phase === 'live'
         ? mode === 'phone' ? 'Phone call activity waveform' : `${waveSpeaker === 'agent' ? 'Agent' : muted ? 'Muted microphone' : 'Microphone'} audio waveform`
         : 'Voice activity orb'} style={{ transform: `scale(${orbScaleX.toFixed(3)}, ${orbScaleY.toFixed(3)})` } as CSSProperties} />}
       <Typography className="studio-wave-caption" variant="caption">
@@ -342,7 +349,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
             isOptionEqualToValue={(option, value) => typeof value !== 'string' && option.phone === value.phone}
             filterOptions={(options, state) => selectedContact ? options : options.filter(contact =>
               `${contact.name} ${contact.phone}`.toLowerCase().includes(state.inputValue.toLowerCase()))}
-            onInputChange={(_, value) => setDestination(value)}
+            onInputChange={(_, value) => setDestination(value.replace(/\s+/g, ''))}
             onChange={(_, value) => setDestination(typeof value === 'string' ? value : value?.phone || '')}
             disabled={phase !== 'idle'}
             renderOption={(props, contact) => <li {...props} key={`${contact.name}:${contact.phone}`}>
@@ -352,8 +359,9 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
                 setSavedContacts(current => current.filter(item => item !== contact));
               }}><X size={14} /></IconButton>
             </li>}
-            renderInput={params => <TextField {...params} label="Number to call" type="tel" placeholder="Type or choose a number"
+            renderInput={params => <TextField {...params} label="Number to call" type="tel" placeholder="10-digit number or +91…"
               error={!!destination && !validDestination}
+              onBlur={() => { if (validDestination) setDestination(validDestination); }}
               helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'}
               InputProps={{ ...params.InputProps, endAdornment: <>
                 {showSaveContact && <IconButton type="button" size="small" aria-label="Save this number" title="Save number"
@@ -387,7 +395,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
         </div>
       </> : <>
         {phase === 'connecting' && <Typography className="studio-progress-note" variant="body2">
-          Starting the browser session…
+          Connecting to the agent…
         </Typography>}
         {phase === 'live' ? <div className="studio-live-actions">
           <Button variant="outlined" startIcon={muted ? <Mic size={16} /> : <MicOff size={16} />}
@@ -404,7 +412,6 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
           </div>}
       </>}
     </>
-    {message && phase === 'idle' && <Alert className="studio-message" severity="info">{message}</Alert>}
   </Stack>;
 }
 
@@ -632,11 +639,6 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     && previewedTtsVoiceKey !== ttsVoiceKey;
   const displayVoiceName = (agent: AgentProfile) => query.data?.tts_voices_by_model[agent.tts_provider]?.[agent.tts_model]
     ?.find(voice => voice.id === agent.tts_voice)?.label || agent.tts_voice || agent.tts_model;
-  const displayVoiceGender = (agent: AgentProfile) => {
-    const voice = query.data?.tts_voices_by_model[agent.tts_provider]?.[agent.tts_model]?.find(item => item.id === agent.tts_voice);
-    const gender = voice?.gender || displayVoiceName(agent).match(/\b(male|female|neutral)\b/i)?.[1];
-    return gender ? gender[0].toUpperCase() + gender.slice(1).toLowerCase() : 'Voice selected';
-  };
   function updateSelectedTtsLanguage(languageCode: string) {
     setTtsPreviewLanguage(languageCode);
     const selectedLanguage = ttsPreviewLanguages.find(item => item.code === languageCode)?.label.split(' (')[0];
@@ -923,10 +925,6 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               title="Test agent" onClick={event => { event.stopPropagation(); setActiveStudio(agent); }}><Play size={16} /></IconButton>}
             <Chip className={`agent-post-call-chip ${agent.post_call_enabled ? 'is-enabled' : ''}`} size="small"
               label={agent.post_call_enabled ? 'Post-call on' : 'Post-call off'} />
-          </div>
-          <div className="agent-card-voice" title={displayVoiceName(agent)}>
-            <span className="agent-card-voice-icon"><Volume2 size={15} /></span>
-            <span><strong>{displayVoiceGender(agent)}</strong></span>
           </div>
           <div className="agent-connection-summary">
             {agent.connection_type === 'telephony' ? <Phone size={14} /> : <Wifi size={14} />}
