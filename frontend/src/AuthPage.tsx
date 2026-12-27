@@ -7,7 +7,7 @@ import { recordUiAction } from './telemetry';
 import { LoadingState } from './LoadingState';
 
 function Brand() {
-  return <div className="auth-brand"><span className="brand-mark" aria-hidden="true">{[12, 23, 33, 19, 28, 13].map((h, i) => <i key={i} style={{ height: h }} />)}</span>
+  return <div className="auth-brand"><img className="brand-mark" src="/chiefvoice-logo.png" alt="" />
     <span>ChiefVoice</span></div>;
 }
 
@@ -46,7 +46,7 @@ export default function AuthPage() {
         <div className="auth-banner-visual" aria-hidden="true">
           <div className="auth-banner-orbit auth-banner-orbit-one" />
           <div className="auth-banner-orbit auth-banner-orbit-two" />
-          <span className="auth-banner-mark"><AudioLines size={34} /></span>
+          <span className="auth-banner-mark"><img src="/chiefvoice-logo.png" alt="" /></span>
           <div className="auth-banner-wave">{[14, 28, 42, 23, 52, 35, 18, 44, 30, 55, 25, 41, 17, 34, 48, 21, 39, 15].map((height, index) => <i key={index} style={{ height }} />)}</div>
           <span className="auth-banner-caption">A clearer way to connect</span>
         </div>

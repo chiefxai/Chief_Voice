@@ -76,8 +76,7 @@ const featureForPage: Partial<Record<Page, string>> = {
 };
 
 function BrandMark() {
-  return <span className="brand-mark" aria-hidden="true">{[12, 23, 33, 19, 28, 13].map((h, i) =>
-    <i key={i} style={{ height: h }} />)}</span>;
+  return <img className="brand-mark" src="/chiefvoice-logo.png" alt="" />;
 }
 function SidebarLogo({ collapsed, interactive, onToggle }: {
   collapsed: boolean; interactive: boolean; onToggle: () => void;

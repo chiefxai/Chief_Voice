@@ -5,8 +5,7 @@ button { font: inherit; }
 .app-shell { min-height: 100vh; display: flex; }
 .sidebar { width: 270px; flex: 0 0 270px; background: #23292c; color: #edf0ef; display: flex; flex-direction: column; min-height: 100vh; position: sticky; top: 0; height: 100vh; padding: 29px 17px 19px; }
 .brand { display: flex; align-items: center; gap: 12px; padding: 0 9px 29px; }
-.brand-mark { height: 43px; width: 43px; border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 3px; background: #8ed4be; }
-.brand-mark i { width: 3px; border-radius: 4px; background: #173a3a; }
+.brand-mark { display: block; width: 43px; height: 43px; flex: 0 0 auto; object-fit: contain; }
 .brand strong { display: block; font-size: 20px; letter-spacing: -.4px; font-weight: 600; line-height: 1; }
 .brand span:not(.brand-mark) { display: block; color: #9aadb4; font-size: 12px; font-weight: 400; letter-spacing: 0; margin-top: 5px; }
 .workspace-tag { border: 1px solid #34454f; border-radius: 12px; display: flex; align-items: center; gap: 11px; padding: 11px; margin-bottom: 35px; }
@@ -29,8 +28,7 @@ button { font: inherit; }
 .workspace-brand.compact { margin: 0; padding: 0; color: #182b36; width: min(190px, calc(100vw - 140px)); max-width: none; border: 0; gap: 7px; }
 .workspace-brand.compact .workspace-label { min-width: 0; }
 .workspace-brand.compact:hover, .workspace-brand.compact:focus-visible { background: #edf5f1; }
-.workspace-brand.compact .brand-mark { width: 34px; height: 34px; gap: 2px; }
-.workspace-brand.compact .brand-mark i { width: 2px; max-height: 25px; }
+.workspace-brand.compact .brand-mark { width: 34px; height: 34px; }
 .workspace-brand.compact .workspace-label strong { font-size: 16px; }
 .workspace-brand.compact .workspace-label small { color: #647782; }
 .workspace-tag strong, .connection strong { display: block; font-size: 13px; font-weight: 650; margin-top: 2px; }
@@ -159,8 +157,7 @@ button { font: inherit; }
   .topbar { height: calc(60px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 16px 0; }
   .topbar .crumb { display: none; }
   .mobile-brand { display: flex; align-items: center; gap: 8px; }
-  .mobile-brand .brand-mark { width: 36px; height: 36px; gap: 2px; }
-  .mobile-brand .brand-mark i { width: 2px; max-height: 26px; }
+  .mobile-brand .brand-mark { width: 36px; height: 36px; }
   .mobile-brand strong { font-size: 19px; font-weight: 600; letter-spacing: -.4px; }
   .top-meta { gap: 8px; }
   .mobile-menu-button.MuiIconButton-root { display: inline-flex; color: #26383b; width: 40px; height: 40px; }
@@ -298,11 +295,6 @@ body::before {
   color: #f2effb;
   box-shadow: 12px 0 44px rgba(0, 0, 0, .15);
 }
-.brand-mark {
-  background: linear-gradient(145deg, #c4b5fd, #8b6de9);
-  box-shadow: 0 0 24px rgba(139, 92, 246, .24);
-}
-.brand-mark i { background: #171126; }
 .brand span:not(.brand-mark), .workspace-brand .workspace-label small,
 .workspace-tag small, .connection small { color: #9b95ac; }
 .workspace-tag { border-color: var(--cv-border); background: rgba(255, 255, 255, .018); }
@@ -3280,7 +3272,8 @@ html[data-theme="light"] .overview-page .overview-chart-card.MuiPaper-root { bac
 .auth-banner-visual { position: relative; display: grid; min-height: 220px; place-items: center; margin-top: 25px; overflow: hidden; }
 .auth-banner-orbit { position: absolute; width: 250px; height: 150px; border: 1px solid color-mix(in srgb, var(--cv-violet) 26%, transparent); border-radius: 50%; transform: rotate(-22deg); }
 .auth-banner-orbit-two { width: 340px; height: 190px; transform: rotate(24deg); opacity: .55; }
-.auth-banner-mark { position: absolute; top: 38px; display: grid; width: 76px; height: 76px; place-items: center; border: 1px solid color-mix(in srgb, var(--cv-violet) 38%, transparent); border-radius: 24px; color: #d5c8ff; background: color-mix(in srgb, var(--cv-violet) 14%, var(--cv-surface)); box-shadow: 0 0 70px color-mix(in srgb, var(--cv-violet) 20%, transparent); }
+.auth-banner-mark { position: absolute; top: 38px; display: grid; width: 76px; height: 76px; place-items: center; }
+.auth-banner-mark img { width: 100%; height: 100%; object-fit: contain; }
 .auth-banner-wave { position: absolute; bottom: 47px; display: flex; align-items: center; gap: 5px; }
 .auth-banner-wave i { width: 4px; border-radius: 99px; background: linear-gradient(180deg, #c7b5ff, #805be0); opacity: .9; }
 .auth-banner-caption { position: absolute; bottom: 9px; color: var(--cv-muted); font-size: 12px; letter-spacing: .03em; }
@@ -3288,7 +3281,6 @@ html[data-theme="light"] .overview-page .overview-chart-card.MuiPaper-root { bac
 .auth-card.MuiPaper-root { align-self: center; width: 100%; max-width: 500px; padding: clamp(26px, 4vw, 42px); background: var(--cv-surface); }
 .auth-card-brand { display: none; }
 html[data-theme="light"] .auth-aside { background: radial-gradient(ellipse at 50% 70%, rgba(117, 82, 199, .12), transparent 58%), linear-gradient(145deg, #faf9fd, #f4f1fa); }
-html[data-theme="light"] .auth-banner-mark { color: #6749b7; background: #f1ecfb; }
 @media (max-width: 900px) {
   .auth-screen { padding: 24px; }
   .auth-layout { grid-template-columns: minmax(0, .95fr) minmax(350px, 1.05fr); gap: 22px; }
