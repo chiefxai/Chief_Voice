@@ -3381,3 +3381,61 @@ html[data-theme="light"] .auth-banner-mark { color: #6749b7; background: #f1ecfb
   .settings-card.MuiPaper-root { padding: 18px 2px; }
   .settings-card-heading .MuiTypography-body2 { font-size: 12px; }
 }
+
+/* Give the voice orb the open, soft look of the reference while keeping both
+   directional audio traces available during a live session. */
+.agent-test-dialog .studio { gap: 17px; padding: 16px 12px 22px; }
+.studio-wave-panel { width: 100%; gap: 10px; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.chatgpt-waveform.studio-waveform {
+  width: 190px;
+  height: 190px;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+.chatgpt-waveform.studio-waveform::before {
+  z-index: -1;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 47% 31%, rgba(255, 255, 255, .9) 0 10%, rgba(229, 239, 255, .8) 30%, transparent 57%),
+    radial-gradient(ellipse at 73% 48%, rgba(214, 225, 255, .92) 0 15%, transparent 46%),
+    radial-gradient(ellipse at 34% 68%, rgba(188, 205, 255, .96) 0 18%, transparent 55%),
+    linear-gradient(165deg, #3973ef 0%, #8fb0ff 37%, #cbd7ff 74%, #aebffc 100%);
+  box-shadow: 0 18px 55px rgba(79, 117, 224, .2), inset -15px -17px 34px rgba(71, 93, 179, .16), inset 8px 7px 20px rgba(255, 255, 255, .28);
+  content: "";
+  filter: none;
+  animation: voice-orb-breathe 4.5s ease-in-out infinite;
+}
+.studio-wave-track { inset: 66px 28px; height: calc(100% - 132px); gap: 2px; }
+.studio-wave-track > span { width: 2px; min-width: 2px; flex-basis: 2px; min-height: 2px; opacity: .85; }
+.studio-wave-agent > span { background: linear-gradient(180deg, #e9ffad, #a3ed68); }
+.studio-wave-caller > span { background: linear-gradient(180deg, #fff2c5, #ffaf54); }
+.studio-selected-mode { margin: 2px 0; }
+.studio-phone-form { width: min(100%, 460px); gap: 13px; }
+.studio-contact-manager { display: grid; gap: 8px; }
+.studio-contact-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.studio-contact-add .MuiTextField-root { min-width: 0; }
+.studio-contact-add .MuiButton-root { min-height: 40px; }
+.studio-contact-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.studio-contact-list .MuiChip-root { max-width: 100%; cursor: pointer; }
+.studio-contact-list .MuiChip-label { overflow: hidden; text-overflow: ellipsis; }
+.studio-start-row { gap: 16px; }
+.studio-live-actions { gap: 12px; }
+.agent-test-dialog-title { min-height: 54px; padding: 14px 22px 8px !important; }
+.agent-test-dialog-title .MuiIconButton-root { margin-right: -8px; }
+html[data-theme="light"] .chatgpt-waveform.studio-waveform::before { box-shadow: 0 18px 55px rgba(76, 108, 200, .16), inset -15px -17px 34px rgba(71, 93, 179, .13), inset 8px 7px 20px rgba(255, 255, 255, .34); }
+@keyframes voice-orb-breathe {
+  0%, 100% { transform: scale(.98); }
+  50% { transform: scale(1.025); }
+}
+@media (max-width: 600px) {
+  .agent-test-dialog .studio { gap: 14px; padding: 12px 4px 18px; }
+  .chatgpt-waveform.studio-waveform { width: 156px; height: 156px; }
+  .studio-wave-track { inset: 54px 22px; height: calc(100% - 108px); }
+  .studio-phone-form { gap: 11px; }
+  .studio-contact-add { grid-template-columns: minmax(0, 1fr) auto; }
+}

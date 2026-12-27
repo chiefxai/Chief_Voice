@@ -36,6 +36,7 @@ const TTS_PREVIEW_SAMPLES: Record<string, string> = {
 const ENGLISH_TTS_SAMPLE = TTS_PREVIEW_SAMPLES['en-IN'];
 const TAMIL_TTS_SAMPLE = TTS_PREVIEW_SAMPLES['ta-IN'];
 const ANY_TTS_PURPOSE = '__any_purpose__';
+type StudioContact = { name: string; phone: string };
 const languagesOf = (agent: AgentProfile) => agent.languages?.length ? agent.languages : [agent.language].filter(Boolean);
 const providerName = (provider: string) => provider === 'gcp' ? 'Google Cloud' : provider === 'sarvam' ? 'Sarvam' : provider;
 const defaultModels = {
@@ -72,6 +73,15 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   const [message, setMessage] = useState('');
   const [mode, setMode] = useState<'web' | 'phone'>('web');
   const [destination, setDestination] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [savedContacts, setSavedContacts] = useState<StudioContact[]>(() => {
+    try {
+      const saved = localStorage.getItem(`chiefvoice.test-contacts.${agent.id}`);
+      const contacts = saved ? JSON.parse(saved) as unknown : [];
+      return Array.isArray(contacts) ? contacts.filter((item): item is StudioContact =>
+        Boolean(item) && typeof item.name === 'string' && typeof item.phone === 'string') : [];
+    } catch { return []; }
+  });
   const [recordingChoice, setRecordingChoice] = useState<'default' | 'off' | 'platform'>('default');
   const [recordingMenuAnchor, setRecordingMenuAnchor] = useState<HTMLElement | null>(null);
   const recording: RecordingMode = recordingChoice === 'default' ? recordingSettings.data?.mode || 'off' : recordingChoice;
@@ -94,6 +104,10 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   const normalizedDestination = destination.trim().replace(/[\s().-]/g, '');
   const validDestination = /^\+?[1-9]\d{1,14}$/.test(normalizedDestination)
     ? normalizedDestination.startsWith('+') ? normalizedDestination : `+${normalizedDestination}` : '';
+
+  useEffect(() => {
+    try { localStorage.setItem(`chiefvoice.test-contacts.${agent.id}`, JSON.stringify(savedContacts)); } catch { /* Local contact shortcuts are optional. */ }
+  }, [agent.id, savedContacts]);
 
   useEffect(() => {
     if (phase !== 'live' || mode !== 'web' || recording !== 'platform' || recordingStartedAt === null) {
@@ -216,7 +230,10 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
       const url = new URL(response.data.websocket_url);
       if (import.meta.env.DEV) { url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; url.host = location.host; }
       const session = new VoiceSession(
-        reason => { setPhase('idle'); setMuted(false); setRecordingStartedAt(null); setMessage(reason || 'Session ended.'); },
+        reason => {
+          setPhase('idle'); setMuted(false); setRecordingStartedAt(null); setMessage('');
+          notify(reason || 'Session ended.', 'info');
+        },
         (speaker, levels) => { setWaveSpeaker(speaker); setWaveforms(previous => ({ ...previous, [speaker]: levels })); },
       );
       liveSession.current = session;
@@ -322,6 +339,23 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
             value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
             error={!!destination && !validDestination}
             helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'} />
+          <div className="studio-contact-manager">
+            <div className="studio-contact-add">
+              <TextField label="Save quick contact" placeholder="Name" size="small" value={contactName}
+                onChange={event => setContactName(event.target.value)} disabled={phase !== 'idle'} inputProps={{ maxLength: 64 }} />
+              <Button size="small" variant="outlined" startIcon={<Plus size={15} />} disabled={phase !== 'idle' || !contactName.trim() || !validDestination}
+                onClick={() => {
+                  const next = { name: contactName.trim(), phone: validDestination };
+                  setSavedContacts(current => [...current.filter(contact => contact.phone !== next.phone), next].slice(-12));
+                  setContactName('');
+                }}>Save</Button>
+            </div>
+            {savedContacts.length > 0 && <div className="studio-contact-list" aria-label="Saved phone test contacts">
+              {savedContacts.map(contact => <Chip key={`${contact.name}:${contact.phone}`} size="small"
+                label={`${contact.name} · ${contact.phone}`} onClick={() => setDestination(contact.phone)}
+                onDelete={() => setSavedContacts(current => current.filter(item => item !== contact))} />)}
+            </div>}
+          </div>
           {phase === 'connecting' ? <>
             <Typography className="studio-progress-note" variant="body2">{message || 'Preparing your call…'}</Typography>
             <Button variant="outlined" onClick={() => { startGeneration.current++; setPhase('idle'); setMessage('Call setup cancelled.'); }}>Cancel setup</Button>
@@ -900,7 +934,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
             <Typography component="span" variant="overline">Live test</Typography>
             <Typography component="div" variant="h6">{activeStudio.name}</Typography>
           </div>
-          <IconButton aria-label="Close agent test" disabled={studioSessionMode === 'web'} onClick={() => setActiveStudio(null)}><X size={18} /></IconButton>
+          {studioSessionMode !== 'web' && <IconButton aria-label="Close agent test" onClick={() => setActiveStudio(null)}><X size={18} /></IconButton>}
         </DialogTitle>
         <DialogContent dividers>
           <VoiceStudio key={activeStudio.id} agent={activeStudio} readOnly={!canWrite} onSessionActivityChange={setStudioSessionMode} />
