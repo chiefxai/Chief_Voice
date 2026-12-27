@@ -64,10 +64,11 @@ def _summarize_amounts(rows) -> dict[str, dict]:
 
 
 class CreditLedgerStore:
-    """Append-only workspace credit ledger with idempotent usage debits."""
+    """Append-only owner-account credit ledger with idempotent usage debits."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = database_location(path)
+        self.account_resolver = None
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
@@ -97,7 +98,37 @@ class CreditLedgerStore:
                 );
                 CREATE INDEX IF NOT EXISTS workspace_credit_ledger_history
                     ON workspace_credit_ledger(customer_id, created_at DESC, entry_id);
+                CREATE TABLE IF NOT EXISTS workspace_credit_account_migrations (
+                    workspace_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, migrated_at TEXT NOT NULL
+                );
             """)
+
+    def migrate_workspace_accounts(self, owners: dict[str, str]) -> None:
+        """Copy historical workspace entries into their owner's shared account once."""
+        if not owners:
+            return
+        for workspace_id, owner_id in owners.items():
+            with self._connection() as db:
+                migrated_owner = db.execute("SELECT owner_id FROM workspace_credit_account_migrations WHERE workspace_id = ?",
+                                            (workspace_id,)).fetchone()
+            if migrated_owner and migrated_owner["owner_id"] == owner_id:
+                continue
+            self.reconcile_usage(workspace_id, owner_id)
+            with self._connection() as db:
+                rows = db.execute("SELECT * FROM workspace_credit_ledger WHERE customer_id = ? ORDER BY created_at, entry_id",
+                                  (workspace_id,)).fetchall()
+                migrated = [(str(uuid4()), owner_id, row["entry_type"], row["amount"], row["currency"],
+                    row["source"], f"owner-migration:{workspace_id}:{row['idempotency_key']}",
+                    row["external_reference"], row["description"], row["actor_id"], row["created_at"]) for row in rows]
+                if migrated:
+                    db.executemany("""INSERT INTO workspace_credit_ledger
+                        (entry_id, customer_id, entry_type, amount, currency, source, idempotency_key,
+                         external_reference, description, actor_id, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (customer_id, idempotency_key) DO NOTHING""", migrated)
+                db.execute("""INSERT INTO workspace_credit_account_migrations (workspace_id, owner_id, migrated_at)
+                    VALUES (?, ?, ?) ON CONFLICT (workspace_id) DO UPDATE SET owner_id = excluded.owner_id,
+                    migrated_at = excluded.migrated_at""", (workspace_id, owner_id, _now()))
 
     def grant(self, customer_id: str, amount: object, currency: str, description: str,
               actor_id: str | None, *, source: str = "manual_admin",
@@ -149,13 +180,15 @@ class CreditLedgerStore:
         return len(rows)
 
     def summary(self, customer_id: str) -> dict:
-        self.reconcile_usage(customer_id)
+        account_id = self.account_resolver(customer_id) if self.account_resolver else None
+        account_id = account_id or customer_id
+        self.reconcile_usage(customer_id, account_id)
         with self._connection() as db:
             rows = db.execute("SELECT currency, amount FROM workspace_credit_ledger WHERE customer_id = ?",
-                (customer_id,)).fetchall()
+                (account_id,)).fetchall()
             latest = db.execute("""SELECT entry_id, entry_type, amount, currency, source, description,
                 external_reference, created_at FROM workspace_credit_ledger WHERE customer_id = ?
-                ORDER BY created_at DESC, entry_id DESC LIMIT 20""", (customer_id,)).fetchall()
+                ORDER BY created_at DESC, entry_id DESC LIMIT 20""", (account_id,)).fetchall()
         balances = [{"currency": currency, **amounts}
                     for currency, amounts in _summarize_amounts(rows).items()]
         return {"balances": balances, "entries": [dict(row) for row in latest]}
@@ -163,31 +196,37 @@ class CreditLedgerStore:
     def summaries(self, customer_ids: list[str]) -> dict[str, dict]:
         if not customer_ids:
             return {}
+        account_ids = {customer_id: (self.account_resolver(customer_id) if self.account_resolver else None) or customer_id
+                       for customer_id in customer_ids}
         for customer_id in customer_ids:
-            self.reconcile_usage(customer_id)
-        placeholders = ",".join("?" for _ in customer_ids)
+            self.reconcile_usage(customer_id, account_ids[customer_id])
+        unique_accounts = sorted(set(account_ids.values()))
+        placeholders = ",".join("?" for _ in unique_accounts)
         with self._connection() as db:
             rows = db.execute(f"SELECT customer_id, currency, amount FROM workspace_credit_ledger "
-                              f"WHERE customer_id IN ({placeholders})", customer_ids).fetchall()
+                              f"WHERE customer_id IN ({placeholders})", unique_accounts).fetchall()
         grouped: dict[str, list] = {customer_id: [] for customer_id in customer_ids}
         for row in rows:
-            grouped[row["customer_id"]].append(row)
+            for customer_id, account_id in account_ids.items():
+                if account_id == row["customer_id"]:
+                    grouped[customer_id].append(row)
         return {customer_id: {"balances": [{"currency": currency, **amounts}
                                              for currency, amounts in _summarize_amounts(entries).items()]}
                 for customer_id, entries in grouped.items()}
 
-    def reconcile_usage(self, customer_id: str) -> None:
+    def reconcile_usage(self, customer_id: str, account_id: str | None = None) -> None:
         """Retry missed ledger writes from the durable AI usage event log."""
+        account_id = account_id or (self.account_resolver(customer_id) if self.account_resolver else None) or customer_id
         with self._connection() as db:
             rows = db.execute("""SELECT event_id, category, provider_id, model_id, metric, quantity,
                 customer_rate, currency FROM ai_usage_events WHERE customer_id = ?
                 AND customer_rate IS NOT NULL AND quantity > 0 AND NOT EXISTS (
                     SELECT 1 FROM workspace_credit_ledger ledger
-                    WHERE ledger.customer_id = ai_usage_events.customer_id
+                    WHERE ledger.customer_id = ?
                       AND ledger.idempotency_key = 'usage:' || ai_usage_events.event_id
-                )""", (customer_id,)).fetchall()
+                )""", (customer_id, account_id)).fetchall()
         if rows:
-            self.charge_usage(customer_id, [dict(row) for row in rows])
+            self.charge_usage(account_id, [dict(row) for row in rows])
 
 
 class CreditFundingService:

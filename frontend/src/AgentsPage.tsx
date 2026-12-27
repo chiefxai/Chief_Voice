@@ -359,7 +359,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
                 setSavedContacts(current => current.filter(item => item !== contact));
               }}><X size={14} /></IconButton>
             </li>}
-            renderInput={params => <TextField {...params} label="Number to call" type="tel" placeholder="10-digit number or +91…"
+            renderInput={params => <TextField {...params} label="Number to call" type="tel" placeholder="Type or choose a number"
               error={!!destination && !validDestination}
               onBlur={() => { if (validDestination) setDestination(validDestination); }}
               helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'}
@@ -639,6 +639,11 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     && previewedTtsVoiceKey !== ttsVoiceKey;
   const displayVoiceName = (agent: AgentProfile) => query.data?.tts_voices_by_model[agent.tts_provider]?.[agent.tts_model]
     ?.find(voice => voice.id === agent.tts_voice)?.label || agent.tts_voice || agent.tts_model;
+  const displayVoiceGender = (agent: AgentProfile) => {
+    const voice = query.data?.tts_voices_by_model[agent.tts_provider]?.[agent.tts_model]?.find(item => item.id === agent.tts_voice);
+    const gender = voice?.gender || displayVoiceName(agent).match(/\b(male|female|neutral)\b/i)?.[1];
+    return gender ? gender[0].toUpperCase() + gender.slice(1).toLowerCase() : 'Voice selected';
+  };
   function updateSelectedTtsLanguage(languageCode: string) {
     setTtsPreviewLanguage(languageCode);
     const selectedLanguage = ttsPreviewLanguages.find(item => item.code === languageCode)?.label.split(' (')[0];

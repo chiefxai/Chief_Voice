@@ -330,10 +330,17 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(platform_pricing.initialize)
     credit_ledger = CreditLedgerStore(settings.db_path)
     await asyncio.to_thread(credit_ledger.initialize)
-    credit_funding = CreditFundingService(credit_ledger)
+    credit_ledger.account_resolver = workspace_access.credit_account_for_workspace
     usage_meter = UsageMeterStore(settings.db_path)
     usage_meter.credit_ledger = credit_ledger
+    usage_meter.credit_account_resolver = workspace_access.credit_account_for_workspace
     await asyncio.to_thread(usage_meter.initialize)
+    workspace_owner_ids = {
+        workspace["id"]: owner_id for workspace in await asyncio.to_thread(workspace_store.list)
+        if (owner_id := await asyncio.to_thread(workspace_access.credit_account_for_workspace, workspace["id"]))
+    }
+    await asyncio.to_thread(credit_ledger.migrate_workspace_accounts, workspace_owner_ids)
+    credit_funding = CreditFundingService(credit_ledger)
     platform_agent_capabilities = PlatformAgentCapabilitiesStore(settings.db_path)
     await asyncio.to_thread(platform_agent_capabilities.initialize)
     feature_flags = FeatureFlagStore(settings.db_path)
@@ -589,7 +596,8 @@ async def charge_telephony_call(state, call: CallRecord) -> None:
             rate.get("incremental_pulse_seconds") if rate else None,
         )
         if rate and rate.get("customer_price") is not None and billable_seconds:
-            await asyncio.to_thread(state.credit_ledger.charge_usage, call.customer_id, [{
+            credit_account_id = await asyncio.to_thread(state.workspace_access.credit_account_for_workspace, call.customer_id)
+            await asyncio.to_thread(state.credit_ledger.charge_usage, credit_account_id or call.customer_id, [{
                 "event_id": f"call:{call.session_id}:telephony",
                 "category": "telephony", "provider_id": call.provider,
                 "model_id": call.provider, "metric": metric,
@@ -2490,7 +2498,7 @@ class PlatformPricingBody(BaseModel):
 
 
 class CreditGrantBody(BaseModel):
-    customer_id: str = Field(min_length=1, max_length=200)
+    user_id: str = Field(min_length=1, max_length=200)
     amount: str = Field(min_length=1, max_length=40)
     description: str = Field(default="Manual credit allocation", max_length=240)
     idempotency_key: str | None = Field(default=None, max_length=200)
@@ -2730,38 +2738,36 @@ async def get_platform_pricing(request: Request) -> dict:
 @app.get("/platform-admin/credits")
 async def get_platform_credits(request: Request) -> dict:
     require_super_admin(request)
-    stored = await asyncio.to_thread(request.app.state.workspace_store.list)
-    labels = {workspace["id"]: workspace["label"] for workspace in stored}
-    customer_ids = sorted(set(labels) | set(request.app.state.directory.customers))
-    summaries = await asyncio.to_thread(request.app.state.credit_ledger.summaries, customer_ids)
+    owners = await asyncio.to_thread(request.app.state.workspace_access.credit_owners)
     pricing = await asyncio.to_thread(request.app.state.platform_pricing.get)
     currency = pricing["currency"]
-    workspaces = []
-    for customer_id in customer_ids:
-        balances = summaries.get(customer_id, {}).get("balances", [])
+    users = []
+    for owner in owners:
+        summary = await asyncio.to_thread(request.app.state.credit_ledger.summary, owner["user_id"])
+        balances = summary.get("balances", [])
         current = next((item for item in balances if item["currency"] == currency), None)
-        workspaces.append({"customer_id": customer_id, "label": labels.get(customer_id, customer_id),
+        users.append({**owner,
                            "currency": currency, "allocated": current["allocated"] if current else 0,
                            "used": current["used"] if current else 0,
                            "balance": current["balance"] if current else 0, "balances": balances})
-    return {"currency": currency, "workspaces": workspaces}
+    return {"currency": currency, "users": users}
 
 
 @app.post("/platform-admin/credits/grants")
 async def grant_platform_credits(body: CreditGrantBody, request: Request) -> dict:
     session = require_super_admin(request)
-    if body.customer_id not in request.app.state.directory.customers:
-        raise HTTPException(404, "Workspace not found")
+    if await asyncio.to_thread(request.app.state.auth_provider.user_by_id, body.user_id) is None:
+        raise HTTPException(404, "User not found")
     currency = (await asyncio.to_thread(request.app.state.platform_pricing.get))["currency"]
     try:
         entry = await asyncio.to_thread(
-            request.app.state.credit_funding.issue, body.customer_id, body.amount, currency,
+            request.app.state.credit_funding.issue, body.user_id, body.amount, currency,
             body.description, source="manual_admin", actor_id=session["user"]["id"],
             idempotency_key=body.idempotency_key,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    summary = await asyncio.to_thread(request.app.state.credit_ledger.summary, body.customer_id)
+    summary = await asyncio.to_thread(request.app.state.credit_ledger.summary, body.user_id)
     current = next((item for item in summary["balances"] if item["currency"] == currency), None)
     return {"entry": entry, "balance": current["balance"] if current else 0,
             "allocated": current["allocated"] if current else 0, "used": current["used"] if current else 0,

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, MenuItem, Paper, TablePagination, TextField, Typography } from '@mui/material';
-import { RefreshCw, Save } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Save } from 'lucide-react';
 import { getPlatformPricing, PlatformPricingRate, savePlatformPricing, errorMessage } from './api';
 import { useToast } from './ToastProvider';
 import { LoadingState } from './LoadingState';
@@ -21,6 +21,7 @@ export default function PlatformPricingPage() {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [page, setPage] = useState(0);
   const [limit, setLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
+  const [selectedCategory, setSelectedCategory] = useState<PlatformPricingRate['category'] | null>(null);
   useEffect(() => {
     if (!pricing.data) return;
     setCurrency(pricing.data.currency);
@@ -31,19 +32,23 @@ export default function PlatformPricingPage() {
     }])));
   }, [pricing.data]);
 
-  const rows = pricing.data?.rates || [];
+  const allRows = pricing.data?.rates || [];
+  const rows = selectedCategory ? allRows.filter(rate => rate.category === selectedCategory) : [];
   const pages = Math.max(0, Math.ceil(rows.length / limit) - 1);
   const visiblePage = Math.min(page, pages);
   const visibleRows = rows.slice(visiblePage * limit, visiblePage * limit + limit);
-  const configuredCount = useMemo(() => Object.values(drafts).filter(row => row.provider_cost || row.customer_price).length, [drafts]);
-  const hasUnsavedChanges = useMemo(() => currency !== (pricing.data?.currency || 'USD') || rows.some(rate => {
+  const configuredCount = useMemo(() => rows.filter(rate => {
+    const draft = drafts[rateKey(rate)];
+    return draft && (draft.provider_cost || draft.customer_price);
+  }).length, [rows, drafts]);
+  const hasUnsavedChanges = useMemo(() => currency !== (pricing.data?.currency || 'USD') || allRows.some(rate => {
     const draft = drafts[rateKey(rate)];
     return draft && (draft.provider_cost !== (rate.provider_cost || '') || draft.customer_price !== (rate.customer_price || '')
       || draft.first_pulse_seconds !== String(rate.first_pulse_seconds ?? 60)
       || draft.incremental_pulse_seconds !== String(rate.incremental_pulse_seconds ?? 60));
-  }), [rows, drafts, currency, pricing.data?.currency]);
+  }), [allRows, drafts, currency, pricing.data?.currency]);
   const save = useMutation({ mutationFn: async () => savePlatformPricing({ currency,
-    rates: rows.map(rate => {
+    rates: allRows.map(rate => {
       const draft = drafts[rateKey(rate)];
       return { ...rate, provider_cost: draft.provider_cost, customer_price: draft.customer_price,
         first_pulse_seconds: rate.category === 'telephony' ? Number(draft.first_pulse_seconds) : null,
@@ -70,14 +75,26 @@ export default function PlatformPricingPage() {
         </TextField>
         <Button variant="contained" startIcon={<Save size={16} />} disabled={!hasUnsavedChanges || pricing.isPending || pricing.isError || save.isPending}
           onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : 'Save changes'}</Button>
-        <Button className="platform-admin-refresh" variant="outlined" startIcon={<RefreshCw size={16} />} disabled={pricing.isFetching || hasUnsavedChanges}
-          onClick={() => { void client.invalidateQueries({ queryKey: ['platform-pricing'] }); }}>Refresh</Button>
+        <Button className="platform-admin-refresh" variant="outlined" aria-label="Refresh prices" title="Refresh prices" disabled={pricing.isFetching || hasUnsavedChanges}
+          onClick={() => { void client.invalidateQueries({ queryKey: ['platform-pricing'] }); }}><RefreshCw size={16} /></Button>
       </>} />
     {pricing.isError && <Alert severity="error">Could not load platform pricing. {errorMessage(pricing.error)}</Alert>}
-    <Paper className="platform-pricing-panel" elevation={0}>
+    {!selectedCategory && !pricing.isPending && <section className="platform-pricing-categories" aria-label="Pricing categories">
+      {(['telephony', 'stt', 'tts', 'llm'] as const).map(category => {
+        const categoryRates = allRows.filter(rate => rate.category === category);
+        const configured = categoryRates.filter(rate => rate.provider_cost || rate.customer_price).length;
+        return <button className="platform-pricing-category" key={category} onClick={() => { setSelectedCategory(category); setPage(0); }}>
+          <span className="platform-pricing-category-icon">{category === 'telephony' ? '☎' : category.toUpperCase()}</span>
+          <span className="platform-pricing-category-copy"><strong>{serviceName(category)}</strong><small>{categoryRates.length} provider rates · {configured} configured</small></span>
+          <span className="platform-pricing-category-arrow" aria-hidden="true">→</span>
+        </button>;
+      })}
+    </section>}
+    {selectedCategory && <Paper className="platform-pricing-panel" elevation={0}>
       <div className="platform-pricing-panel-heading">
-        <div><Typography component="h2">Provider rates</Typography>
-          <Typography variant="body2" color="text.secondary">Platform-wide rates by provider and usage unit. Carrier pulse rounding applies only to ChiefVoice-managed numbers.</Typography></div>
+        <div className="platform-pricing-category-title"><Button size="small" startIcon={<ArrowLeft size={15} />} onClick={() => setSelectedCategory(null)}>All services</Button>
+          <div><Typography component="h2">{serviceName(selectedCategory)} rates</Typography>
+          <Typography variant="body2" color="text.secondary">Provider costs and customer prices by usage unit. Carrier pulse rounding applies only to ChiefVoice-managed numbers.</Typography></div></div>
         <span>{configuredCount} / {rows.length} configured</span>
       </div>
       {pricing.isPending ? <TableLoadingSkeleton columns={6} rows={7} label="Loading provider rates" /> : <>
@@ -118,8 +135,8 @@ export default function PlatformPricingPage() {
           onPageChange={(_, nextPage) => setPage(nextPage)}
           onRowsPerPageChange={event => { setLimit(Number(event.target.value)); setPage(0); }} />
       </>}
-      <div className="platform-pricing-note">Set the first and next pulse in seconds (for example 60 / 60 or 60 / 6). Customer-owned carrier accounts are never charged carrier credits.</div>
-    </Paper>
+      {selectedCategory === 'telephony' && <div className="platform-pricing-note">Set the first and next pulse in seconds (for example 60 / 60 or 60 / 6). Customer-owned carrier accounts are never charged carrier credits.</div>}
+    </Paper>}
   </div>;
 }
 

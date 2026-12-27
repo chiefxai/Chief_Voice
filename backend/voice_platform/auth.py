@@ -41,6 +41,8 @@ class WorkspaceAccessStore(Protocol):
     def memberships_page(self, user_id: str, limit: int, offset: int) -> tuple[list[dict], int]: ...
     def role_for(self, user_id: str, workspace_id: str) -> Role | None: ...
     def members(self, workspace_id: str) -> list[dict]: ...
+    def credit_account_for_workspace(self, workspace_id: str) -> str | None: ...
+    def credit_owners(self) -> list[dict]: ...
     def members_page(self, workspace_id: str, limit: int, offset: int) -> tuple[list[dict], int]: ...
     def add_member(self, workspace_id: str, user_id: str, role: Role) -> None: ...
     def update_role(self, workspace_id: str, user_id: str, role: Role) -> dict | None: ...
@@ -233,6 +235,26 @@ class SQLiteWorkspaceAccessStore:
                 WHERE m.workspace_id = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, m.created_at""",
                               (workspace_id,)).fetchall()
         return [{"user_id": row["user_id"], "role": row["role"], "membership_created_at": row["created_at"]} for row in rows]
+
+    def credit_account_for_workspace(self, workspace_id: str) -> str | None:
+        with closing(self._connection()) as db:
+            row = db.execute("SELECT user_id FROM workspace_memberships WHERE workspace_id = ? AND role = 'owner' LIMIT 1",
+                             (workspace_id,)).fetchone()
+        return str(row["user_id"]) if row else None
+
+    def credit_owners(self) -> list[dict]:
+        with closing(self._connection()) as db:
+            rows = db.execute("""SELECT u.id AS user_id, u.display_name, u.email,
+                    m.workspace_id, COALESCE(w.label, m.workspace_id) AS workspace_label
+                FROM auth_users u JOIN workspace_memberships m ON m.user_id = u.id AND m.role = 'owner'
+                LEFT JOIN console_workspaces w ON w.id = m.workspace_id
+                ORDER BY u.display_name COLLATE NOCASE, u.email COLLATE NOCASE, workspace_label COLLATE NOCASE""").fetchall()
+        owners: dict[str, dict] = {}
+        for row in rows:
+            owner = owners.setdefault(row["user_id"], {"user_id": row["user_id"],
+                "display_name": row["display_name"], "email": row["email"], "workspaces": []})
+            owner["workspaces"].append({"customer_id": row["workspace_id"], "label": row["workspace_label"]})
+        return list(owners.values())
 
     def members_page(self, workspace_id: str, limit: int, offset: int) -> tuple[list[dict], int]:
         with closing(self._connection()) as db:

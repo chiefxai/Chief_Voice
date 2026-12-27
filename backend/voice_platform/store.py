@@ -387,6 +387,11 @@ class CallStore:
                     AND substr(COALESCE(hangup_observed_at, answered_observed_at), 1, 10) >= ?
                     AND substr(COALESCE(hangup_observed_at, answered_observed_at), 1, 10) <= ?
                 GROUP BY substr(COALESCE(hangup_observed_at, answered_observed_at), 1, 10)""", (start, end)).fetchall()
+            channel_rows = db.execute("""SELECT CASE
+                    WHEN channel IN ('web', 'mobile') THEN 'Direct'
+                    WHEN outbound_job_id IS NOT NULL THEN 'Outbound'
+                    ELSE 'Inbound' END AS label, COUNT(*) AS calls
+                FROM calls GROUP BY label ORDER BY label""").fetchall()
         daily = {row["day"]: int(row["total"] or 0) for row in daily_rows}
         return {
             "total_calls": int(summary["total_calls"] or 0),
@@ -410,6 +415,8 @@ class CallStore:
             "daily_calls": [{"date": (first_day + timedelta(days=offset)).isoformat(),
                              "calls": daily.get((first_day + timedelta(days=offset)).isoformat(), 0)}
                             for offset in range(7)],
+            "channel_mix": [{"label": row["label"], "calls": int(row["calls"] or 0)}
+                            for row in channel_rows],
         }
 
     def open_carrier_calls(self) -> list[CallRecord]:

@@ -32,6 +32,7 @@ class UsageMeterStore:
     def __init__(self, path: str | Path, credit_ledger=None) -> None:
         self.path = database_location(path)
         self.credit_ledger = credit_ledger
+        self.credit_account_resolver = None
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
@@ -96,7 +97,8 @@ class UsageMeterStore:
                 ON CONFLICT (event_id) DO NOTHING
             """, rows)
         if self.credit_ledger is not None:
-            self.credit_ledger.charge_usage(customer_id, credit_rows)
+            account_id = self.credit_account_resolver(customer_id) if self.credit_account_resolver else None
+            self.credit_ledger.charge_usage(account_id or customer_id, credit_rows)
 
     def get_session(self, customer_id: str, session_id: str) -> dict:
         with self._connection() as db:
