@@ -166,7 +166,9 @@ export const saveFeatureFlags = async (flags: FeatureFlag[]) =>
 export type RecordingMode = 'off' | 'provider' | 'platform';
 export type WorkspaceApiKey = { id: string; name: string; prefix: string; created_at: string;
   last_used_at: string | null; revoked_at: string | null };
-export type WorkspaceSettings = { platform_recording_enabled: boolean; recording_notice_enabled: boolean; api_keys: WorkspaceApiKey[] };
+export type WorkspaceTestMode = 'web' | 'phone';
+export type WorkspaceSettings = { platform_recording_enabled: boolean; recording_notice_enabled: boolean;
+  default_test_mode: WorkspaceTestMode; api_keys: WorkspaceApiKey[] };
 export const getWorkspaceSettings = async (workspaceId = customer) =>
   (await api.get<WorkspaceSettings>(`/customers/${encodeURIComponent(workspaceId)}/settings`)).data;
 export const setPlatformRecordingDefault = async (enabled: boolean, workspaceId = customer) =>
@@ -176,6 +178,10 @@ export const setPlatformRecordingDefault = async (enabled: boolean, workspaceId 
 export const setRecordingNoticeEnabled = async (enabled: boolean, workspaceId = customer) =>
   (await api.put<{ recording_notice_enabled: boolean }>(
     `/customers/${encodeURIComponent(workspaceId)}/settings/recording-notice`, { recording_notice_enabled: enabled },
+  )).data;
+export const setWorkspaceDefaultTestMode = async (defaultTestMode: WorkspaceTestMode, workspaceId = customer) =>
+  (await api.put<{ default_test_mode: WorkspaceTestMode }>(
+    `/customers/${encodeURIComponent(workspaceId)}/settings/test-mode`, { default_test_mode: defaultTestMode },
   )).data;
 export const generateWorkspaceApiKey = async (name: string, workspaceId = customer) =>
   (await api.post<{ api_key: WorkspaceApiKey; key: string }>(

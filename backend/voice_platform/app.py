@@ -2039,6 +2039,10 @@ class RecordingNoticeSettingBody(BaseModel):
     recording_notice_enabled: bool
 
 
+class WorkspaceTestModeBody(BaseModel):
+    default_test_mode: str
+
+
 class WorkspaceApiKeyBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
@@ -2062,9 +2066,11 @@ async def get_workspace_settings(customer_id: str, request: Request) -> dict:
     recording_notice_enabled = await asyncio.to_thread(
         state.store.get_customer_recording_notice_enabled, customer_id,
     )
+    default_test_mode = await asyncio.to_thread(state.store.get_customer_default_test_mode, customer_id)
     api_keys = await asyncio.to_thread(state.workspace_access.list_api_keys, customer_id)
     return {"platform_recording_enabled": mode == "platform",
-            "recording_notice_enabled": recording_notice_enabled, "api_keys": api_keys}
+            "recording_notice_enabled": recording_notice_enabled,
+            "default_test_mode": default_test_mode, "api_keys": api_keys}
 
 
 @app.put("/customers/{customer_id}/settings/recording")
@@ -2088,6 +2094,23 @@ async def update_recording_notice_setting(customer_id: str, body: RecordingNotic
         customer_id, body.recording_notice_enabled, mode,
     )
     return {"recording_notice_enabled": enabled}
+
+
+@app.put("/customers/{customer_id}/settings/test-mode")
+async def update_workspace_test_mode(customer_id: str, body: WorkspaceTestModeBody,
+                                     request: Request) -> dict:
+    require_workspace_manager(customer_id, request)
+    state = request.app.state
+    mode = await asyncio.to_thread(state.store.get_customer_recording_mode, customer_id)
+    recording_mode = mode or state.directory.customers[customer_id].recording_mode or state.settings.recording_mode
+    try:
+        default_test_mode = await asyncio.to_thread(
+            state.store.set_customer_default_test_mode,
+            customer_id, body.default_test_mode, recording_mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"default_test_mode": default_test_mode}
 
 
 @app.post("/customers/{customer_id}/api-keys", status_code=201)

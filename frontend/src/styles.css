@@ -455,6 +455,8 @@ body::before {
 .studio-mode-choice-copy small { color: var(--cv-muted); font-size: 11px; font-weight: 400; }
 .studio-mode-choice-arrow { margin-left: auto; color: var(--cv-muted); }
 .studio-selected-mode { display: flex; justify-content: center; margin: -3px 0 2px; }
+.studio-phone-form { display: grid; width: min(100%, 420px); gap: 10px; margin: 0 auto; }
+.studio-phone-form > .MuiButton-root { justify-self: center; }
 .studio-live-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; }
 .studio-call-note.MuiTypography-root, .studio-progress-note.MuiTypography-root { width: min(100%, 560px); color: var(--cv-muted); text-align: center; }
 .studio-recording-select.MuiTextField-root { width: min(100%, 300px); }
@@ -2978,7 +2980,9 @@ html[data-theme="light"] .phone-number-table tbody { background: transparent; }
 .ai-usage-breakdown span { min-width: 0; color: var(--cv-text); overflow-wrap: anywhere; font-size: 12px; }
 .ai-usage-breakdown small { flex: 0 0 auto; color: var(--cv-muted); font-size: 11px; }
 .workspace-settings-page { width: min(100%, 960px); }
-.settings-card.MuiPaper-root { padding: 22px; }
+.settings-card.MuiPaper-root { padding: 22px; border: 0; background: transparent; box-shadow: none; }
+.settings-test-mode { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--cv-border); }
+.settings-test-mode-toggle { margin-top: 16px; }
 .settings-card-heading { display: flex; align-items: flex-start; gap: 13px; }
 .settings-card-heading .MuiTypography-h6, .settings-card > .MuiTypography-h6 { color: var(--cv-text); font-size: 18px; font-weight: 650; }
 .settings-card-heading .MuiTypography-body2, .settings-card > .MuiTypography-body2 { margin-top: 4px; color: var(--cv-muted); }

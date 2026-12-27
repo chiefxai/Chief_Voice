@@ -146,6 +146,7 @@ class CallStore:
                     customer_id TEXT PRIMARY KEY,
                     mode TEXT NOT NULL CHECK (mode IN ('off', 'provider', 'platform')),
                     recording_notice_enabled INTEGER NOT NULL DEFAULT 1,
+                    default_test_mode TEXT NOT NULL DEFAULT 'web',
                     updated_at TEXT NOT NULL
                 )
                 """
@@ -153,6 +154,8 @@ class CallStore:
             customer_recording_columns = {row["name"] for row in db.execute("PRAGMA table_info(customer_recording_settings)")}
             if "recording_notice_enabled" not in customer_recording_columns:
                 db.execute("ALTER TABLE customer_recording_settings ADD COLUMN recording_notice_enabled INTEGER NOT NULL DEFAULT 1")
+            if "default_test_mode" not in customer_recording_columns:
+                db.execute("ALTER TABLE customer_recording_settings ADD COLUMN default_test_mode TEXT NOT NULL DEFAULT 'web'")
             recording_columns = {row["name"] for row in db.execute("PRAGMA table_info(recordings)")}
             if "storage_key" not in recording_columns:
                 db.execute("ALTER TABLE recordings ADD COLUMN storage_key TEXT")
@@ -214,6 +217,31 @@ class CallStore:
                 (customer_id, mode, int(enabled), _utc_now()),
             )
         return bool(enabled)
+
+    def get_customer_default_test_mode(self, customer_id: str) -> str:
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT default_test_mode FROM customer_recording_settings WHERE customer_id = ?",
+                (customer_id,),
+            ).fetchone()
+            return str(row["default_test_mode"]) if row else "web"
+
+    def set_customer_default_test_mode(self, customer_id: str, test_mode: str, recording_mode: str) -> str:
+        if not customer_id or test_mode not in {"web", "phone"}:
+            raise ValueError("Default test mode must be web or phone")
+        if recording_mode not in {"off", "provider", "platform"}:
+            raise ValueError("Recording mode must be off, provider, or platform")
+        with self._connection() as db:
+            db.execute(
+                """INSERT INTO customer_recording_settings
+                     (customer_id, mode, default_test_mode, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (customer_id) DO UPDATE SET
+                     default_test_mode = excluded.default_test_mode,
+                     updated_at = excluded.updated_at""",
+                (customer_id, recording_mode, test_mode, _utc_now()),
+            )
+        return test_mode
 
     def get_recording(self, session_id: str) -> RecordingRecord:
         with self._connection() as db:

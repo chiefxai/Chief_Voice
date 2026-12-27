@@ -4,8 +4,8 @@ import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { ArrowLeft, ArrowRight, AudioLines, BookOpen, CircleDot, Mic, MicOff, Pencil, Play, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
-import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
+import { ArrowLeft, AudioLines, BookOpen, CircleDot, Mic, MicOff, Pencil, Play, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
+import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -63,13 +63,14 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   const notify = useToast();
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
   const recordingSettings = useQuery({ queryKey: ['recording'], queryFn: getRecording });
+  const workspaceSettings = useQuery({ queryKey: ['workspace-settings'], queryFn: () => getWorkspaceSettings() });
   const [phase, setPhase] = useState<'idle' | 'connecting' | 'live'>('idle');
   const [waveSpeaker, setWaveSpeaker] = useState<VoiceWaveSpeaker>('you');
   const [waveforms, setWaveforms] = useState<{ you: number[]; agent: number[] }>(() => ({
     you: Array.from({ length: 24 }, () => 0.035), agent: Array.from({ length: 24 }, () => 0.035),
   }));
   const [message, setMessage] = useState('');
-  const [mode, setMode] = useState<'choose' | 'web' | 'phone'>('choose');
+  const [mode, setMode] = useState<'web' | 'phone'>('web');
   const [destination, setDestination] = useState('');
   const [recordingChoice, setRecordingChoice] = useState<'default' | 'off' | 'platform'>('default');
   const [recordingMenuAnchor, setRecordingMenuAnchor] = useState<HTMLElement | null>(null);
@@ -81,8 +82,11 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   const [endingCall, setEndingCall] = useState(false);
 
   useEffect(() => {
-    onSessionActivityChange?.(phase === 'idle' || mode === 'choose' ? 'idle' : mode);
+    onSessionActivityChange?.(phase === 'idle' ? 'idle' : mode);
   }, [mode, onSessionActivityChange, phase]);
+  useEffect(() => {
+    if (workspaceSettings.data?.default_test_mode) setMode(workspaceSettings.data.default_test_mode);
+  }, [workspaceSettings.data?.default_test_mode]);
   const startGeneration = useRef(0);
   const liveSession = useRef<VoiceSession | null>(null);
   const phoneBatchRef = useRef<Outbound | null>(null);
@@ -173,7 +177,6 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   }, [mode, phase, phoneBatch?.batch_id, endingCall]);
 
   async function start() {
-    if (mode === 'choose') return;
     if (mode === 'phone') {
       if (!validDestination || !agent.outbound_number_id) return;
       const generation = ++startGeneration.current;
@@ -275,8 +278,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
       <MenuItem selected={recordingChoice === 'platform'} onClick={() => { setRecordingChoice('platform'); setRecordingMenuAnchor(null); }}>Platform recording</MenuItem>
     </Menu>
   </>;
-  const statusLabel = mode === 'choose' ? 'Voice test'
-    : phase === 'connecting' ? mode === 'phone' ? 'Preparing phone call' : 'Preparing browser session'
+  const statusLabel = phase === 'connecting' ? mode === 'phone' ? 'Preparing phone call' : 'Preparing browser session'
       : phase === 'live' && mode === 'phone' ? endingCall ? 'Ending call'
         : phoneJob?.status === 'answered' ? 'Call connected' : 'Calling your phone'
         : phase === 'live' ? waveSpeaker === 'agent' ? 'Agent speaking' : muted ? 'Microphone muted' : 'Listening to you'
@@ -295,27 +297,14 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
         </div>
       </div>}
       <Typography className="studio-wave-caption" variant="caption">
-        {mode === 'choose' ? 'Choose how you want to talk with the agent.'
-          : phase === 'live' && mode === 'phone' && phoneConnected ? 'Your phone is connected to the agent.'
+        {phase === 'live' && mode === 'phone' && phoneConnected ? 'Your phone is connected to the agent.'
             : phase === 'live' && mode === 'phone' ? 'Waiting for your phone to connect.'
             : mode === 'phone' ? 'Enter the phone number you want the agent to call.'
               : phase === 'live' ? 'Speak naturally. Mute your microphone whenever you need.'
                 : 'Your microphone and agent audio appear here.'}
       </Typography>
     </div>
-    {mode === 'choose' ? <div className="studio-mode-choices" role="group" aria-label="Choose a test method">
-      <Button className="studio-mode-choice" variant="outlined" startIcon={<Wifi size={18} />}
-        onClick={() => { setMode('web'); setMessage(''); updatePhoneBatch(null); }}>
-        <span className="studio-mode-choice-copy"><strong>Test in browser</strong><small>Speak with the agent here</small></span>
-        <ArrowRight className="studio-mode-choice-arrow" size={16} />
-      </Button>
-      <Button className="studio-mode-choice" variant="outlined" startIcon={<Phone size={18} />}
-        disabled={!canPhoneTest} title={!canPhoneTest ? 'Assign an outbound phone number to this agent first' : undefined}
-        onClick={() => { setMode('phone'); setMessage(''); updatePhoneBatch(null); }}>
-        <span className="studio-mode-choice-copy"><strong>Test by phone call</strong><small>{canPhoneTest ? 'Call your phone using the assigned number' : 'Assign an outbound number first'}</small></span>
-        <ArrowRight className="studio-mode-choice-arrow" size={16} />
-      </Button>
-    </div> : <>
+    <>
       <div className="studio-selected-mode">
         <div className="studio-mode-switch" role="group" aria-label="Test method">
           <Button size="small" variant={mode === 'web' ? 'contained' : 'text'} disabled={phase !== 'idle'}
@@ -328,24 +317,24 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
         </div>}
       </div>
       {mode === 'phone' ? <>
-        <TextField label="Number to call" type="tel" placeholder="+14155550123"
-          value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
-          error={!!destination && !validDestination}
-          helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'} />
-        <Typography className="studio-call-note" variant="caption">
-          Carrier charges may apply. Recordings are saved with the call and follow workspace retention settings.
-        </Typography>
-        {phase === 'connecting' ? <>
-          <Typography className="studio-progress-note" variant="body2">{message || 'Preparing your call…'}</Typography>
-          <Button variant="outlined" onClick={() => { startGeneration.current++; setPhase('idle'); setMessage('Call setup cancelled.'); }}>Cancel setup</Button>
-        </> : phase === 'live' ? <Button variant="contained" color="error" startIcon={<Square size={16} />}
-          disabled={endingCall || !phoneJob?.provider_call_id} onClick={() => void stop()}>
-          {endingCall ? 'Ending call…' : 'End call'}
-        </Button> : <div className="studio-start-row"><div className="studio-recording-control">{recordingControl}</div>
-          <Button variant="contained" startIcon={<Phone size={17} />} onClick={() => void start()}
-            disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default' || !canPhoneTest || !validDestination}>Start call</Button>
-        </div>}
-        {phoneBatch && <Typography className="studio-progress-note" variant="body2">{message}</Typography>}
+        <div className="studio-phone-form">
+          <TextField label="Number to call" type="tel" placeholder="+14155550123"
+            value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
+            error={!!destination && !validDestination}
+            helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'} />
+          {phase === 'connecting' ? <>
+            <Typography className="studio-progress-note" variant="body2">{message || 'Preparing your call…'}</Typography>
+            <Button variant="outlined" onClick={() => { startGeneration.current++; setPhase('idle'); setMessage('Call setup cancelled.'); }}>Cancel setup</Button>
+          </> : phase === 'live' ? <Button variant="contained" color="error" startIcon={<Square size={16} />}
+            disabled={endingCall || !phoneJob?.provider_call_id} onClick={() => void stop()}>
+            {endingCall ? 'Ending call…' : 'End call'}
+          </Button> : <div className="studio-start-row"><div className="studio-recording-control">{recordingControl}</div>
+            <Button variant="contained" startIcon={<Phone size={17} />} onClick={() => void start()}
+              disabled={readOnly || workspaceSettings.isPending || recordingSettings.isPending && recordingChoice === 'default'
+                || !canPhoneTest || !validDestination}>Start call</Button>
+          </div>}
+          {phoneBatch && <Typography className="studio-progress-note" variant="body2">{message}</Typography>}
+        </div>
       </> : <>
         {phase === 'connecting' && <Typography className="studio-progress-note" variant="body2">
           Starting the browser session…
@@ -361,10 +350,10 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
         </div> : phase === 'connecting' ? <Button variant="outlined" onClick={() => void stop()}>Cancel</Button>
           : <div className="studio-start-row"><div className="studio-recording-control">{recordingControl}</div>
             <Button variant="contained" startIcon={<Mic size={17} />} onClick={() => void start()}
-              disabled={readOnly || recordingSettings.isPending && recordingChoice === 'default'}>Start</Button>
+              disabled={readOnly || workspaceSettings.isPending || recordingSettings.isPending && recordingChoice === 'default'}>Start</Button>
           </div>}
       </>}
-    </>}
+    </>
     {message && phase === 'idle' && <Alert className="studio-message" severity="info">{message}</Alert>}
   </Stack>;
 }

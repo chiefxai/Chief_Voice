@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, FormControlLabel, IconButton, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
 import { Check, Copy, KeyRound, Trash2 } from 'lucide-react';
-import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, revokeWorkspaceApiKey, setPlatformRecordingDefault, setRecordingNoticeEnabled } from './api';
+import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, revokeWorkspaceApiKey, setPlatformRecordingDefault, setRecordingNoticeEnabled, setWorkspaceDefaultTestMode, WorkspaceTestMode } from './api';
 import { LoadingState } from './LoadingState';
 
 export default function SettingsPage({ workspaceId, canManage }: { workspaceId: string; canManage: boolean }) {
@@ -21,6 +21,10 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
   });
   const saveRecordingNotice = useMutation({
     mutationFn: (enabled: boolean) => setRecordingNoticeEnabled(enabled, workspaceId),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey }),
+  });
+  const saveDefaultTestMode = useMutation({
+    mutationFn: (mode: WorkspaceTestMode) => setWorkspaceDefaultTestMode(mode, workspaceId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey }),
   });
   const createKey = useMutation({
@@ -82,6 +86,21 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
               disabled={!canManage || saveRecording.isPending} onChange={event => saveRecording.mutate(event.target.checked)} />}
               label={<span><strong>Platform recording enabled by default</strong><small>Store call audio in the workspace recording bucket.</small></span>} />
             {saveRecording.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecording.error)}</Alert>}
+            <div className="settings-test-mode">
+              <Typography variant="h6">Default live test</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>
+                Choose which test mode opens when you play an agent.
+              </Typography>
+              <Stack direction="row" spacing={1} className="settings-test-mode-toggle">
+                <Button variant={settings.data.default_test_mode === 'web' ? 'contained' : 'outlined'}
+                  disabled={!canManage || saveDefaultTestMode.isPending}
+                  onClick={() => saveDefaultTestMode.mutate('web')}>Browser</Button>
+                <Button variant={settings.data.default_test_mode === 'phone' ? 'contained' : 'outlined'}
+                  disabled={!canManage || saveDefaultTestMode.isPending}
+                  onClick={() => saveDefaultTestMode.mutate('phone')}>Phone call</Button>
+              </Stack>
+              {saveDefaultTestMode.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveDefaultTestMode.error)}</Alert>}
+            </div>
           </Paper>
 
           <Paper className="panel settings-card" elevation={0}>
