@@ -3564,3 +3564,84 @@ html[data-theme="light"] .chatgpt-waveform.studio-waveform::before { box-shadow:
   .platform-admin-page-header h1.MuiTypography-root { font-size: 22px; }
   .platform-admin-page-actions { width: 100%; flex-wrap: wrap; justify-content: flex-start; }
 }
+/* Responsive account access */
+.auth-screen {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: clamp(18px, 4vw, 56px);
+  overflow-x: hidden;
+  background:
+    radial-gradient(ellipse at 13% 12%, color-mix(in srgb, var(--cv-violet) 10%, transparent), transparent 36%),
+    radial-gradient(ellipse at 92% 88%, color-mix(in srgb, var(--cv-violet) 7%, transparent), transparent 34%),
+    var(--cv-canvas);
+}
+.auth-layout {
+  display: grid;
+  width: min(100%, 1240px);
+  grid-template-columns: minmax(0, 1.08fr) minmax(400px, .92fr);
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--cv-border);
+  border-radius: 26px;
+  background: var(--cv-surface);
+  box-shadow: 0 28px 90px color-mix(in srgb, #171325 18%, transparent);
+}
+.auth-aside { position: relative; display: flex; min-height: 610px; flex-direction: column; justify-content: space-between; overflow: hidden; padding: clamp(32px, 4.5vw, 60px); border: 0; border-right: 1px solid color-mix(in srgb, var(--cv-violet) 12%, var(--cv-border)); border-radius: 0; background: radial-gradient(ellipse at 50% 72%, color-mix(in srgb, var(--cv-violet) 14%, transparent), transparent 58%), linear-gradient(145deg, color-mix(in srgb, var(--cv-violet) 6%, var(--cv-surface)), var(--cv-surface)); }
+.auth-aside .auth-brand { position: relative; z-index: 1; }
+.auth-aside-copy { position: relative; z-index: 1; max-width: 490px; margin-top: auto; }
+.auth-aside-kicker { display: block; margin-bottom: 18px; color: var(--cv-violet); font-size: 11px; font-weight: 700; letter-spacing: .15em; }
+.auth-aside-copy h2 { max-width: 470px; margin: 0; color: var(--cv-text); font: 650 clamp(34px, 4vw, 54px)/1.08 "Space Grotesk", sans-serif; letter-spacing: -.045em; }
+.auth-aside-copy p { max-width: 410px; margin: 16px 0 0; color: var(--cv-muted); font-size: 16px; line-height: 1.6; }
+.auth-banner-visual { position: relative; display: grid; min-height: 220px; place-items: center; margin-top: 18px; overflow: hidden; }
+.auth-banner-orbit { position: absolute; width: min(250px, 72%); height: 150px; border: 1px solid color-mix(in srgb, var(--cv-violet) 26%, transparent); border-radius: 50%; transform: rotate(-22deg); }
+.auth-banner-orbit-two { width: min(340px, 90%); height: 190px; transform: rotate(24deg); opacity: .55; }
+.auth-banner-mark { position: absolute; top: 38px; display: grid; width: 76px; height: 76px; place-items: center; }
+.auth-banner-mark img { width: 100%; height: 100%; object-fit: contain; }
+.auth-banner-wave { position: absolute; bottom: 47px; display: flex; align-items: center; gap: 5px; }
+.auth-banner-wave i { width: 4px; border-radius: 99px; background: linear-gradient(180deg, #c7b5ff, #805be0); opacity: .9; }
+.auth-banner-caption { position: absolute; bottom: 9px; color: var(--cv-muted); font-size: 12px; letter-spacing: .03em; }
+.auth-aside-foot { position: relative; z-index: 1; color: var(--cv-muted); font-size: 10px; letter-spacing: .09em; }
+.auth-card.MuiPaper-root { align-self: stretch; display: flex; width: 100%; max-width: none; flex-direction: column; justify-content: center; padding: clamp(34px, 5vw, 64px); border: 0; border-radius: 0 !important; background: transparent; box-shadow: none; }
+.auth-card form { width: 100%; max-width: 420px; margin-inline: auto; }
+.auth-card-brand { display: none; width: 100%; max-width: 420px; margin: 0 auto; }
+.auth-mobile-tagline { display: none; margin-top: 8px; color: var(--cv-muted); font-size: 13px; }
+.auth-card .auth-heading { width: 100%; max-width: 420px; margin: 0 auto 30px; }
+.auth-card .auth-heading h1 { font-size: clamp(25px, 2.4vw, 30px); }
+.auth-card .MuiButton-contained { min-height: 48px; margin-top: 4px; font-weight: 650; }
+.auth-card .auth-card-brand .auth-brand { font-size: 20px; }
+html[data-theme="light"] .auth-aside { background: radial-gradient(ellipse at 50% 70%, rgba(117, 82, 199, .12), transparent 58%), linear-gradient(145deg, #f8f6fd, #f1eef9); }
+@media (max-width: 900px) {
+  .auth-screen { min-height: 100dvh; padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
+  .auth-layout { width: min(100%, 560px); display: block; border-radius: 22px; }
+  .auth-aside { display: none; }
+  .auth-card.MuiPaper-root { padding: clamp(28px, 6vw, 44px); }
+  .auth-card-brand { display: block; }
+  .auth-mobile-tagline { display: block; }
+  .auth-card .auth-heading { gap: 12px; margin: 28px auto 24px; }
+}
+@media (max-width: 600px) {
+  .auth-screen { display: block; padding: max(14px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom)); }
+  .auth-layout { width: 100%; margin: auto; border-radius: 18px; }
+  .auth-card.MuiPaper-root { padding: 25px 20px; }
+  .auth-card .auth-heading { margin: 24px auto 21px; }
+  .auth-card .auth-heading h1 { font-size: clamp(23px, 6vw, 27px); }
+  .auth-card form .MuiStack-root { gap: 14px; }
+  .auth-card .MuiButton-root { min-height: 46px; }
+}
+@media (max-width: 380px) {
+  .auth-screen { padding-inline: 8px; }
+  .auth-card.MuiPaper-root { padding: 22px 16px; }
+  .auth-card .auth-heading { gap: 10px; }
+  .auth-card .auth-heading h1 { font-size: 23px; }
+  .auth-card .auth-heading p { font-size: 13px; }
+}
+@media (max-height: 700px) {
+  .auth-screen { align-items: start; }
+  .auth-layout { margin-block: 0 auto; }
+  .auth-aside { min-height: 560px; }
+}
+@media (max-height: 700px) and (max-width: 900px) {
+  .auth-screen { display: block; }
+  .auth-layout { margin: 0 auto; }
+}

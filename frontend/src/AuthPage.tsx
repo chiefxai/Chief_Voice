@@ -53,7 +53,9 @@ export default function AuthPage() {
         <span className="auth-aside-foot">CHIEFVOICE · VOICE AGENT WORKSPACE</span>
       </aside>
       <Paper className="auth-card" elevation={0}>
-        <div className="auth-card-brand"><Brand /></div>
+        <div className="auth-card-brand"><Brand />
+          <span className="auth-mobile-tagline">Helpful voice agents, all in one workspace.</span>
+        </div>
         <div className="auth-heading"><div className="auth-icon"><AudioLines size={22} /></div>
           <div><Typography variant="h1" component="h1">{creating ? 'Create your account' : 'Welcome back'}</Typography>
             <Typography color="text.secondary">{creating ? 'Start a workspace for your voice agents.' : 'Sign in to your ChiefVoice workspace.'}</Typography></div>
