@@ -3845,3 +3845,64 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .platform-admin-page-actions { gap: 5px; }
   .platform-pricing-category-title { flex-direction: column; gap: 7px; }
 }
+
+/* Billing and platform header interactions */
+.overview-page .overview-billing-card.MuiPaper-root { display: grid; min-width: 0; gap: 18px; padding: 20px; border: 1px solid var(--cv-border); border-radius: 16px; background: var(--cv-surface); }
+.overview-billing-card .overview-widget-heading { margin-bottom: 0; }
+.overview-billing-card .overview-widget-heading .MuiButton-root { flex: 0 0 auto; }
+.overview-billing-totals { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(240px, 1.35fr); align-items: stretch; gap: 16px; }
+.overview-billing-balance { display: grid; align-content: center; gap: 5px; padding: 16px; border: 1px solid color-mix(in srgb, var(--cv-violet) 25%, var(--cv-border)); border-radius: 13px; background: color-mix(in srgb, var(--cv-violet) 8%, transparent); }
+.overview-billing-balance small, .overview-billing-stats small { color: var(--cv-muted); font-size: 11px; }
+.overview-billing-balance strong { color: var(--cv-text); font: 600 25px/1.15 "Space Grotesk", sans-serif; }
+.overview-billing-balance span { color: var(--cv-muted); font-size: 10px; }
+.overview-billing-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.overview-billing-stats > div { display: grid; align-content: center; gap: 8px; padding: 14px; border: 1px solid var(--cv-border); border-radius: 12px; }
+.overview-billing-stats strong { color: var(--cv-text); font-size: 16px; }
+.overview-billing-meter, .platform-billing-meter { height: 9px; overflow: hidden; border-radius: 999px; background: var(--cv-surface-raised); }
+.overview-billing-meter span, .platform-billing-meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #8b5cf6, #54c6ab); transition: width .25s ease; }
+.overview-billing-activity-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.overview-billing-activity-heading strong { color: var(--cv-text); font-size: 12px; }
+.overview-billing-activity-heading small { color: var(--cv-muted); font-size: 10px; }
+.overview-billing-activity { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.overview-billing-entry { display: flex; min-width: 0; align-items: center; gap: 9px; padding: 9px 10px; border: 1px solid var(--cv-border); border-radius: 10px; transition: border-color .16s ease, background .16s ease; }
+.overview-billing-entry:hover, .overview-billing-entry:focus-visible { border-color: color-mix(in srgb, var(--cv-violet) 55%, var(--cv-border)); background: color-mix(in srgb, var(--cv-violet) 6%, transparent); outline: none; }
+.overview-billing-entry-mark { display: grid; width: 28px; height: 28px; flex: 0 0 28px; place-items: center; border-radius: 8px; color: var(--cv-violet); background: color-mix(in srgb, var(--cv-violet) 12%, transparent); }
+.overview-billing-entry-mark.usage { color: #e0778c; background: color-mix(in srgb, #e0778c 12%, transparent); }
+.overview-billing-entry-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.overview-billing-entry-copy strong { overflow: hidden; color: var(--cv-text); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.overview-billing-entry-copy small { color: var(--cv-muted); font-size: 10px; }
+.overview-billing-entry > strong { flex: 0 0 auto; font-size: 11px; }
+.overview-billing-entry > strong.debit { color: #e0778c; }
+.overview-billing-entry > strong.credit { color: #55c7a5; }
+.overview-billing-empty, .overview-billing-unavailable { color: var(--cv-muted); font-size: 12px; }
+.overview-billing-skeleton { display: grid; gap: 10px; }
+.platform-admin-header-actions { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.platform-admin-header-actions .platform-pricing-currency.MuiTextField-root { width: 112px; min-width: 112px; }
+.platform-admin-header-actions .MuiButton-root { min-height: 38px; white-space: nowrap; }
+.platform-admin-header-actions .platform-admin-refresh.MuiButton-root { width: 38px; min-width: 38px; height: 38px; padding: 0; }
+.platform-billing-panel { display: grid; gap: 16px; }
+.platform-billing-summary { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(0, 1.6fr); gap: 14px; }
+.platform-billing-balance { display: grid; align-content: center; gap: 5px; padding: 15px; border: 1px solid color-mix(in srgb, var(--cv-violet) 25%, var(--cv-border)); border-radius: 12px; background: color-mix(in srgb, var(--cv-violet) 7%, transparent); }
+.platform-billing-balance small, .platform-billing-metrics small { color: var(--cv-muted); font-size: 10px; }
+.platform-billing-balance strong { color: var(--cv-text); font: 600 22px/1.15 "Space Grotesk", sans-serif; }
+.platform-billing-balance span { color: var(--cv-muted); font-size: 10px; }
+.platform-billing-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.platform-billing-metrics > div { display: grid; align-content: center; gap: 7px; padding: 12px; border: 1px solid var(--cv-border); border-radius: 11px; }
+.platform-billing-metrics strong { color: var(--cv-text); font-size: 14px; }
+.platform-billing-loading { display: grid; grid-template-columns: .8fr 1.6fr; gap: 14px; }
+.platform-billing-loading span { height: 76px; border-radius: 12px; background: var(--cv-surface-raised); animation: pulse 1.3s ease-in-out infinite alternate; }
+.platform-billing-unavailable { padding: 12px 0; }
+.platform-admin-table-wrap { display: block; width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.platform-user-usage-panel { width: 100%; max-width: 100%; min-width: 0; }
+.platform-user-usage-table { width: max(100%, 760px); }
+@media (max-width: 760px) {
+  .overview-page .overview-billing-card.MuiPaper-root { padding: 15px; }
+  .overview-billing-totals { grid-template-columns: 1fr; }
+  .overview-billing-activity { grid-template-columns: 1fr; }
+  .platform-admin-header-actions { gap: 4px; }
+  .platform-admin-header-actions .platform-pricing-currency.MuiTextField-root { width: 88px; min-width: 88px; }
+  .platform-admin-header-actions .MuiButton-root { min-width: 0; padding-right: 8px; padding-left: 8px; font-size: 11px; }
+  .platform-billing-summary, .platform-billing-loading { grid-template-columns: 1fr; }
+  .platform-billing-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .platform-billing-metrics strong { font-size: 12px; }
+}

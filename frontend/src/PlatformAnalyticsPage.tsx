@@ -1,19 +1,20 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, Clock3, PhoneCall, RefreshCw, Users } from 'lucide-react';
-import { Alert, IconButton, Paper, TablePagination, Typography } from '@mui/material';
-import { errorMessage, getPlatformAnalytics } from './api';
+import { useQuery } from '@tanstack/react-query';
+import { Building2, Clock3, PhoneCall, Users } from 'lucide-react';
+import { Alert, Button, Paper, TablePagination, Tooltip, Typography } from '@mui/material';
+import { useNavigate } from 'react-router-dom';
+import { errorMessage, getPlatformAnalytics, getPlatformCredits } from './api';
 import { ResizableTable } from './ResizableTable';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
-import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 
 export default function PlatformAnalyticsPage() {
   const [userPage, setUserPage] = useState(0);
   const [userLimit, setUserLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
-  const client = useQueryClient();
+  const navigate = useNavigate();
   const query = useQuery({ queryKey: ['platform-analytics', userPage, userLimit],
     queryFn: () => getPlatformAnalytics(userLimit, userPage * userLimit) });
+  const creditQuery = useQuery({ queryKey: ['platform-credits'], queryFn: getPlatformCredits });
   const data = query.data;
   const maxCalls = Math.max(1, ...(data?.daily_calls.map(day => day.calls) || []));
   const mixTotal = (data?.channel_mix || []).reduce((sum, row) => sum + row.calls, 0);
@@ -27,6 +28,18 @@ export default function PlatformAnalyticsPage() {
   const scatterX = Math.max(1, ...(data?.user_usage.map(user => user.call_sessions) || []));
   const scatterY = Math.max(1, ...(data?.user_usage.map(user => user.billable_seconds) || []));
   const userRows = data?.user_usage || [];
+  const creditTotals = creditQuery.data?.users.reduce((total, user) => ({
+    allocated: total.allocated + user.allocated,
+    used: total.used + user.used,
+    balance: total.balance + user.balance,
+  }), { allocated: 0, used: 0, balance: 0 });
+  const creditUsagePercent = creditTotals?.allocated
+    ? Math.min(100, creditTotals.used / creditTotals.allocated * 100) : 0;
+  const formatMoney = (amount: number) => {
+    const currency = creditQuery.data?.currency || 'USD';
+    try { return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount); }
+    catch { return `${currency} ${amount.toFixed(2)}`; }
+  };
   const cards = data ? [
     { label: 'Workspaces', value: data.workspaces.toLocaleString(), detail: `${data.workspaces_with_calls.toLocaleString()} with call activity`, icon: Building2 },
     { label: 'Users', value: data.users.toLocaleString(), detail: 'Across registered workspaces', icon: Users },
@@ -35,10 +48,6 @@ export default function PlatformAnalyticsPage() {
   ] : [];
 
   return <div className="platform-admin-page platform-analytics-page">
-    <PlatformAdminPageHeader eyebrow="Platform administration" title="Analytics"
-      description="Usage across every ChiefVoice workspace."
-      actions={<IconButton className="platform-admin-refresh" aria-label="Refresh analytics" title="Refresh analytics"
-        onClick={() => { void client.invalidateQueries({ queryKey: ['platform-analytics'] }); }}><RefreshCw size={17} /></IconButton>} />
     {query.isError && <Alert severity="error">Could not load platform analytics. {errorMessage(query.error)}</Alert>}
     {query.isPending ? <Paper className="platform-admin-panel platform-user-usage-panel" elevation={0}>
       <div className="platform-admin-panel-heading"><div><span className="eyebrow">Accounts</span>
@@ -51,15 +60,40 @@ export default function PlatformAnalyticsPage() {
           <strong>{value}</strong><small>{detail}</small>
         </Paper>)}
       </div>
+      <Paper className="platform-admin-panel platform-billing-panel" elevation={0}>
+        <div className="platform-admin-panel-heading"><div><span className="eyebrow">Billing</span>
+          <Typography component="h2">Workspace credit health</Typography></div>
+          <Button size="small" onClick={() => navigate('/platform/credits')}>Manage credits</Button></div>
+        {creditQuery.isPending ? <div className="platform-billing-loading"><span /><span /><span /></div>
+          : creditQuery.isError ? <div className="platform-billing-unavailable">Credit totals are temporarily unavailable.</div>
+          : <>
+            <div className="platform-billing-summary">
+              <div className="platform-billing-balance"><small>Available now</small><strong>{formatMoney(creditTotals?.balance || 0)}</strong>
+                <span>{creditQuery.data?.users.length || 0} credit holders</span></div>
+              <div className="platform-billing-metrics">
+                <Tooltip title="Total credits granted across customer accounts" arrow><div tabIndex={0}><small>Allocated</small><strong>{formatMoney(creditTotals?.allocated || 0)}</strong></div></Tooltip>
+                <Tooltip title="Total metered credits used across customer accounts" arrow><div tabIndex={0}><small>Used</small><strong>{formatMoney(creditTotals?.used || 0)}</strong></div></Tooltip>
+                <Tooltip title="Remaining credits across customer accounts" arrow><div tabIndex={0}><small>Remaining</small><strong>{formatMoney(creditTotals?.balance || 0)}</strong></div></Tooltip>
+              </div>
+            </div>
+            <Tooltip title={`${formatMoney(creditTotals?.used || 0)} used of ${formatMoney(creditTotals?.allocated || 0)} allocated`} arrow>
+              <div className="platform-billing-meter" role="img" tabIndex={0}
+                aria-label={`${creditUsagePercent.toFixed(0)} percent of platform credits used`}>
+                <span style={{ width: `${creditUsagePercent}%` }} />
+              </div>
+            </Tooltip>
+          </>}
+      </Paper>
       <Paper className="platform-admin-panel platform-activity-panel" elevation={0}>
         <div className="platform-admin-panel-heading"><div><span className="eyebrow">Activity</span>
           <Typography component="h2">Call volume</Typography></div><span>Last 7 days</span></div>
         <div className="platform-call-chart" role="img" aria-label="Call sessions during the last seven days">
-          {data.daily_calls.map(day => <div className="platform-call-chart-day" key={day.date} title={`${day.calls} calls on ${day.date}`}>
+          {data.daily_calls.map(day => <Tooltip key={day.date} title={`${day.calls} calls · ${new Date(`${day.date}T00:00:00`).toLocaleDateString()}`} arrow>
+            <div className="platform-call-chart-day" tabIndex={0}>
             <div className="platform-call-chart-track"><span style={{ height: `${Math.max(day.calls ? 8 : 2, day.calls / maxCalls * 100)}%` }} /></div>
             <small>{new Date(`${day.date}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</small>
             <strong>{day.calls}</strong>
-          </div>)}
+          </div></Tooltip>)}
         </div>
       </Paper>
       <div className="platform-admin-analytics-widgets">
@@ -71,18 +105,20 @@ export default function PlatformAnalyticsPage() {
               style={{ background: mixTotal ? `conic-gradient(${mixGradient})` : 'var(--cv-border)' }} title="Share of calls by channel">
               <span><strong>{mixTotal.toLocaleString()}</strong><small>calls</small></span>
             </div>
-            <div className="platform-mix-legend">{(data.channel_mix || []).map((row, index) => <div key={row.label} title={`${row.calls} ${row.label.toLowerCase()} calls`}>
+            <div className="platform-mix-legend">{(data.channel_mix || []).map((row, index) => <Tooltip key={row.label} title={`${row.calls} ${row.label.toLowerCase()} calls`} arrow><div tabIndex={0}>
               <span style={{ background: mixColors[index % mixColors.length] }} />{row.label}<strong>{row.calls.toLocaleString()}</strong>
-            </div>)}</div>
+            </div></Tooltip>)}</div>
           </div>
         </Paper>
         <Paper className="platform-admin-panel platform-scatter-panel" elevation={0}>
           <div className="platform-admin-panel-heading"><div><span className="eyebrow">Accounts</span>
             <Typography component="h2">Calls vs. billable time</Typography></div><span>Users</span></div>
           <div className="platform-user-scatter" role="img" aria-label="Each point compares a user's call count and billable seconds">
-            {(data.user_usage || []).map((user, index) => <span key={user.user_id} className="platform-user-scatter-point"
-              style={{ left: `${6 + user.call_sessions / scatterX * 86}%`, bottom: `${6 + user.billable_seconds / scatterY * 78}%`, animationDelay: `${index * 35}ms` }}
-              title={`${user.display_name}: ${user.call_sessions} calls, ${formatHours(user.billable_seconds)} billable`} />)}
+            {(data.user_usage || []).map((user, index) => <Tooltip key={user.user_id}
+              title={`${user.display_name}: ${user.call_sessions} calls · ${formatHours(user.billable_seconds)} billable`} arrow>
+              <span tabIndex={0} className="platform-user-scatter-point"
+                style={{ left: `${6 + user.call_sessions / scatterX * 86}%`, bottom: `${6 + user.billable_seconds / scatterY * 78}%`, animationDelay: `${index * 35}ms` }} />
+            </Tooltip>)}
             <small className="platform-scatter-x-label">More calls</small><small className="platform-scatter-y-label">More billable time</small>
           </div>
         </Paper>

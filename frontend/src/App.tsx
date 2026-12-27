@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, LinearProgress,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import {
   api, AgentProfile, Call, customer, customerPath, errorMessage, getAgents, getCall, getCalls, getCallsPage, getCapacity, getWorkspaces, type PageInfo,
-  getFeatureFlags, getRecording, Outbound, Route,
+  getFeatureFlags, getRecording, getWorkspaceCredits, Outbound, Route, WorkspaceCredits,
 } from './api';
 import { useLiveCalls } from './useLiveCalls';
 import PhoneNumbersPage from './PhoneNumbersPage';
@@ -433,18 +434,19 @@ function OverviewDonut({ total, segments }: { total: number; segments: OverviewS
           const length = segment.count / total * circumference;
           const currentOffset = offset;
           offset += length;
-          return segment.count > 0 ? <circle key={segment.label} className={`overview-donut-segment ${segment.tone}`}
-            cx="60" cy="60" r={radius} strokeDasharray={`${length} ${circumference}`}
-            strokeDashoffset={-currentOffset} /> : null;
+          return segment.count > 0 ? <Tooltip key={segment.label} title={`${segment.label}: ${segment.count} calls`} arrow>
+            <circle className={`overview-donut-segment ${segment.tone}`} cx="60" cy="60" r={radius}
+              strokeDasharray={`${length} ${circumference}`} strokeDashoffset={-currentOffset} />
+          </Tooltip> : null;
         })}
         <text className="overview-donut-value" x="60" y="57" textAnchor="middle">{total}</text>
         <text className="overview-donut-caption" x="60" y="73" textAnchor="middle">calls</text>
       </svg>
       <div className="overview-chart-legend">
-        {segments.map(segment => <div className="overview-legend-row" key={segment.label}>
+        {segments.map(segment => <Tooltip key={segment.label} title={`${segment.count} ${segment.label.toLowerCase()} calls`} arrow><div className="overview-legend-row" tabIndex={0}>
           <span className={`overview-legend-dot ${segment.tone}`} />
           <span>{segment.label}</span><strong>{segment.count}</strong>
-        </div>)}
+        </div></Tooltip>)}
       </div>
     </div>
   </Paper>;
@@ -500,8 +502,67 @@ function OverviewStackedBar({ total, segments }: { total: number; segments: Over
     </div>
   </Paper>;
 }
-function Overview({ calls, routes, connected, recording, runtimeEnabled, navigate, select, loading = false }: {
+function OverviewBillingCard({ credits, loading, visible, onOpenUsage }: {
+  credits?: WorkspaceCredits; loading: boolean; visible: boolean; onOpenUsage: () => void;
+}) {
+  if (!visible) return null;
+  const currency = credits?.currency || 'USD';
+  const allocated = credits?.allocated || 0;
+  const used = credits?.used || 0;
+  const balance = credits?.balance || 0;
+  const usedPercent = allocated > 0 ? Math.min(100, used / allocated * 100) : 0;
+  const money = (value: number, currencyCode = currency) => {
+    try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(value); }
+    catch { return `${currencyCode} ${value.toFixed(2)}`; }
+  };
+  const recentEntries = credits?.entries.slice(0, 4) || [];
+  return <Paper className="panel overview-billing-card" elevation={0}>
+    <div className="overview-widget-heading">
+      <div><div className="eyebrow">Billing</div><h3>Credit overview</h3></div>
+      <Button size="small" onClick={onOpenUsage}>View usage <ChevronRight size={15} /></Button>
+    </div>
+    {loading ? <div className="overview-billing-skeleton"><Skeleton width="34%" /><Skeleton variant="rounded" height={46} /><Skeleton variant="rounded" height={10} /></div>
+      : credits ? <>
+        <div className="overview-billing-totals">
+          <Tooltip title="Credits currently available to this workspace" arrow>
+          <div className="overview-billing-balance" tabIndex={0}><small>Available</small><strong>{money(balance)}</strong><span>Current balance</span></div>
+          </Tooltip>
+          <div className="overview-billing-stats">
+            <Tooltip title={`Total credits allocated in ${currency}`} arrow>
+              <div tabIndex={0}><small>Allocated</small><strong>{money(allocated)}</strong></div>
+            </Tooltip>
+            <Tooltip title="Metered credit usage recorded so far" arrow>
+              <div tabIndex={0}><small>Used</small><strong>{money(used)}</strong></div>
+            </Tooltip>
+          </div>
+        </div>
+        <Tooltip title={`${money(used)} used from ${money(allocated)} allocated`} arrow>
+          <div className="overview-billing-meter" role="img" tabIndex={0}
+            aria-label={`${usedPercent.toFixed(0)} percent of allocated credits used`}>
+            <span style={{ width: `${usedPercent}%` }} />
+          </div>
+        </Tooltip>
+        <div className="overview-billing-activity-heading"><strong>Recent billing activity</strong><small>Latest ledger entries</small></div>
+        {recentEntries.length ? <div className="overview-billing-activity">
+          {recentEntries.map(entry => {
+            const amount = Number(entry.amount) || 0;
+            const label = entry.entry_type === 'usage' ? 'Usage' : entry.entry_type === 'grant' ? 'Credit added' : 'Adjustment';
+            const signed = `${amount < 0 ? '−' : '+'}${money(Math.abs(amount), entry.currency)}`;
+            return <Tooltip key={entry.entry_id} title={`${entry.source} · ${entry.description}`} arrow>
+              <div className="overview-billing-entry" tabIndex={0}>
+                <span className={`overview-billing-entry-mark ${entry.entry_type}`}><CircleDollarSign size={15} /></span>
+                <span className="overview-billing-entry-copy"><strong>{label}</strong><small>{new Date(entry.created_at).toLocaleDateString()}</small></span>
+                <strong className={amount < 0 ? 'debit' : 'credit'}>{signed}</strong>
+              </div>
+            </Tooltip>;
+          })}
+        </div> : <div className="overview-billing-empty">No billing activity has been recorded yet.</div>}
+      </> : <div className="overview-billing-unavailable">Billing information is unavailable right now.</div>}
+  </Paper>;
+}
+function Overview({ calls, routes, connected, recording, runtimeEnabled, navigate, select, credits, showBilling, billingLoading = false, loading = false }: {
   calls: Call[]; routes: Route[]; connected: boolean; recording?: string; runtimeEnabled: boolean; loading?: boolean;
+  credits?: WorkspaceCredits; showBilling: boolean; billingLoading?: boolean;
   navigate: (p: Destination) => void; select: (c: Call) => void;
 }) {
   const finished = calls.filter(c => c.duration_seconds != null);
@@ -553,6 +614,8 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
     <section className="metrics">{metrics.map(({ label, value, note }) =>
       <Paper className="metric" key={label} elevation={0}>{loading ? <div className="overview-metric-skeleton"><Skeleton width="58%" /><Skeleton variant="text" width="72%" height={42} /><Skeleton width="45%" /></div> : <>
         <div className="metric-top">{label}</div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></>}</Paper>)}</section>
+    <OverviewBillingCard credits={credits} loading={billingLoading} visible={showBilling}
+      onOpenUsage={() => navigate('Usage')} />
     <section className="overview-widgets" aria-label="Call analytics">
       {loading ? [0, 1, 2].map(index => <Paper className="panel overview-chart-card overview-loading-chart" key={index} elevation={0}>
         <Skeleton width="35%" /><Skeleton width="48%" height={27} /><Skeleton variant="rounded" height={124} />
@@ -879,6 +942,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     queryFn: () => getCall(selectedCallId!), enabled: Boolean(selectedCallId), staleTime: 15_000 });
   const capacity = useQuery({ queryKey: ['capacity'], queryFn: getCapacity,
     enabled: ['overview', 'phone_numbers', 'agents', 'websocket', 'inbound', 'outbound'].some(featureEnabled) });
+  const workspaceCredits = useQuery({ queryKey: ['workspace-credits'], queryFn: getWorkspaceCredits,
+    enabled: page === 'Overview' && featureEnabled('usage') });
   const recording = useQuery({ queryKey: ['recording'], queryFn: getRecording,
     enabled: ['phone_numbers', 'agents'].some(featureEnabled) });
   useEffect(() => {
@@ -1029,6 +1094,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       </div>}
       {page === 'Overview' && <Overview calls={calls.data || []} routes={capacity.data?.routes || []} connected={connected}
         recording={recording.data?.mode} runtimeEnabled={capacity.data?.live_runtime?.enabled ?? true}
+        credits={workspaceCredits.data} showBilling={featureEnabled('usage')}
+        billingLoading={workspaceCredits.isPending && featureEnabled('usage')}
         navigate={navigate} select={select} loading={calls.isPending || capacity.isPending || recording.isPending} />}
       {page === 'Call history' && (
         <div className="call-list-layout"><Paper className="panel call-list-panel table-panel" elevation={0}>
@@ -1190,9 +1257,10 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
     </MuiMenu>
     <main className="main"><header className="topbar">
       <div className="crumb"><span>Platform</span><ChevronRight size={15} /><strong>{page}</strong>
-        <IconButton className="crumb-refresh" aria-label={`Refresh ${page}`} title={`Refresh ${page}`}
-          onClick={refreshData}><RefreshCw size={16} /></IconButton></div>
-      <div className="top-meta"><IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen}
+        {page !== 'Pricing' && <IconButton className="crumb-refresh" aria-label={`Refresh ${page}`} title={`Refresh ${page}`}
+          onClick={refreshData}><RefreshCw size={16} /></IconButton>}</div>
+      <div className="top-meta"><div id="platform-admin-header-actions" />
+        <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen}
         onClick={() => setMenuOpen(true)}><Menu size={22} /></IconButton></div>
     </header>
     <div className="content platform-admin-content">

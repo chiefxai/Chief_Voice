@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, MenuItem, Paper, TablePagination, TextField, Typography } from '@mui/material';
 import { ArrowLeft, RefreshCw, Save } from 'lucide-react';
@@ -8,7 +9,6 @@ import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
-import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 
 const currencies = ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'JPY'];
 type Draft = { provider_cost: string; customer_price: string; first_pulse_seconds: string; incremental_pulse_seconds: string };
@@ -22,6 +22,8 @@ export default function PlatformPricingPage() {
   const [page, setPage] = useState(0);
   const [limit, setLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const [selectedCategory, setSelectedCategory] = useState<PlatformPricingRate['category'] | null>(null);
+  const [headerTarget, setHeaderTarget] = useState<HTMLElement | null>(null);
+  useEffect(() => { setHeaderTarget(document.getElementById('platform-admin-header-actions')); }, []);
   useEffect(() => {
     if (!pricing.data) return;
     setCurrency(pricing.data.currency);
@@ -65,10 +67,7 @@ export default function PlatformPricingPage() {
     });
   }
 
-  return <div className="platform-admin-page platform-pricing-page">
-    <PlatformAdminPageHeader eyebrow="Platform administration" title="Pricing"
-      description="Set provider costs and customer prices for platform usage."
-      actions={<>
+  const headerActions = <div className="platform-admin-header-actions">
         <TextField className="platform-pricing-currency" select size="small" label="Currency" value={currency}
           onChange={event => setCurrency(event.target.value)}>
           {currencies.map(code => <MenuItem value={code} key={code}>{code}</MenuItem>)}
@@ -77,7 +76,10 @@ export default function PlatformPricingPage() {
           onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : 'Save changes'}</Button>
         <Button className="platform-admin-refresh" variant="outlined" aria-label="Refresh prices" title="Refresh prices" disabled={pricing.isFetching || hasUnsavedChanges}
           onClick={() => { void client.invalidateQueries({ queryKey: ['platform-pricing'] }); }}><RefreshCw size={16} /></Button>
-      </>} />
+      </div>;
+  return <>
+    {headerTarget && createPortal(headerActions, headerTarget)}
+    <div className="platform-admin-page platform-pricing-page">
     {pricing.isError && <Alert severity="error">Could not load platform pricing. {errorMessage(pricing.error)}</Alert>}
     {!selectedCategory && !pricing.isPending && <section className="platform-pricing-categories" aria-label="Pricing categories">
       {(['telephony', 'stt', 'tts', 'llm'] as const).map(category => {
@@ -137,7 +139,8 @@ export default function PlatformPricingPage() {
       </>}
       {selectedCategory === 'telephony' && <div className="platform-pricing-note">Set the first and next pulse in seconds (for example 60 / 60 or 60 / 6). Customer-owned carrier accounts are never charged carrier credits.</div>}
     </Paper>}
-  </div>;
+    </div>
+  </>;
 }
 
 function rateKey(rate: Pick<PlatformPricingRate, 'category' | 'provider_id' | 'metric'>) {
