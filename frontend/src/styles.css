@@ -3439,3 +3439,28 @@ html[data-theme="light"] .chatgpt-waveform.studio-waveform::before { box-shadow:
   .studio-phone-form { gap: 11px; }
   .studio-contact-add { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* The live test uses one brand-colored orb. Its scale follows the active
+   microphone or assistant audio level rather than drawing separate bars. */
+.chatgpt-waveform.studio-waveform {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  transition: transform 90ms ease-out;
+}
+.chatgpt-waveform.studio-waveform::before {
+  background:
+    radial-gradient(ellipse at 40% 25%, rgba(255, 255, 255, .94) 0 8%, rgba(239, 231, 255, .78) 29%, transparent 58%),
+    radial-gradient(ellipse at 72% 50%, rgba(204, 180, 255, .88) 0 17%, transparent 49%),
+    radial-gradient(ellipse at 33% 70%, rgba(169, 139, 250, .96) 0 20%, transparent 57%),
+    linear-gradient(155deg, #7651d5 0%, #a98af0 43%, #d0c0ff 100%);
+  box-shadow: 0 18px 55px rgba(124, 86, 210, .22), inset -15px -17px 34px rgba(79, 49, 155, .17), inset 8px 7px 20px rgba(255, 255, 255, .3);
+}
+.studio-contact-save-row { display: grid; grid-template-columns: minmax(0, 1fr) 38px 38px; align-items: center; gap: 4px; }
+.studio-contact-option { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.studio-contact-option strong { overflow: hidden; color: var(--cv-text); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.studio-contact-option small { color: var(--cv-muted); font-size: 11px; }
+.MuiAutocomplete-listbox .MuiAutocomplete-option { gap: 8px; }
+@media (max-width: 600px) {
+  .chatgpt-waveform.studio-waveform { width: 156px; height: 156px; }
+}

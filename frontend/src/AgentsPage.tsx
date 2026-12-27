@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { CSSProperties, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { ArrowLeft, AudioLines, BookOpen, CircleDot, Mic, MicOff, Pencil, Play, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
+import { ArrowLeft, AudioLines, BookOpen, Check, CircleDot, Mic, MicOff, Pencil, Play, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
 import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
@@ -74,6 +74,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   const [mode, setMode] = useState<'web' | 'phone'>('web');
   const [destination, setDestination] = useState('');
   const [contactName, setContactName] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
   const [savedContacts, setSavedContacts] = useState<StudioContact[]>(() => {
     try {
       const saved = localStorage.getItem(`chiefvoice.test-contacts.${agent.id}`);
@@ -104,6 +105,10 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   const normalizedDestination = destination.trim().replace(/[\s().-]/g, '');
   const validDestination = /^\+?[1-9]\d{1,14}$/.test(normalizedDestination)
     ? normalizedDestination.startsWith('+') ? normalizedDestination : `+${normalizedDestination}` : '';
+  const selectedContact = savedContacts.find(contact => contact.phone === validDestination) || null;
+  const showSaveContact = !!validDestination && !selectedContact;
+  const voiceEnergy = Math.max(0, ...(waveSpeaker === 'agent' ? waveforms.agent : waveforms.you));
+  const orbScale = Math.min(1.08, 0.9 + voiceEnergy * 0.28);
 
   useEffect(() => {
     try { localStorage.setItem(`chiefvoice.test-contacts.${agent.id}`, JSON.stringify(savedContacts)); } catch { /* Local contact shortcuts are optional. */ }
@@ -305,14 +310,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
       <div className="studio-wave-status"><span className={phase === 'live' && (mode !== 'phone' || phoneConnected) ? 'is-live' : ''} />{statusLabel}</div>
       {showWaveform && <div className={`studio-waveform chatgpt-waveform ${waveSpeaker === 'agent' ? 'is-agent-speaking' : 'is-caller-speaking'}`} role="img" aria-label={phase === 'live'
         ? mode === 'phone' ? 'Phone call activity waveform' : `${waveSpeaker === 'agent' ? 'Agent' : muted ? 'Muted microphone' : 'Microphone'} audio waveform`
-        : 'Audio waveform preview'}>
-        <div className="studio-wave-track studio-wave-caller" aria-hidden="true">
-          {waveforms.you.map((level, index) => <span key={index} style={{ height: `${Math.max(5, Math.round(level * 100))}%` }} />)}
-        </div>
-        <div className="studio-wave-track studio-wave-agent" aria-hidden="true">
-          {waveforms.agent.map((level, index) => <span key={index} style={{ height: `${Math.max(5, Math.round(level * 100))}%` }} />)}
-        </div>
-      </div>}
+        : 'Voice activity orb'} style={{ transform: `scale(${orbScale.toFixed(3)})` } as CSSProperties} />}
       <Typography className="studio-wave-caption" variant="caption">
         {phase === 'live' && mode === 'phone' && phoneConnected ? 'Your phone is connected to the agent.'
             : phase === 'live' && mode === 'phone' ? 'Waiting for your phone to connect.'
@@ -335,27 +333,42 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
       </div>
       {mode === 'phone' ? <>
         <div className="studio-phone-form">
-          <TextField label="Number to call" type="tel" placeholder="+14155550123"
-            value={destination} onChange={event => setDestination(event.target.value)} disabled={phase !== 'idle'}
-            error={!!destination && !validDestination}
-            helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'} />
-          <div className="studio-contact-manager">
-            <div className="studio-contact-add">
-              <TextField label="Save quick contact" placeholder="Name" size="small" value={contactName}
-                onChange={event => setContactName(event.target.value)} disabled={phase !== 'idle'} inputProps={{ maxLength: 64 }} />
-              <Button size="small" variant="outlined" startIcon={<Plus size={15} />} disabled={phase !== 'idle' || !contactName.trim() || !validDestination}
-                onClick={() => {
-                  const next = { name: contactName.trim(), phone: validDestination };
-                  setSavedContacts(current => [...current.filter(contact => contact.phone !== next.phone), next].slice(-12));
-                  setContactName('');
-                }}>Save</Button>
-            </div>
-            {savedContacts.length > 0 && <div className="studio-contact-list" aria-label="Saved phone test contacts">
-              {savedContacts.map(contact => <Chip key={`${contact.name}:${contact.phone}`} size="small"
-                label={`${contact.name} · ${contact.phone}`} onClick={() => setDestination(contact.phone)}
-                onDelete={() => setSavedContacts(current => current.filter(item => item !== contact))} />)}
-            </div>}
-          </div>
+          <Autocomplete<StudioContact, false, false, true>
+            freeSolo openOnFocus options={savedContacts} value={selectedContact} inputValue={destination}
+            getOptionLabel={option => typeof option === 'string' ? option : option.phone}
+            isOptionEqualToValue={(option, value) => typeof value !== 'string' && option.phone === value.phone}
+            filterOptions={(options, state) => selectedContact ? options : options.filter(contact =>
+              `${contact.name} ${contact.phone}`.toLowerCase().includes(state.inputValue.toLowerCase()))}
+            onInputChange={(_, value) => setDestination(value)}
+            onChange={(_, value) => setDestination(typeof value === 'string' ? value : value?.phone || '')}
+            disabled={phase !== 'idle'}
+            renderOption={(props, contact) => <li {...props} key={`${contact.name}:${contact.phone}`}>
+              <span className="studio-contact-option"><strong>{contact.name}</strong><small>{contact.phone}</small></span>
+              <IconButton size="small" type="button" aria-label={`Remove ${contact.name}`} onClick={event => {
+                event.preventDefault(); event.stopPropagation();
+                setSavedContacts(current => current.filter(item => item !== contact));
+              }}><X size={14} /></IconButton>
+            </li>}
+            renderInput={params => <TextField {...params} label="Number to call" type="tel" placeholder="Type or choose a number"
+              error={!!destination && !validDestination}
+              helperText={outboundNumber ? `Using agent caller ID ${outboundNumber.number || outboundNumber.id}` : 'Assign an outbound number to this agent first'}
+              InputProps={{ ...params.InputProps, endAdornment: <>
+                {showSaveContact && <IconButton type="button" size="small" aria-label="Save this number" title="Save number"
+                  onClick={() => { setContactName(''); setSavingContact(true); }}><Plus size={18} /></IconButton>}
+                {params.InputProps.endAdornment}
+              </> }} />}
+          />
+          {savingContact && <div className="studio-contact-save-row">
+            <TextField label="Contact name" placeholder="Name" size="small" value={contactName}
+              onChange={event => setContactName(event.target.value)} disabled={phase !== 'idle'} inputProps={{ maxLength: 64 }} autoFocus />
+            <IconButton type="button" aria-label="Save contact" color="primary" disabled={!contactName.trim()}
+              onClick={() => {
+                const next = { name: contactName.trim(), phone: validDestination };
+                setSavedContacts(current => [...current.filter(contact => contact.phone !== next.phone), next].slice(-12));
+                setContactName(''); setSavingContact(false);
+              }}><Check size={18} /></IconButton>
+            <IconButton type="button" aria-label="Cancel saving contact" onClick={() => { setContactName(''); setSavingContact(false); }}><X size={17} /></IconButton>
+          </div>}
           {phase === 'connecting' ? <>
             <Typography className="studio-progress-note" variant="body2">{message || 'Preparing your call…'}</Typography>
             <Button variant="outlined" onClick={() => { startGeneration.current++; setPhase('idle'); setMessage('Call setup cancelled.'); }}>Cancel setup</Button>
