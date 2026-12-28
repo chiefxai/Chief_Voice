@@ -52,6 +52,7 @@ from .usage_pricing import UsagePricingStore
 from .usage_meter import UsageMeterStore
 from .pricing_units import is_call_time_unit
 from .credits import CreditFundingService, CreditLedgerStore
+from .call_billing import InsufficientCallBalance, ensure_call_credit
 from .platform_pricing import PlatformPricingStore
 from .platform_call_capacity import PlatformCallCapacityStore
 from .capacity_entitlements import CapacityEntitlementService
@@ -867,6 +868,22 @@ async def _answer_call(
         if job_id is None:
             existing_inbound = await asyncio.to_thread(store.get_provider_call, account.scope, event.call_id)
             if existing_inbound is None:
+                assigned_agent = await asyncio.to_thread(
+                    request.app.state.agents.get_inbound_for_number,
+                    binding.customer.customer_id, binding.number_id,
+                )
+                try:
+                    await ensure_call_credit(
+                        request.app.state, binding.customer.customer_id, assigned_agent,
+                        telephony_provider=(account.capacity.provider
+                                            if account.owner_customer_id is None else None),
+                        telephony_direction="inbound",
+                    )
+                except InsufficientCallBalance as exc:
+                    log_event("call_credit_admission_rejected", channel="telephony", direction="inbound",
+                              reason="insufficient_credits", currency=exc.currency)
+                    rejected = adapter.render_reject()
+                    return Response(rejected.body, media_type=rejected.media_type)
                 admitted, _retry_after = await asyncio.to_thread(
                     request.app.state.capacity_entitlements.consume_call_starts, binding.customer.customer_id, 1,
                 )
@@ -1624,6 +1641,15 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
     chosen_provider = state.settings.runtime_provider
     route = state.directory.direct_route(customer_id, body.channel, chosen_provider)
     async with state.admission_lock:
+        try:
+            await ensure_call_credit(state, customer_id, profile)
+        except InsufficientCallBalance as exc:
+            raise HTTPException(
+                402,
+                {"reason": "insufficient_credits", "message": "Add credits before starting a paid call",
+                 "balance": str(exc.balance), "required_balance": str(exc.required_balance),
+                 "currency": exc.currency},
+            ) from exc
         admitted, retry_after = await asyncio.to_thread(
             state.capacity_entitlements.consume_call_starts, customer_id, 1,
         )

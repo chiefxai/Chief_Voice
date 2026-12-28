@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from .bridge import log_event
 from .capacity import capacity_call
+from .call_billing import InsufficientCallBalance, ensure_call_credit
 from .outbound import OutboundConflict, OutboundJob, OutboundRequest, OriginationRejected
 from .telephony_providers import get_telephony_provider
 from .telemetry import count, extract_link, observe, span
@@ -247,6 +248,25 @@ class OutboundService:
         provider = get_telephony_provider(binding.account.capacity.provider)
         if provider is None or provider.outbound_factory is None:
             raise ValueError("Outbound provider unavailable")
+        agent_id = await asyncio.to_thread(store.agent_id_for_job, job.job_id)
+        agent = (await asyncio.to_thread(self.state.agents.get, job.customer_id, agent_id)
+                 if agent_id else None)
+        try:
+            await ensure_call_credit(
+                self.state, job.customer_id, agent,
+                telephony_provider=(binding.account.capacity.provider
+                                    if binding.account.owner_customer_id is None else None),
+                telephony_direction="outbound",
+            )
+        except InsufficientCallBalance as exc:
+            try:
+                await asyncio.to_thread(store.finish, job.job_id, "failed", error="insufficient_call_credit")
+            except OutboundConflict:
+                pass
+            await capacity_call(self.state.capacity, "release", job.job_id)
+            log_event("call_credit_admission_rejected", channel="telephony", direction="outbound",
+                      reason="insufficient_credits", currency=exc.currency)
+            return
         base = f"{self.origin}/{binding.account.capacity.provider}/outbound/{job.job_id}"
         try:
             adapter = provider.outbound_factory(binding.account, self.max_call_seconds)
