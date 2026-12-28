@@ -136,7 +136,7 @@ export type PlatformTTSVoice = AgentTTSVoice & { enabled: boolean };
 export type PlatformCredentialField = { id: string; label: string };
 export type PlatformCredentialStatus = { configured: boolean; fields: string[]; updated_at: string | null };
 export type PlatformStageProvider = { id: string; label: string; models: string[]; default_model: string;
-  model_details: PlatformCatalogModel[]; credential_fields?: PlatformCredentialField[];
+  default_provider: boolean; model_details: PlatformCatalogModel[]; credential_fields?: PlatformCredentialField[];
   runtime_adapter_available?: boolean;
   credential_status?: PlatformCredentialStatus;
   voice_catalog?: Record<string, PlatformTTSVoice[]>; language_catalog?: Record<string, PlatformModelLanguage[]> };
@@ -169,6 +169,10 @@ export const setPlatformModelDefault = async (stage: PlatformStage, providerId: 
   (await api.put<{ stage_providers: Record<PlatformStage, PlatformStageProvider[]> }>(
     `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/models/default`, { model_id: modelId },
   )).data;
+export const setPlatformProviderDefault = async (stage: PlatformStage | 'telephony', providerId: string) =>
+  (await api.put<{ stage: string; provider_id: string }>(
+    `/platform-admin/catalog/${stage}/providers/default`, { provider_id: providerId },
+  )).data;
 export const retirePlatformModel = async (stage: PlatformStage, providerId: string, modelId: string, replacementModelId: string) =>
   (await api.post<{ catalog: Record<PlatformStage, PlatformStageProvider[]>; migrated_agents: number;
     migrated_queued_evaluations: number }>(
@@ -177,7 +181,7 @@ export const retirePlatformModel = async (stage: PlatformStage, providerId: stri
   )).data;
 export type PlatformAgentCapabilities = { mcp_tools: boolean; knowledge_base_context: boolean };
 export type PlatformCatalogAgent = PlatformStageProvider & { kind: string; capabilities?: PlatformAgentCapabilities };
-export type PlatformTelephonyProvider = { id: string; label: string; transports: string[]; inbound: boolean;
+export type PlatformTelephonyProvider = { id: string; label: string; default_provider: boolean; transports: string[]; inbound: boolean;
   outbound: boolean; account_details: boolean; provider_recording: boolean };
 export type PlatformCatalog = { agents: PlatformCatalogAgent[];
   llm: PlatformStageProvider[]; stt: PlatformStageProvider[]; tts: PlatformStageProvider[];
@@ -268,7 +272,7 @@ export type ProviderKind = 'telephony' | 'web';
 export type AccountSource = 'platform' | 'customer';
 export type CallDirection = 'inbound' | 'outbound' | 'both';
 export type ProviderSetup = { numbers: { number: string; direction: CallDirection; channels: number | 'unlimited' }[] };
-export type ProviderOption = { id: string; label: string; kind: ProviderKind; available: boolean };
+export type ProviderOption = { id: string; label: string; kind: ProviderKind; available: boolean; default?: boolean };
 export type WebSocketSecurity = { allowed_domains: string[]; allowed_ips: string[] };
 export type ProviderProfile = { id: string; label: string; kind: ProviderKind; provider: string; account_id: string | null;
   account_source: AccountSource | null; setup?: ProviderSetup | null; security?: WebSocketSecurity | null };
@@ -330,7 +334,7 @@ export type KnowledgeBaseDetail = KnowledgeBase & { sources: KnowledgeSource[]; 
 export type TelephonyUsageRate = { number_id: string; inbound_per_minute: string | null; outbound_per_minute: string | null; updated_at: string };
 export type UsagePricing = { currency: string; rates: TelephonyUsageRate[]; pagination?: PageInfo };
 export type AgentProvider = { id: string; label: string; models?: string[]; default_model?: string;
-  runtime_adapter_available?: boolean; };
+  default_provider?: boolean; runtime_adapter_available?: boolean; };
 export type AgentTTSVoice = { id: string; label: string; name?: string; gender?: 'male' | 'female' | 'neutral' | 'unspecified';
   languages: string[]; recommended_languages?: string[]; persona_language?: string; purpose?: string; style?: string };
 export type AgentTTSLanguage = { code: string; label: string };

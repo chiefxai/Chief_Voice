@@ -15,8 +15,10 @@ from .database import connect as db_connect, database_location, ensure_database_
 from .stage_providers import (
     DEFAULT_MODELS, STAGES, language_label, stage_catalog, stage_model_languages, tts_voice_options,
 )
+from .telephony_providers import TELEPHONY_PROVIDERS
 
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}\Z")
+DEFAULT_PROVIDERS = {"stt": "sherpa", "tts": "sarvam", "llm": "sarvam"}
 
 
 def _now() -> str:
@@ -39,6 +41,11 @@ class PlatformModelCatalogStore:
         providers = stage_catalog()
         with self._connection() as db:
             db.execute("PRAGMA journal_mode = WAL").fetchone()
+            db.execute("""CREATE TABLE IF NOT EXISTS platform_provider_defaults (
+                stage TEXT PRIMARY KEY,
+                provider_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )""")
             db.execute("""CREATE TABLE IF NOT EXISTS platform_stage_models (
                 stage TEXT NOT NULL,
                 provider_id TEXT NOT NULL,
@@ -79,6 +86,21 @@ class PlatformModelCatalogStore:
             if "migrated_count" not in columns:
                 db.execute("ALTER TABLE platform_stage_models ADD COLUMN migrated_count INTEGER NOT NULL DEFAULT 0")
             now = _now()
+            default_provider_rows = {row["stage"]: row["provider_id"] for row in db.execute(
+                "SELECT stage, provider_id FROM platform_provider_defaults")}
+            for stage in (*STAGES, "telephony"):
+                available = ([provider["id"] for provider in providers[stage]] if stage in STAGES
+                             else list(TELEPHONY_PROVIDERS))
+                if not available:
+                    continue
+                configured = default_provider_rows.get(stage)
+                preferred = DEFAULT_PROVIDERS.get(stage, "vobiz")
+                selected = configured if configured in available else preferred if preferred in available else available[0]
+                db.execute("""INSERT INTO platform_provider_defaults (stage, provider_id, updated_at)
+                    VALUES (?, ?, ?) ON CONFLICT(stage) DO UPDATE SET
+                    provider_id=excluded.provider_id, updated_at=excluded.updated_at
+                    WHERE platform_provider_defaults.provider_id <> excluded.provider_id""",
+                    (stage, selected, now))
             for stage, stage_providers in providers.items():
                 for provider in stage_providers:
                     for model_id in provider["models"]:
@@ -148,6 +170,8 @@ class PlatformModelCatalogStore:
     def catalog(self) -> dict[str, list[dict]]:
         static = stage_catalog()
         with self._connection() as db:
+            provider_defaults = {row["stage"]: row["provider_id"] for row in db.execute(
+                "SELECT stage, provider_id FROM platform_provider_defaults")}
             saved = {(row["stage"], row["provider_id"]): list(db.execute(
                 "SELECT model_id, active, is_default, replacement_model_id, migrated_count FROM platform_stage_models "
                 "WHERE stage = ? AND provider_id = ? ORDER BY created_at, model_id",
@@ -169,8 +193,32 @@ class PlatformModelCatalogStore:
                     if not default_model and active:
                         default_model = active[0]
                     result[stage].append({**provider, "models": active, "default_model": default_model,
+                                          "default_provider": provider["id"] == provider_defaults.get(stage),
                                           "model_details": details})
         return result
+
+    def default_provider(self, stage: str) -> str:
+        if stage not in (*STAGES, "telephony"):
+            return ""
+        with self._connection() as db:
+            row = db.execute("SELECT provider_id FROM platform_provider_defaults WHERE stage = ?", (stage,)).fetchone()
+        return str(row["provider_id"]) if row else ""
+
+    def set_default_provider(self, stage: str, provider_id: str) -> str:
+        if stage in STAGES:
+            available = {provider["id"] for provider in stage_catalog()[stage]}
+        elif stage == "telephony":
+            available = set(TELEPHONY_PROVIDERS)
+        else:
+            raise ValueError("Choose STT, TTS, LLM, or telephony")
+        if provider_id not in available:
+            raise ValueError("Choose an available provider for this category")
+        with self._connection() as db:
+            db.execute("""INSERT INTO platform_provider_defaults (stage, provider_id, updated_at)
+                VALUES (?, ?, ?) ON CONFLICT(stage) DO UPDATE SET
+                provider_id=excluded.provider_id, updated_at=excluded.updated_at""",
+                (stage, provider_id, _now()))
+        return provider_id
 
     def default_model(self, stage: str, provider_id: str) -> str:
         if stage not in STAGES:

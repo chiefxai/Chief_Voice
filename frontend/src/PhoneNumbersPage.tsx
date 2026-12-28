@@ -230,7 +230,8 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
 
   const accounts = query.data?.accounts || [];
   const providerOptions = (providerQuery.data?.catalog || []).filter(option => option.kind === 'telephony')
-    .filter(option => option.label.toLowerCase().includes(providerSearch.trim().toLowerCase()));
+    .filter(option => option.label.toLowerCase().includes(providerSearch.trim().toLowerCase()))
+    .sort((left, right) => Number(Boolean(right.default)) - Number(Boolean(left.default)));
   const selectedProvider = providerQuery.data?.catalog.find(option => option.kind === 'telephony' && option.id === connectionProvider);
   const connectionAccounts = (providerQuery.data?.accounts || []).filter(account =>
     account.provider === connectionProvider && account.source === connectionSource);
@@ -313,8 +314,13 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
     : direction === 'outbound' ? 'Outbound only' : 'Inbound and outbound';
 
   function startConnection(source: AccountSource) {
-    setConnectionSource(source); setConnectionStep('provider'); setConnectionProvider('');
-    setConnectionAccount(''); setConnectionName('Vobiz workspace connection');
+    const preferred = profilesData?.catalog.find(option => option.kind === 'telephony' && option.default);
+    const defaultProvider = preferred || profilesData?.catalog.find(option => option.kind === 'telephony' && option.available);
+    const defaultAccount = defaultProvider && profilesData?.accounts.find(value =>
+      value.provider === defaultProvider.id && value.source === source);
+    setConnectionSource(source); setConnectionStep('provider'); setConnectionProvider(defaultProvider?.id || '');
+    setConnectionAccount(defaultAccount?.id || '');
+    setConnectionName(`${defaultProvider?.label || 'Vobiz'} ${source === 'platform' ? 'platform' : 'workspace'} connection`);
     setVobizAuthId(''); setVobizAuthToken(''); setProviderSearch(''); connect.reset();
   }
   function chooseProvider(option: ProviderOption) {
@@ -467,7 +473,8 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
                   className={'phone-connect-provider ' + (connectionProvider === option.id ? 'selected' : '')}
                   disabled={!option.available} onClick={() => chooseProvider(option)}>
                   <span className="phone-provider-mark"><Phone size={17} /></span>
-                  <span><strong>{option.label}</strong><small>{option.available ? 'Telephony provider' : 'Integration planned'}</small></span>
+                  <span><strong>{option.label}{option.default && <Chip size="small" label="Default" />}</strong>
+                    <small>{option.available ? 'Telephony provider' : 'Integration planned'}</small></span>
                   {connectionProvider === option.id && <Check size={18} />}
                 </button>)}
                 {providerOptions.length === 0 && <Typography variant="body2" color="text.secondary">No matching providers.</Typography>}

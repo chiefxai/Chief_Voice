@@ -529,7 +529,15 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     setEditorStep(0);
     setShowAllTtsVoices(false);
     setEditing(agent || null);
-    const initial = blankAgent();
+    const defaults = blankAgent();
+    const defaultProvider = (stage: 'stt' | 'tts' | 'llm', fallback: string) =>
+      query.data?.stage_providers[stage].find(item => item.default_provider)?.id || fallback;
+    const initial: AgentDraft = { ...defaults,
+      stt_provider: defaultProvider('stt', defaults.stt_provider),
+      tts_provider: defaultProvider('tts', defaults.tts_provider),
+      llm_provider: defaultProvider('llm', defaults.llm_provider),
+      post_call_provider: defaultProvider('llm', defaults.post_call_provider),
+    };
     const defaultFor = (stage: 'stt' | 'tts' | 'llm', provider: string) =>
       query.data?.stage_providers[stage].find(item => item.id === provider)?.default_model || '';
     const next: AgentDraft = agent ? { ...agent, languages: languagesOf(agent),
@@ -551,6 +559,9 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       stt_model: query.data?.stage_providers.stt.find(item => item.id === initial.stt_provider)?.models?.includes(initial.stt_model)
         ? initial.stt_model : defaultFor('stt', initial.stt_provider) || initial.stt_model,
       tts_model: defaultFor('tts', initial.tts_provider) || initial.tts_model,
+      tts_voice: query.data?.tts_voices_by_model[initial.tts_provider]?.[
+        defaultFor('tts', initial.tts_provider) || initial.tts_model
+      ]?.[0]?.id || initial.tts_voice,
       llm_model: defaultFor('llm', initial.llm_provider) || initial.llm_model,
       post_call_model: defaultFor('llm', initial.post_call_provider) || initial.post_call_model,
     };

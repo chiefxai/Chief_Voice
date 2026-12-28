@@ -4079,3 +4079,30 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .agent-wizard-voice-heading { align-items: stretch; flex-direction: column; }
   .agent-wizard-voice-heading .MuiTextField-root { min-width: 0; }
 }
+.platform-provider-default-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; padding: 11px 12px; border: 1px solid var(--cv-border); border-radius: 11px; background: color-mix(in srgb, var(--cv-violet) 5%, var(--cv-surface)); }
+.platform-provider-default-row > div { display: grid; gap: 3px; min-width: 0; }
+.platform-provider-default-row strong { color: var(--cv-text); font-size: 12px; }
+.platform-provider-default-row small { color: var(--cv-muted); font-size: 10px; }
+.platform-provider-default-row > .MuiButton-root { flex: 0 0 auto; }
+.platform-provider-summary-card { display: flex; min-width: 0; min-height: 204px; flex-direction: column; align-items: stretch; gap: 17px; padding: 19px; border: 1px solid var(--cv-border); border-radius: 16px; color: var(--cv-text); background: var(--cv-surface); text-align: left; font: inherit; cursor: pointer; transition: border-color .18s ease, background .18s ease, transform .18s ease; }
+.platform-provider-summary-card:hover, .platform-provider-summary-card:focus-visible { border-color: color-mix(in srgb, var(--cv-violet) 62%, var(--cv-border)); background: color-mix(in srgb, var(--cv-violet) 5%, var(--cv-surface)); transform: translateY(-1px); outline: none; }
+.platform-provider-summary-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.platform-provider-summary-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.platform-provider-summary-title > div { display: grid; gap: 4px; min-width: 0; }
+.platform-provider-summary-title strong { overflow: hidden; color: var(--cv-text); font: 600 18px/1.25 "Space Grotesk", sans-serif; text-overflow: ellipsis; }
+.platform-provider-summary-title small { color: var(--cv-muted); font-size: 11px; }
+.platform-provider-summary-title > svg { flex: 0 0 auto; color: var(--cv-violet); }
+.platform-provider-summary-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; color: var(--cv-muted); font-size: 11px; }
+.platform-provider-summary-meta > span { padding: 6px 9px; border: 1px solid var(--cv-border); border-radius: 999px; }
+.platform-provider-summary-meta > span.is-configured { color: #69d5ad; }
+.platform-provider-summary-action { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--cv-border); color: var(--cv-violet); font-size: 12px; font-weight: 650; }
+.platform-provider-details-dialog .MuiDialog-paper { border: 1px solid var(--cv-border); }
+.platform-provider-details-title { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.platform-provider-details-title > div { display: grid; gap: 3px; }
+.platform-provider-details-title .MuiTypography-overline { color: var(--cv-violet); font-size: 10px; font-weight: 700; letter-spacing: .1em; }
+.platform-provider-details-title h2 { margin: 0; }
+.platform-catalog-detail-card.MuiPaper-root { width: 100%; max-width: none; min-height: 0; border: 0; border-radius: 0; padding: 8px 4px; background: transparent; }
+.platform-catalog-detail-card .platform-provider-default-row { margin-top: 0; }
+@media (max-width: 520px) {
+  .platform-provider-default-row { align-items: flex-start; flex-direction: column; }
+}

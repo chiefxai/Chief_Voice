@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, Cable, KeyRound, Phone, Radio, Sparkles } from 'lucide-react';
+import { Activity, Cable, ChevronRight, KeyRound, Phone, Radio, Sparkles, X } from 'lucide-react';
 import { Alert, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material';
 import { addPlatformModel, deletePlatformProviderCredentials, errorMessage, getPlatformCatalog,
   retirePlatformModel, saveLangChainCapabilities, savePlatformProviderCredentials,
   savePlatformModelLanguages, savePlatformTTSVoices, setPlatformModelDefault,
+  setPlatformProviderDefault,
   type PlatformAgentCapabilities, type PlatformCatalog, type PlatformCatalogAgent,
   type PlatformModelLanguage, type PlatformStage, type PlatformStageProvider,
   type PlatformTelephonyProvider, type PlatformTTSVoice } from './api';
@@ -29,6 +30,17 @@ export default function PlatformCatalogPage({ category }: { category: PlatformCa
     },
     onError: error => notify(errorMessage(error), 'error'),
   });
+  const updateProviderDefault = useMutation({
+    mutationFn: ({ stage, providerId }: { stage: PlatformStage | 'telephony'; providerId: string }) =>
+      setPlatformProviderDefault(stage, providerId),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['platform-catalog'] });
+      await client.invalidateQueries({ queryKey: ['agents'] });
+      await client.invalidateQueries({ queryKey: ['provider-profiles'] });
+      notify('Default provider updated.', 'success');
+    },
+    onError: error => notify(errorMessage(error), 'error'),
+  });
   const entries = category === 'Agents' ? query.data?.agents : query.data?.[category.toLowerCase() as 'llm' | 'stt' | 'tts' | 'telephony'];
 
   return <div className="platform-admin-page platform-catalog-page">
@@ -36,9 +48,15 @@ export default function PlatformCatalogPage({ category }: { category: PlatformCa
     {query.isPending ? <LoadingState label={`Loading ${category.toLowerCase()} catalog…`} variant="page" /> : <>
       <div className="platform-catalog-grid">
         {(entries || []).map(entry => category === 'Telephony'
-          ? <TelephonyCard key={entry.id} provider={entry as PlatformTelephonyProvider} />
+          ? <TelephonyCard key={entry.id} provider={entry as PlatformTelephonyProvider}
+              disabled={updateProviderDefault.isPending}
+              onMakeDefault={() => updateProviderDefault.mutate({ stage: 'telephony', providerId: entry.id })} />
           : <StageCard key={entry.id} provider={entry as PlatformCatalogAgent & PlatformStageProvider} category={category}
               capabilitiesUpdating={updateCapabilities.isPending}
+              providerDefaultUpdating={updateProviderDefault.isPending}
+              onMakeDefault={() => updateProviderDefault.mutate({
+                stage: category.toLowerCase() as PlatformStage, providerId: entry.id,
+              })}
               onCapabilitiesChange={next => updateCapabilities.mutate(next)} />)}
       </div>
       {!entries?.length && <Paper className="platform-admin-panel platform-catalog-empty" elevation={0}>
@@ -50,10 +68,12 @@ export default function PlatformCatalogPage({ category }: { category: PlatformCa
   </div>;
 }
 
-function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesChange }: {
+function StageCard({ provider, category, capabilitiesUpdating, providerDefaultUpdating, onMakeDefault, onCapabilitiesChange }: {
   provider: PlatformCatalogAgent & PlatformStageProvider;
   category: PlatformCatalogCategory;
   capabilitiesUpdating: boolean;
+  providerDefaultUpdating?: boolean;
+  onMakeDefault?: () => void;
   onCapabilitiesChange?: (capabilities: PlatformAgentCapabilities) => void;
 }) {
   const client = useQueryClient();
@@ -65,6 +85,7 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
   const [replacementModelId, setReplacementModelId] = useState('');
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   const [removeCredentialsOpen, setRemoveCredentialsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [credentialValues, setCredentialValues] = useState<Record<string, string>>({});
   const invalidate = () => client.invalidateQueries({ queryKey: ['platform-catalog'] });
   const addModel = useMutation({
@@ -106,12 +127,43 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
   const credentialFields = provider.credential_fields || [];
   const credentialStatus = provider.credential_status;
   const activeReplacementOptions = provider.models.filter(model => model !== retiringModel);
-  return <Paper className="platform-catalog-card" elevation={0}>
+  return <>
+    <button type="button" className="platform-provider-summary-card" onClick={() => setDetailsOpen(true)}
+      aria-label={`Configure ${provider.label} ${category} provider`}>
+      <div className="platform-provider-summary-top">
+        <span className="platform-catalog-provider-icon">{category === 'Agents' ? <Sparkles size={18} /> : <Activity size={18} />}</span>
+        <Chip size="small" label={provider.kind || category} />
+      </div>
+      <div className="platform-provider-summary-title"><div><strong>{provider.label}</strong><small>{provider.id}</small></div><ChevronRight size={18} /></div>
+      <div className="platform-provider-summary-meta">
+        {stage && <span>{provider.models.length} active {provider.models.length === 1 ? 'model' : 'models'}</span>}
+        {stage && provider.default_provider && <Chip size="small" label="Default provider" />}
+        {stage && <span className="platform-provider-summary-default-model">Default model: {stageModelLabel(provider.id, provider.default_model)}</span>}
+        {credentialFields.length > 0 && <span className={credentialStatus?.configured ? 'is-configured' : ''}>
+          {credentialStatus?.configured ? 'Credentials configured' : 'Credentials needed'}
+        </span>}
+        {!stage && provider.models?.length > 0 && <span>{provider.models.length} models</span>}
+      </div>
+      <span className="platform-provider-summary-action">Configure provider <ChevronRight size={15} /></span>
+    </button>
+    <Dialog open={detailsOpen} onClose={() => setDetailsOpen(false)} fullWidth maxWidth="lg" scroll="paper"
+      className="platform-provider-details-dialog">
+      <DialogTitle className="platform-provider-details-title"><div><Typography component="span" variant="overline">{category} provider</Typography>
+        <Typography component="h2" variant="h5">{provider.label}</Typography><Typography variant="body2" color="text.secondary">{provider.id}</Typography></div>
+        <IconButton aria-label="Close provider details" onClick={() => setDetailsOpen(false)}><X size={18} /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+      <Paper className="platform-catalog-card platform-catalog-detail-card" elevation={0}>
     <div className="platform-catalog-card-top"><span className="platform-catalog-provider-icon">{category === 'Agents' ? <Sparkles size={18} /> : <Activity size={18} />}</span>
       <Chip size="small" label={provider.kind || category} /></div>
     <Typography component="h2">{provider.label}</Typography>
     <span className="platform-catalog-id">{provider.id}</span>
     {stage && <div className="platform-model-admin">
+      <div className="platform-provider-default-row"><div><strong>New agent default</strong>
+        <small>{provider.default_provider ? 'New agents will start with this provider.' : 'Set this provider for new agents.'}</small></div>
+        {provider.default_provider ? <Chip size="small" label="Default provider" />
+          : <Button size="small" disabled={providerDefaultUpdating} onClick={onMakeDefault}>Make provider default</Button>}
+      </div>
       {stage === 'stt' && provider.id === 'sherpa' && <Alert severity="info" sx={{ mb: 1.5 }}>
         Private CPU service. Tamil and English are available as separate recognition models; each agent selects one model. No provider credentials are required.
       </Alert>}
@@ -138,8 +190,8 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
           <div className="platform-model-name"><strong>{stage ? stageModelLabel(provider.id, model.id) : model.id}</strong>
             <span>{stageModelLabel(provider.id, model.id) !== model.id ? `${model.id} · ` : ''}{model.usage_count} agent {model.usage_count === 1 ? 'assignment' : 'assignments'}</span></div>
           <div className="platform-model-actions">
-            {model.default ? <Chip size="small" label="Default" /> : <Button size="small" onClick={() => setDefault.mutate(model.id)}
-              disabled={setDefault.isPending || retire.isPending}>Make default</Button>}
+            {model.default ? <Chip size="small" label="Default model" /> : <Button size="small" onClick={() => setDefault.mutate(model.id)}
+              disabled={setDefault.isPending || retire.isPending}>Make model default</Button>}
             <Button size="small" color="inherit" onClick={() => { setRetiringModel(model.id); setReplacementModelId(activeReplacementOptions[0] || ''); }}
               disabled={provider.models.length <= 1 || addModel.isPending || setDefault.isPending || retire.isPending}>Retire</Button>
           </div>
@@ -230,7 +282,7 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
           </Typography>
           <TextField select fullWidth label="Replacement model" value={replacementModelId}
             onChange={event => setReplacementModelId(event.target.value)}>
-            {activeReplacementOptions.map(model => <MenuItem key={model} value={model}>{stage ? stageModelLabel(provider.id, model) : model}{model === provider.default_model ? ' · default' : ''}</MenuItem>)}
+            {activeReplacementOptions.map(model => <MenuItem key={model} value={model}>{stage ? stageModelLabel(provider.id, model) : model}{model === provider.default_model ? ' · default model' : ''}</MenuItem>)}
           </TextField>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
             {modelDetails.find(model => model.id === retiringModel)?.usage_count || 0} saved agent assignments will be migrated. Queued post-call evaluations are migrated too.
@@ -261,7 +313,10 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
           inputProps={{ 'aria-label': `${capabilities.knowledge_base_context ? 'Disable' : 'Enable'} LangChain knowledge base context` }} />
       </div>
     </div>}
-  </Paper>;
+      </Paper>
+      </DialogContent>
+    </Dialog>
+  </>;
 }
 
 function TTSModelEditor({ providerId, modelId, languages: savedLanguages, voices: savedVoices }: {
@@ -359,15 +414,41 @@ function TTSModelEditor({ providerId, modelId, languages: savedLanguages, voices
   </details>;
 }
 
-function TelephonyCard({ provider }: { provider: PlatformTelephonyProvider }) {
+function TelephonyCard({ provider, disabled, onMakeDefault }: {
+  provider: PlatformTelephonyProvider; disabled: boolean; onMakeDefault: () => void;
+}) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const capabilities = [provider.inbound && 'Inbound', provider.outbound && 'Outbound',
     provider.account_details && 'Account details', provider.provider_recording && 'Provider recording']
     .filter((item): item is string => Boolean(item));
-  return <Paper className="platform-catalog-card" elevation={0}>
-    <div className="platform-catalog-card-top"><span className="platform-catalog-provider-icon"><Phone size={18} /></span>
-      <Chip size="small" label={provider.transports.join(', ') || 'Telephony'} /></div>
-    <Typography component="h2">{provider.label}</Typography>
-    <span className="platform-catalog-id">{provider.id}</span>
-    <div className="platform-catalog-models"><small>Capabilities</small><div>{capabilities.map(item => <Chip key={item} size="small" variant="outlined" label={item} />)}</div></div>
-  </Paper>;
+  return <>
+    <button type="button" className="platform-provider-summary-card" onClick={() => setDetailsOpen(true)}
+      aria-label={`Configure ${provider.label} telephony provider`}>
+      <div className="platform-provider-summary-top"><span className="platform-catalog-provider-icon"><Phone size={18} /></span>
+        <Chip size="small" label={provider.transports.join(', ') || 'Telephony'} /></div>
+      <div className="platform-provider-summary-title"><div><strong>{provider.label}</strong><small>{provider.id}</small></div><ChevronRight size={18} /></div>
+      <div className="platform-provider-summary-meta"><span>{capabilities.length} capabilities</span>
+        {provider.default_provider && <Chip size="small" label="Default provider" />}</div>
+      <span className="platform-provider-summary-action">Configure provider <ChevronRight size={15} /></span>
+    </button>
+    <Dialog open={detailsOpen} onClose={() => setDetailsOpen(false)} fullWidth maxWidth="md" scroll="paper"
+      className="platform-provider-details-dialog">
+      <DialogTitle className="platform-provider-details-title"><div><Typography component="span" variant="overline">Telephony provider</Typography>
+        <Typography component="h2" variant="h5">{provider.label}</Typography><Typography variant="body2" color="text.secondary">{provider.id}</Typography></div>
+        <IconButton aria-label="Close provider details" onClick={() => setDetailsOpen(false)}><X size={18} /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        <Paper className="platform-catalog-card platform-catalog-detail-card" elevation={0}>
+          <div className="platform-catalog-models"><small>Supported capabilities</small>
+            <div>{capabilities.map(item => <Chip key={item} size="small" variant="outlined" label={item} />)}</div>
+          </div>
+          <div className="platform-provider-default-row"><div><strong>New connection default</strong>
+            <small>{provider.default_provider ? 'Preselected when adding a phone provider connection.' : 'Preselect this provider when adding a connection.'}</small></div>
+            {provider.default_provider ? <Chip size="small" label="Default provider" />
+              : <Button size="small" disabled={disabled} onClick={onMakeDefault}>Make provider default</Button>}
+          </div>
+        </Paper>
+      </DialogContent>
+    </Dialog>
+  </>;
 }

@@ -1771,8 +1771,14 @@ async def get_provider_profiles(customer_id: str, request: Request,
         if profile["kind"] == "telephony" and profile["account_source"] is None:
             account = request.app.state.directory.accounts.get(profile["account_id"])
             profile["account_source"] = "customer" if account and account.owner_customer_id else "platform"
+    default_telephony_provider = await asyncio.to_thread(
+        request.app.state.platform_models.default_provider, "telephony",
+    )
+    catalog = provider_catalog()
+    for option in catalog:
+        option["default"] = option["kind"] == "telephony" and option["id"] == default_telephony_provider
     return paged_collection("profiles", profiles, profile_total, limit, offset,
-                            catalog=provider_catalog(), accounts=accounts,
+                            catalog=catalog, accounts=accounts,
                             accounts_pagination=page_metadata(account_total, limit, offset))
 
 
@@ -2532,6 +2538,10 @@ class PlatformModelBody(BaseModel):
     model_id: str = Field(min_length=1, max_length=120)
 
 
+class PlatformProviderDefaultBody(BaseModel):
+    provider_id: str = Field(min_length=1, max_length=120)
+
+
 class PlatformModelRetireBody(BaseModel):
     model_id: str = Field(min_length=1, max_length=120)
     replacement_model_id: str = Field(min_length=1, max_length=120)
@@ -2843,6 +2853,9 @@ async def get_platform_catalog(request: Request) -> dict:
             provider["credential_status"] = await asyncio.to_thread(
                 request.app.state.platform_credentials.status, stage, provider["id"],
             )
+    default_telephony_provider = await asyncio.to_thread(
+        request.app.state.platform_models.default_provider, "telephony",
+    )
     for provider in stages["tts"]:
         provider["voice_catalog"] = {
             model_id: await asyncio.to_thread(request.app.state.platform_models.tts_voices,
@@ -2870,6 +2883,7 @@ async def get_platform_catalog(request: Request) -> dict:
         "stt": stages["stt"],
         "tts": stages["tts"],
         "telephony": [{"id": provider.id, "label": provider.label,
+                       "default_provider": provider.id == default_telephony_provider,
                        "transports": list(provider.transports),
                        "inbound": provider.inbound_factory is not None,
                        "outbound": provider.outbound_factory is not None,
@@ -2877,6 +2891,18 @@ async def get_platform_catalog(request: Request) -> dict:
                        "provider_recording": provider.provider_recording}
                       for provider in TELEPHONY_PROVIDERS.values()],
     }
+
+
+@app.put("/platform-admin/catalog/{stage}/providers/default")
+async def set_platform_provider_default(stage: str, body: PlatformProviderDefaultBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        provider_id = await asyncio.to_thread(
+            request.app.state.platform_models.set_default_provider, stage, body.provider_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"stage": stage, "provider_id": provider_id}
 
 
 @app.put("/platform-admin/catalog/{stage}/{provider_id}/credentials")
