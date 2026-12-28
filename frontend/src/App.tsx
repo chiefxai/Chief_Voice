@@ -8,7 +8,7 @@ import {
 import {
   Activity, AudioLines, Check, ChevronDown, ChevronRight,
   BookOpen, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
-  CircleDollarSign, Filter, Gauge, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, Waves, Wifi, X,
+  CircleDollarSign, Filter, Gauge, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, UsersRound, Waves, Wifi, X,
   Settings2, Trash2,
 } from 'lucide-react';
 import {
@@ -1146,16 +1146,24 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} slotProps={{ paper: { className: 'mobile-drawer-paper' } }}>
     <aside className="sidebar drawer-sidebar">{sidebarContent(false)}</aside>
   </Drawer>
-  <MuiMenu anchorEl={profileMenuAnchor} open={!!profileMenuAnchor} onClose={() => setProfileMenuAnchor(null)}>
-    <MenuItem disabled><Typography variant="caption">{session.user.email} · {role}</Typography></MenuItem>
+  <MuiMenu anchorEl={profileMenuAnchor} open={!!profileMenuAnchor} onClose={() => setProfileMenuAnchor(null)}
+    className="profile-menu" slotProps={{ paper: { className: 'profile-menu-paper' } }}>
+    <div className="profile-menu-header">
+      <span className="profile-menu-avatar"><UserRound size={19} /></span>
+      <span className="profile-menu-identity"><strong>{session.user.display_name}</strong><small>{session.user.email}</small>
+        <em>{role}</em></span>
+    </div>
     <Divider />
-    {canManageMembers && <MenuItem onClick={() => { setProfileMenuAnchor(null); setTeamOpen(true); }}>Manage team</MenuItem>}
+    {canManageMembers && <MenuItem onClick={() => { setProfileMenuAnchor(null); setTeamOpen(true); }}>
+      <UsersRound size={17} /><span>Manage team</span><ChevronRight size={15} className="profile-menu-trailing" />
+    </MenuItem>}
     <MenuItem onClick={() => { setProfileMenuAnchor(null); toggleMode(); }}>
-      {mode === 'dark' ? <Sun size={17} style={{ marginRight: 10 }} /> : <Moon size={17} style={{ marginRight: 10 }} />}
-      Switch to {mode === 'dark' ? 'light' : 'dark'} theme
+      {mode === 'dark' ? <Sun size={17} /> : <Moon size={17} />}<span>Switch to {mode === 'dark' ? 'light' : 'dark'} theme</span>
     </MenuItem>
-    <MenuItem disabled={signOut.isPending} onClick={() => { setProfileMenuAnchor(null); signOut.mutate(); }}>
-      <LogOut size={17} style={{ marginRight: 10 }} /> Log out
+    <Divider />
+    <MenuItem className="profile-menu-logout" disabled={signOut.isPending}
+      onClick={() => { setProfileMenuAnchor(null); signOut.mutate(); }}>
+      <LogOut size={17} /><span>{signOut.isPending ? 'Logging out…' : 'Log out'}</span>
     </MenuItem>
   </MuiMenu>
   <main className="main"><header className="topbar"><div className="crumb"><span>Workspace</span><ChevronRight size={15} /><strong>{page}</strong>
@@ -1353,14 +1361,20 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
     <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} slotProps={{ paper: { className: 'mobile-drawer-paper' } }}>
       <aside className="sidebar drawer-sidebar">{sidebarContent(false)}</aside>
     </Drawer>
-    <MuiMenu anchorEl={profileMenuAnchor} open={!!profileMenuAnchor} onClose={() => setProfileMenuAnchor(null)}>
-      <MenuItem disabled><Typography variant="caption">{session.user.email} · Platform admin</Typography></MenuItem><Divider />
+    <MuiMenu anchorEl={profileMenuAnchor} open={!!profileMenuAnchor} onClose={() => setProfileMenuAnchor(null)}
+      className="profile-menu" slotProps={{ paper: { className: 'profile-menu-paper' } }}>
+      <div className="profile-menu-header">
+        <span className="profile-menu-avatar"><UserRound size={19} /></span>
+        <span className="profile-menu-identity"><strong>{session.user.display_name}</strong><small>{session.user.email}</small>
+          <em>Platform admin</em></span>
+      </div><Divider />
       <MenuItem onClick={() => { setProfileMenuAnchor(null); toggleMode(); }}>
-        {mode === 'dark' ? <Sun size={17} style={{ marginRight: 10 }} /> : <Moon size={17} style={{ marginRight: 10 }} />}
-        Switch to {mode === 'dark' ? 'light' : 'dark'} theme
+        {mode === 'dark' ? <Sun size={17} /> : <Moon size={17} />}<span>Switch to {mode === 'dark' ? 'light' : 'dark'} theme</span>
       </MenuItem>
-      <MenuItem disabled={signOut.isPending} onClick={() => { setProfileMenuAnchor(null); signOut.mutate(); }}>
-        <LogOut size={17} style={{ marginRight: 10 }} /> Log out
+      <Divider />
+      <MenuItem className="profile-menu-logout" disabled={signOut.isPending}
+        onClick={() => { setProfileMenuAnchor(null); signOut.mutate(); }}>
+        <LogOut size={17} /><span>{signOut.isPending ? 'Logging out…' : 'Log out'}</span>
       </MenuItem>
     </MuiMenu>
     <main className="main"><header className="topbar">

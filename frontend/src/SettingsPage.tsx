@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, FormControlLabel, IconButton, LinearProgress, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
-import { Check, Copy, Gauge, KeyRound, Layers3, Trash2 } from 'lucide-react';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, LinearProgress, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
+import { AudioLines, Check, Copy, Gauge, KeyRound, Layers3, Settings2, Trash2 } from 'lucide-react';
 import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, getWorkspaceSubscriptionPlan, revokeWorkspaceApiKey, setPlatformRecordingDefault, setRecordingNoticeEnabled, setWorkspaceDefaultTestMode, WorkspaceTestMode } from './api';
 import { LoadingState } from './LoadingState';
 
@@ -44,7 +44,7 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
   return <div className="workspace-settings-page">
     {settings.isPending ? <LoadingState label="Loading workspace settings…" variant="section" />
       : settings.isError ? <Alert severity="error">Could not load settings. {errorMessage(settings.error)}</Alert>
-        : <Stack spacing={1.5}>
+        : <Stack spacing={1.5} className="settings-layout">
           <Paper className="panel settings-card settings-subscription-card" elevation={0}>
             <div className="settings-card-heading"><div className="settings-card-icon"><Layers3 size={19} /></div>
               <div><Typography variant="h6">Subscription plan</Typography>
@@ -66,7 +66,7 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
                 </div>
               </>}
           </Paper>
-          <Paper className="panel settings-card" elevation={0}>
+          <Paper className="panel settings-card settings-api-card" elevation={0}>
             <div className="settings-card-heading"><div className="settings-card-icon"><KeyRound size={19} /></div>
               <div><Typography variant="h6">API keys</Typography>
                 <Typography variant="body2" color="text.secondary">Create and manage workspace API access.</Typography></div>
@@ -78,16 +78,6 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
                 onClick={() => createKey.mutate()}>{createKey.isPending ? 'Generating…' : 'Generate API key'}</Button>
             </Stack>
             {createKey.isError && <Alert severity="error" sx={{ mt: 1.5 }}>{errorMessage(createKey.error)}</Alert>}
-            {newKey && <Alert severity="success" sx={{ mt: 1.5 }} action={<Stack direction="row" alignItems="center">
-              <Button size="small" startIcon={copied ? <Check size={15} /> : <Copy size={15} />}
-                onClick={async () => { try { await navigator.clipboard.writeText(newKey.key); setCopied(true); } catch { setCopied(false); } }}>
-                {copied ? 'Copied' : 'Copy'}
-              </Button>
-              <Button size="small" onClick={() => setNewKey(null)}>Done</Button>
-            </Stack>}>
-              <strong>{newKey.name}</strong> was created. Copy this key now; it cannot be shown again.
-              <code className="settings-api-key-value">{newKey.key}</code>
-            </Alert>}
             {settings.data.api_keys.length > 0 && <div className="settings-api-key-list">
               {settings.data.api_keys.map(key => <div className="settings-api-key-row" key={key.id}>
                 <div className="settings-api-key-copy"><strong>{key.name}</strong><code>{key.prefix}…</code>
@@ -99,14 +89,17 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
             {revokeKey.isError && <Alert severity="error" sx={{ mt: 1.5 }}>{errorMessage(revokeKey.error)}</Alert>}
           </Paper>
 
-          <Paper className="panel settings-card" elevation={0}>
-            <Typography variant="h6">Default call recording</Typography>
+          <Paper className="panel settings-card settings-defaults-card" elevation={0}>
+            <div className="settings-card-heading"><div className="settings-card-icon"><Settings2 size={19} /></div>
+              <div><Typography variant="h6">Call defaults</Typography>
+                <Typography variant="body2" color="text.secondary">Configure default behavior for new calls and testing.</Typography></div>
+            </div>
             <FormControlLabel className="settings-recording-toggle" control={<Switch checked={settings.data.platform_recording_enabled}
               disabled={!canManage || saveRecording.isPending} onChange={event => saveRecording.mutate(event.target.checked)} />}
               label={<span><strong>Platform recording</strong><small>Enabled by default for new calls</small></span>} />
             {saveRecording.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecording.error)}</Alert>}
             <div className="settings-test-mode">
-              <Typography variant="h6">Default live test</Typography>
+              <div className="settings-test-mode-copy"><strong>Default live test</strong><small>Choose how to test calls by default.</small></div>
               <Stack direction="row" spacing={1} className="settings-test-mode-toggle">
                 <Button variant={settings.data.default_test_mode === 'web' ? 'contained' : 'outlined'}
                   disabled={!canManage || saveDefaultTestMode.isPending}
@@ -119,15 +112,42 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
             </div>
           </Paper>
 
-          <Paper className="panel settings-card" elevation={0}>
-            <Typography variant="h6">Recording notice</Typography>
+          <Paper className="panel settings-card settings-notice-card" elevation={0}>
+            <div className="settings-card-heading"><div className="settings-card-icon"><AudioLines size={19} /></div>
+              <div><Typography variant="h6">Recording notice</Typography>
+                <Typography variant="body2" color="text.secondary">Announce recording to phone callers.</Typography></div>
+            </div>
             <FormControlLabel className="settings-recording-toggle" control={<Switch checked={settings.data.recording_notice_enabled}
               disabled={!canManage || saveRecordingNotice.isPending}
               onChange={event => saveRecordingNotice.mutate(event.target.checked)} />}
-              label={<span><strong>Recording notice</strong><small>Announce recording to phone callers</small></span>} />
+              label={<span><strong>Play a recording notice</strong><small>Inform participants that the call may be recorded.</small></span>} />
             {saveRecordingNotice.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecordingNotice.error)}</Alert>}
           </Paper>
           {!canManage && <Alert severity="info">Only workspace owners and admins can change these settings.</Alert>}
         </Stack>}
+    <Dialog open={!!newKey} onClose={() => setNewKey(null)} className="settings-api-key-dialog" fullWidth maxWidth="sm"
+      aria-labelledby="settings-api-key-dialog-title">
+      {newKey && <>
+        <DialogTitle id="settings-api-key-dialog-title" className="settings-api-key-dialog-title">
+          <span className="settings-api-key-success-icon"><Check size={22} /></span>
+          <strong>API key created</strong>
+          <small>Copy your key now. For your security, it won’t be shown again.</small>
+        </DialogTitle>
+        <DialogContent className="settings-api-key-dialog-content">
+          <div className="settings-api-key-reveal-label"><span>Key name</span><strong>{newKey.name}</strong></div>
+          <div className="settings-api-key-reveal">
+            <code>{newKey.key}</code>
+            <Button variant="contained" startIcon={copied ? <Check size={16} /> : <Copy size={16} />}
+              onClick={async () => { try { await navigator.clipboard.writeText(newKey.key); setCopied(true); } catch { setCopied(false); } }}>
+              {copied ? 'Copied' : 'Copy key'}
+            </Button>
+          </div>
+          <div className="settings-api-key-ready"><Check size={16} /> Key is ready to use</div>
+        </DialogContent>
+        <DialogActions className="settings-api-key-dialog-actions">
+          <Button variant="outlined" onClick={() => setNewKey(null)}>Done</Button>
+        </DialogActions>
+      </>}
+    </Dialog>
   </div>;
 }
