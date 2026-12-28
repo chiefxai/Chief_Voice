@@ -15,7 +15,7 @@ from typing import Iterator
 from uuid import uuid4
 
 from .database import connect as db_connect, database_location, ensure_database_parent
-from .pricing_units import customer_units_per_provider_unit
+from .pricing_units import customer_units_per_call_second, customer_units_per_provider_unit, is_call_time_unit
 
 _CENT = Decimal("0.00000001")
 
@@ -43,12 +43,25 @@ def _usage_amount(row: dict) -> Decimal:
         rate = Decimal(str(row.get("customer_rate")))
     except (InvalidOperation, ValueError):
         return Decimal(0)
-    if not quantity.is_finite() or not rate.is_finite() or quantity <= 0 or rate < 0:
+    if not quantity.is_finite() or not rate.is_finite() or quantity < 0 or rate < 0:
         return Decimal(0)
     metric = str(row.get("metric", ""))
+    unit = row.get("customer_unit")
     try:
-        scale = customer_units_per_provider_unit(metric, row.get("customer_unit"))
-    except ValueError:
+        if is_call_time_unit(unit):
+            raw_customer_quantity = row.get("customer_quantity")
+            if raw_customer_quantity is None:
+                return Decimal(0)
+            customer_quantity = Decimal(str(raw_customer_quantity))
+            if not customer_quantity.is_finite() or customer_quantity < 0:
+                return Decimal(0)
+            quantity = customer_quantity
+            scale = customer_units_per_call_second(unit)
+        else:
+            if quantity <= 0:
+                return Decimal(0)
+            scale = customer_units_per_provider_unit(metric, unit)
+    except (InvalidOperation, ValueError):
         return Decimal(0)
     return (quantity * rate * scale).quantize(_CENT, rounding=ROUND_HALF_UP)
 
@@ -223,7 +236,7 @@ class CreditLedgerStore:
         """Retry missed ledger writes from the durable AI usage event log."""
         account_id = account_id or (self.account_resolver(customer_id) if self.account_resolver else None) or customer_id
         with self._connection() as db:
-            rows = db.execute("""SELECT event_id, category, provider_id, model_id, metric, quantity,
+            rows = db.execute("""SELECT event_id, category, provider_id, model_id, metric, quantity, customer_quantity,
                 customer_unit, customer_rate, currency FROM ai_usage_events WHERE customer_id = ?
                 AND customer_rate IS NOT NULL AND quantity > 0 AND NOT EXISTS (
                     SELECT 1 FROM workspace_credit_ledger ledger

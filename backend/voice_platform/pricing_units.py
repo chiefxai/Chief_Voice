@@ -3,6 +3,11 @@
 from decimal import Decimal
 
 
+_CALL_TIME_OPTIONS: tuple[tuple[str, str, Decimal], ...] = (
+    ("call_second", "Active call second", Decimal(1)),
+    ("call_minute", "Active call minute", Decimal(1) / Decimal(60)),
+)
+
 _UNIT_OPTIONS: dict[str, tuple[tuple[str, str, Decimal], ...]] = {
     "audio_minute": (("minute", "Minute", Decimal(1)),
                      ("second", "Second", Decimal(60))),
@@ -25,7 +30,8 @@ _DEFAULT_UNITS = {
 
 
 def customer_unit_options(metric: str) -> list[dict[str, str]]:
-    return [{"value": value, "label": label} for value, label, _ in _UNIT_OPTIONS.get(metric, ())]
+    options = (*_UNIT_OPTIONS.get(metric, ()), *_CALL_TIME_OPTIONS)
+    return [{"value": value, "label": label} for value, label, _ in options]
 
 
 def normalize_customer_unit(metric: str, unit: object = None) -> str:
@@ -33,16 +39,30 @@ def normalize_customer_unit(metric: str, unit: object = None) -> str:
     if not options:
         raise ValueError(f"Customer pricing units are not supported for metric {metric}")
     selected = str(unit or _DEFAULT_UNITS[metric])
-    if selected not in {value for value, _, _ in options}:
+    if selected not in ({value for value, _, _ in options} | {value for value, _, _ in _CALL_TIME_OPTIONS}):
         raise ValueError(f"Choose a valid customer usage unit for {metric}")
     return selected
 
 
-def customer_units_per_provider_unit(metric: str, unit: object = None) -> Decimal:
+def is_call_time_unit(unit: object) -> bool:
+    return unit in {value for value, _, _ in _CALL_TIME_OPTIONS}
+
+
+def customer_units_per_call_second(unit: object) -> Decimal:
+    selected = str(unit)
+    for value, _, scale in _CALL_TIME_OPTIONS:
+        if selected == value:
+            return scale
+    raise ValueError("Choose an active call time unit")
+
+
+def customer_units_per_provider_unit(metric: str, unit: object = None) -> Decimal | None:
     if metric == "ai_call_seconds" and unit is None:
         # Compatibility with historical aggregate per-minute ledger entries.
         return Decimal(1) / Decimal(60)
     selected = normalize_customer_unit(metric, unit)
+    if is_call_time_unit(selected):
+        return None
     return next(scale for value, _, scale in _UNIT_OPTIONS[metric] if value == selected)
 
 

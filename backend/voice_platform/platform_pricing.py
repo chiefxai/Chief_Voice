@@ -117,8 +117,9 @@ class PlatformPricingStore:
                             "metric_label": metric_label, "provider_cost": row.get("provider_cost"),
                             "customer_unit": unit,
                             "customer_unit_options": customer_unit_options(metric),
-                            "customer_units_per_provider_unit": float(
-                                customer_units_per_provider_unit(metric, unit)),
+                            "customer_units_per_provider_unit": (
+                                float(scale) if (scale := customer_units_per_provider_unit(metric, unit)) is not None
+                                else None),
                             "customer_price": row.get("customer_price"), "first_pulse_seconds": None,
                             "incremental_pulse_seconds": None, "updated_at": row.get("updated_at")})
                 continue

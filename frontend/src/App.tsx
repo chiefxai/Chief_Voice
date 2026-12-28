@@ -991,7 +991,9 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
       </div>
       <div className="ai-usage-breakdown">{aiUsage.breakdown.map((entry, index) => <div key={`${entry.category}-${entry.provider_id}-${entry.model_id}-${entry.metric}-${index}`}>
         <span><strong>{entry.category.toUpperCase()}</strong> · {entry.provider_id} · {entry.model_id}</span>
-        <small>{entry.metric.endsWith('_unavailable') ? 'Provider usage unavailable'
+        <small>{entry.customer_unit?.startsWith('call_') && (entry.customer_quantity || 0) > 0
+          ? `${Math.round(entry.customer_quantity || 0)} active call seconds billed`
+          : entry.metric.endsWith('_unavailable') ? 'Provider usage unavailable'
           : entry.metric === 'audio_minute' ? `${Math.round(entry.quantity * 60)} audio seconds`
           : entry.metric === 'characters_1000' ? `${Math.round(entry.quantity * 1000).toLocaleString()} characters`
             : `${Math.round(entry.quantity).toLocaleString()} tokens`}</small>

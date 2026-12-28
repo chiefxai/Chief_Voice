@@ -108,7 +108,8 @@ export default function PlatformPricingPage() {
       <Typography component="h2">Customer pricing by model</Typography>
       <Typography variant="body2" color="text.secondary">
         Set a customer rate for each model and usage unit. STT is priced per audio minute, TTS per 1,000 characters,
-        and LLM input and output per 1 million tokens. Charges use actual measured usage; telephony stays separate.
+        and LLM input and output per 1 million tokens by default. Customer rates can instead use active call seconds or minutes;
+        provider costs continue to use provider-metered usage. Telephony stays separate.
       </Typography>
     </Paper>}
     {selectedCategory && <Paper className="platform-pricing-panel" elevation={0}>
@@ -136,9 +137,11 @@ export default function PlatformPricingPage() {
               const draft = drafts[rateKey(rate)] || { provider_cost: '', customer_unit: rate.customer_unit || '',
                 customer_price: '', first_pulse_seconds: '60', incremental_pulse_seconds: '60' };
               const cost = Number(draft.provider_cost); const price = Number(draft.customer_price);
-              const customerPricePerProviderUnit = price * rate.customer_units_per_provider_unit;
-              const spread = draft.provider_cost !== '' && draft.customer_price !== '' && Number.isFinite(cost) && Number.isFinite(price)
-                ? `${(customerPricePerProviderUnit - cost >= 0 ? '+' : '')}${(customerPricePerProviderUnit - cost).toFixed(6)} ${currency}` : '—';
+              const customerPricePerProviderUnit = rate.customer_units_per_provider_unit == null
+                ? null : price * rate.customer_units_per_provider_unit;
+              const spread = customerPricePerProviderUnit == null ? 'Different usage basis' :
+                draft.provider_cost !== '' && draft.customer_price !== '' && Number.isFinite(cost) && Number.isFinite(price)
+                  ? `${(customerPricePerProviderUnit - cost >= 0 ? '+' : '')}${(customerPricePerProviderUnit - cost).toFixed(6)} ${currency}` : '—';
               const selectedCustomerUnit = rate.customer_unit_options.find(unit => unit.value === draft.customer_unit);
               return <tr key={rateKey(rate)}>
                 <td><span className="platform-service-label">{serviceName(rate.category)}</span></td>

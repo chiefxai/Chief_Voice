@@ -50,6 +50,7 @@ from .knowledge_bases import KnowledgeBaseStore
 from .mcp_servers import MCPServerStore
 from .usage_pricing import UsagePricingStore
 from .usage_meter import UsageMeterStore
+from .pricing_units import is_call_time_unit
 from .credits import CreditFundingService, CreditLedgerStore
 from .platform_pricing import PlatformPricingStore
 from .platform_call_capacity import PlatformCallCapacityStore
@@ -3973,11 +3974,14 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
     transcript: TranscriptCapture | None = None
     meter_rows: list[dict] = []
     meter_event_index = 0
+    customer_time_rates: dict[tuple[str, str, str, str], dict] = {}
+    media_active_started_at: float | None = None
     normal_close = "carrier_media_closed" if record.channel == "telephony" else "client_media_closed"
     try:
         await socket.accept()
         accepted = True
         stream_id, media = await attach()
+        media_active_started_at = time.monotonic()
         if isinstance(media, DirectMedia):
             # Browser/mobile can provide an optional W3C trace context in the
             # first control frame. It is used as a span link only.
@@ -3996,18 +4000,23 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                 if event == "runtime_usage_unavailable" and isinstance(metric, str):
                     metric = metric + "_unavailable"
                     quantity = 0
+                base_metric = metric.removesuffix("_unavailable") if isinstance(metric, str) else metric
                 if (category in {"stt", "tts", "llm"} and isinstance(provider_id, str)
                         and isinstance(model_id, str) and isinstance(metric, str)
                         and isinstance(quantity, (int, float)) and not isinstance(quantity, bool)
                         and quantity >= 0 and (quantity > 0 or event == "runtime_usage_unavailable")):
-                    price = platform_rates.get((category, provider_id, model_id, metric), {})
+                    price = platform_rates.get((category, provider_id, model_id, base_metric), {})
+                    customer_unit = price.get("customer_unit")
+                    if is_call_time_unit(customer_unit):
+                        customer_time_rates[(category, provider_id, model_id, base_metric)] = price
                     meter_event_index += 1
                     meter_rows.append({
                         "event_id": f"runtime:{sid}:{meter_event_index}",
                         "category": category, "provider_id": provider_id, "model_id": model_id,
                         "metric": metric, "quantity": quantity,
+                        "customer_quantity": 0 if is_call_time_unit(customer_unit) else None,
                         "provider_rate": price.get("provider_cost"),
-                        "customer_unit": price.get("customer_unit"),
+                        "customer_unit": customer_unit,
                         "customer_rate": price.get("customer_price"),
                         "currency": platform_pricing_snapshot["currency"],
                     })
@@ -4173,6 +4182,19 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
         raise
     finally:
         try:
+            if media_active_started_at is not None and customer_time_rates:
+                active_call_seconds = max(0, time.monotonic() - media_active_started_at)
+                for index, (key, price) in enumerate(sorted(customer_time_rates.items()), start=1):
+                    category, provider_id, model_id, metric = key
+                    meter_rows.append({
+                        "event_id": f"customer-time:{sid}:{index}",
+                        "category": category, "provider_id": provider_id, "model_id": model_id,
+                        "metric": metric, "quantity": 0, "customer_quantity": active_call_seconds,
+                        "provider_rate": price.get("provider_cost"),
+                        "customer_unit": price.get("customer_unit"),
+                        "customer_rate": price.get("customer_price"),
+                        "currency": platform_pricing_snapshot["currency"],
+                    })
             if meter_rows:
                 try:
                     await asyncio.to_thread(

@@ -9,14 +9,15 @@ import sqlite3
 from uuid import uuid4
 
 from .database import connect as db_connect, database_location, ensure_database_parent
-from .pricing_units import customer_units_per_provider_unit
+from .pricing_units import customer_units_per_call_second, customer_units_per_provider_unit, is_call_time_unit
 
 
 def _timestamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
-def _cost(quantity: float, metric: str, rate: str | None, customer_unit: str | None = None) -> float | None:
+def _cost(quantity: float, metric: str, rate: str | None, customer_unit: str | None = None,
+          customer_quantity: float | None = None) -> float | None:
     if rate is None:
         return None
     try:
@@ -24,7 +25,13 @@ def _cost(quantity: float, metric: str, rate: str | None, customer_unit: str | N
     except (TypeError, ValueError):
         return None
     try:
-        scale = float(customer_units_per_provider_unit(metric, customer_unit))
+        if is_call_time_unit(customer_unit):
+            if customer_quantity is None:
+                return None
+            scale = float(customer_units_per_call_second(customer_unit))
+            quantity = customer_quantity
+        else:
+            scale = float(customer_units_per_provider_unit(metric, customer_unit))
     except ValueError:
         return None
     return quantity * amount * scale
@@ -59,6 +66,7 @@ class UsageMeterStore:
                     model_id TEXT NOT NULL,
                     metric TEXT NOT NULL,
                     quantity REAL NOT NULL CHECK(quantity >= 0),
+                    customer_quantity REAL CHECK(customer_quantity IS NULL OR customer_quantity >= 0),
                     provider_rate TEXT,
                     customer_unit TEXT,
                     customer_rate TEXT,
@@ -69,6 +77,8 @@ class UsageMeterStore:
                     ON ai_usage_events(customer_id, session_id, occurred_at);
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(ai_usage_events)")}
+            if "customer_quantity" not in columns:
+                db.execute("ALTER TABLE ai_usage_events ADD COLUMN customer_quantity REAL")
             if "customer_unit" not in columns:
                 db.execute("ALTER TABLE ai_usage_events ADD COLUMN customer_unit TEXT")
 
@@ -83,15 +93,20 @@ class UsageMeterStore:
             model_id = entry.get("model_id")
             metric = entry.get("metric")
             quantity = entry.get("quantity")
+            customer_quantity = entry.get("customer_quantity")
             currency = entry.get("currency") or "USD"
             if (category not in {"stt", "tts", "llm"} or not isinstance(provider_id, str)
                     or not isinstance(model_id, str) or not isinstance(metric, str)
                     or isinstance(quantity, bool) or not isinstance(quantity, (int, float))
-                    or not math.isfinite(quantity) or quantity < 0 or not isinstance(currency, str)):
+                    or not math.isfinite(quantity) or quantity < 0 or not isinstance(currency, str)
+                    or (customer_quantity is not None and (isinstance(customer_quantity, bool)
+                        or not isinstance(customer_quantity, (int, float)) or not math.isfinite(customer_quantity)
+                        or customer_quantity < 0))):
                 continue
             event_id = str(entry.get("event_id") or uuid4())
             rows.append((event_id, customer_id, session_id, category, provider_id, model_id,
-                         metric, float(quantity), entry.get("provider_rate"), entry.get("customer_unit"),
+                         metric, float(quantity), (float(customer_quantity) if customer_quantity is not None else None),
+                         entry.get("provider_rate"), entry.get("customer_unit"),
                          entry.get("customer_rate"),
                          currency, _timestamp()))
             credit_rows.append({**entry, "event_id": event_id})
@@ -101,19 +116,35 @@ class UsageMeterStore:
             db.executemany("""
                 INSERT INTO ai_usage_events
                     (event_id, customer_id, session_id, category, provider_id, model_id, metric,
-                     quantity, provider_rate, customer_unit, customer_rate, currency, occurred_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     quantity, customer_quantity, provider_rate, customer_unit, customer_rate, currency, occurred_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (event_id) DO NOTHING
             """, rows)
         if self.credit_ledger is not None:
             account_id = self.credit_account_resolver(customer_id) if self.credit_account_resolver else None
             self.credit_ledger.charge_usage(account_id or customer_id, credit_rows)
 
+    def active_call_seconds(self, customer_id: str, session_id: str) -> float:
+        with self._connection() as db:
+            try:
+                row = db.execute("""SELECT media_connected_at, media_closed_at FROM calls
+                    WHERE customer_id = ? AND session_id = ?""", (customer_id, session_id)).fetchone()
+            except sqlite3.OperationalError:
+                return 0.0
+        if not row or not row["media_connected_at"] or not row["media_closed_at"]:
+            return 0.0
+        try:
+            started = datetime.fromisoformat(row["media_connected_at"])
+            ended = datetime.fromisoformat(row["media_closed_at"])
+        except (TypeError, ValueError):
+            return 0.0
+        return max(0.0, (ended - started).total_seconds())
+
     def get_session(self, customer_id: str, session_id: str) -> dict:
         with self._connection() as db:
             rows = db.execute("""
                 SELECT category, provider_id, model_id, metric, quantity, provider_rate,
-                       customer_unit, customer_rate, currency
+                       customer_quantity, customer_unit, customer_rate, currency
                 FROM ai_usage_events
                 WHERE customer_id = ? AND session_id = ?
                 ORDER BY occurred_at, event_id
@@ -132,15 +163,19 @@ class UsageMeterStore:
         currency = str(rows[0]["currency"] or "USD")
         for row in rows:
             key = (row["category"], row["provider_id"], row["model_id"], row["metric"],
-                   row["provider_rate"], row["customer_unit"], row["customer_rate"], row["currency"])
+                   row["provider_rate"], row["customer_quantity"], row["customer_unit"],
+                   row["customer_rate"], row["currency"])
             group = grouped.setdefault(key, {
                 "category": row["category"], "provider_id": row["provider_id"],
                 "model_id": row["model_id"], "metric": row["metric"], "quantity": 0.0,
                 "provider_rate": row["provider_rate"], "customer_rate": row["customer_rate"],
+                "customer_quantity": 0.0 if row["customer_quantity"] is not None else None,
                 "customer_unit": row["customer_unit"],
                 "currency": row["currency"],
             })
             group["quantity"] += float(row["quantity"])
+            if group["customer_quantity"] is not None:
+                group["customer_quantity"] += float(row["customer_quantity"] or 0)
 
         breakdown = []
         for group in grouped.values():
@@ -149,10 +184,12 @@ class UsageMeterStore:
             breakdown.append({
                 "category": group["category"], "provider_id": group["provider_id"],
                 "model_id": group["model_id"], "metric": metric, "quantity": quantity,
+                "customer_quantity": group["customer_quantity"],
                 "currency": group["currency"],
                 "provider_cost": _cost(quantity, metric, group["provider_rate"]),
                 "customer_unit": group["customer_unit"],
-                "customer_price": _cost(quantity, metric, group["customer_rate"], group["customer_unit"]),
+                "customer_price": _cost(quantity, metric, group["customer_rate"], group["customer_unit"],
+                                         group["customer_quantity"]),
             })
 
         def stage_summary(category: str) -> dict:

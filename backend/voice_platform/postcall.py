@@ -655,12 +655,17 @@ def run_one_job(store: PostCallStore, evaluator: Evaluator, lease_seconds: int =
                 rates = {(entry["category"], entry["provider_id"], entry.get("model_id"), entry["metric"]): entry
                          for entry in snapshot["rates"]}
                 rows = []
-                for usage in usage_events:
-                    rate = rates.get((usage["category"], usage["provider_id"], usage.get("model_id"), usage["metric"]), {})
-                    rows.append({**usage, "event_id": f"postcall:{job.job_id}:{usage['metric']}",
+                active_call_seconds = usage_meter.active_call_seconds(job.customer_id, job.session_id)
+                for index, usage in enumerate(usage_events, start=1):
+                    metric = str(usage["metric"])
+                    base_metric = metric.removesuffix("_unavailable")
+                    rate = rates.get((usage["category"], usage["provider_id"], usage.get("model_id"), base_metric), {})
+                    customer_unit = rate.get("customer_unit")
+                    rows.append({**usage, "event_id": f"postcall:{job.job_id}:{index}:{metric}",
                                  "provider_rate": rate.get("provider_cost"),
-                                 "customer_unit": rate.get("customer_unit"),
+                                 "customer_unit": customer_unit,
                                  "customer_rate": rate.get("customer_price"),
+                                 "customer_quantity": active_call_seconds if customer_unit in {"call_second", "call_minute"} else None,
                                  "currency": snapshot["currency"]})
                 usage_meter.record_many(job.customer_id, job.session_id, rows)
             except Exception as exc:
