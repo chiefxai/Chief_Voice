@@ -117,6 +117,29 @@ export const getPlatformCredits = async () =>
 export const allocatePlatformCredits = async (grant: { user_id: string; amount: string; description: string }) =>
   (await api.post('/platform-admin/credits/grants', grant)).data;
 
+export type PlatformCallCapacityPlan = { plan_id: string; label: string; concurrent_calls: number;
+  is_default: boolean; workspace_count: number; created_at?: string; updated_at?: string };
+export type PlatformCallCapacityWorkspace = { workspace_id: string; label: string; plan_id: string;
+  plan_label: string; concurrent_calls: number; assignment_source: 'default' | 'manual' | 'subscription';
+  open_calls: number; available_calls: number };
+export type PlatformCallCapacity = { default_plan_id: string; plans: PlatformCallCapacityPlan[];
+  workspaces: PlatformCallCapacityWorkspace[]; service_ceilings: { platform_calls: number; runtime_calls: number } };
+const callCapacityPath = '/platform-admin/call-capacity';
+export const getPlatformCallCapacity = async () =>
+  (await api.get<PlatformCallCapacity>(callCapacityPath)).data;
+export const createPlatformCallCapacityPlan = async (plan: Pick<PlatformCallCapacityPlan, 'label' | 'concurrent_calls'>) =>
+  (await api.post<PlatformCallCapacity>(`${callCapacityPath}/plans`, plan)).data;
+export const updatePlatformCallCapacityPlan = async (planId: string,
+  plan: Pick<PlatformCallCapacityPlan, 'label' | 'concurrent_calls'>) =>
+  (await api.put<PlatformCallCapacity>(`${callCapacityPath}/plans/${encodeURIComponent(planId)}`, plan)).data;
+export const deletePlatformCallCapacityPlan = async (planId: string) =>
+  (await api.delete<PlatformCallCapacity>(`${callCapacityPath}/plans/${encodeURIComponent(planId)}`)).data;
+export const setDefaultCallCapacityPlan = async (planId: string) =>
+  (await api.put<PlatformCallCapacity>(`${callCapacityPath}/default`, { plan_id: planId })).data;
+export const assignWorkspaceCallCapacityPlan = async (workspaceId: string, planId: string) =>
+  (await api.put<PlatformCallCapacity>(`${callCapacityPath}/workspaces/${encodeURIComponent(workspaceId)}`,
+    { plan_id: planId })).data;
+
 export type PlatformAnalytics = {
   total_calls: number; workspaces: number; workspaces_with_calls: number; users: number;
   user_usage_pagination?: PageInfo;

@@ -52,6 +52,8 @@ from .usage_pricing import UsagePricingStore
 from .usage_meter import UsageMeterStore
 from .credits import CreditFundingService, CreditLedgerStore
 from .platform_pricing import PlatformPricingStore
+from .platform_call_capacity import PlatformCallCapacityStore
+from .capacity_entitlements import CapacityEntitlementService
 from .telephony_billing import pulse_billable_seconds
 from .platform_capabilities import PlatformAgentCapabilitiesStore
 from .platform_models import PlatformModelCatalogStore
@@ -293,13 +295,20 @@ async def lifespan(app: FastAPI):
         list(directory.customers.values()), list(directory.accounts.values()), list(directory.numbers.values()),
     )
     workspace_store = WorkspaceStore(settings.db_path)
+    platform_call_capacity = PlatformCallCapacityStore(settings.db_path)
+    await asyncio.to_thread(platform_call_capacity.initialize)
+    capacity_entitlements = CapacityEntitlementService(platform_call_capacity)
     auth_provider = create_auth_provider(settings.auth_provider, settings.db_path)
     workspace_access = SQLiteWorkspaceAccessStore(settings.db_path)
     provider_profiles = ProviderProfiles(settings.db_path)
-    for workspace in await asyncio.to_thread(workspace_store.list):
+    stored_workspaces = await asyncio.to_thread(workspace_store.list)
+    await asyncio.to_thread(platform_call_capacity.ensure_workspaces, [workspace["id"] for workspace in stored_workspaces])
+    for workspace in stored_workspaces:
         if workspace["id"] in directory.customers:
             raise ValueError("Console workspace conflicts with a configured workspace")
-        directory.customers[workspace["id"]] = Customer(workspace["id"], "unlimited")
+        directory.customers[workspace["id"]] = Customer(
+            workspace["id"], await asyncio.to_thread(platform_call_capacity.plan_limit, workspace["id"]),
+        )
     for stored_account in await asyncio.to_thread(provider_profiles.customer_vobiz_accounts):
         customer = directory.customers.get(stored_account["customer_id"])
         if customer is None:
@@ -357,6 +366,8 @@ async def lifespan(app: FastAPI):
     app.state.directory = directory
     app.state.number_settings = number_settings
     app.state.workspace_store = workspace_store
+    app.state.platform_call_capacity = platform_call_capacity
+    app.state.capacity_entitlements = capacity_entitlements
     app.state.auth_provider = auth_provider
     app.state.workspace_access = workspace_access
     app.state.provider_profiles = provider_profiles
@@ -478,7 +489,9 @@ async def refresh_directory(state) -> Directory:
         for workspace in await asyncio.to_thread(state.workspace_store.list):
             if workspace["id"] in directory.customers:
                 raise ValueError("Console workspace conflicts with a configured workspace")
-            directory.customers[workspace["id"]] = Customer(workspace["id"], "unlimited")
+            directory.customers[workspace["id"]] = Customer(
+                workspace["id"], await asyncio.to_thread(state.platform_call_capacity.plan_limit, workspace["id"]),
+            )
         accounts = await asyncio.to_thread(state.provider_profiles.customer_vobiz_accounts)
         for stored_account in accounts:
             customer = directory.customers.get(stored_account["customer_id"])
@@ -1321,7 +1334,8 @@ async def register_account(body: RegisterBody, request: Request) -> JSONResponse
     try:
         user = auth.register(body.display_name, body.email, body.password)
         workspace = access.create_workspace(user["id"], body.workspace_label)
-        request.app.state.directory.customers[workspace["id"]] = Customer(workspace["id"], "unlimited")
+        capacity_limit = await asyncio.to_thread(request.app.state.capacity_entitlements.assign_default, workspace["id"])
+        request.app.state.directory.customers[workspace["id"]] = Customer(workspace["id"], capacity_limit)
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409, "An account with this email already exists") from exc
     except ValueError as exc:
@@ -1490,7 +1504,8 @@ async def create_workspace(body: WorkspaceBody, request: Request) -> dict:
     else:
         require_operator(request)
         workspace = await asyncio.to_thread(request.app.state.workspace_store.create, label)
-    request.app.state.directory.customers[workspace["id"]] = Customer(workspace["id"], "unlimited")
+    capacity_limit = await asyncio.to_thread(request.app.state.capacity_entitlements.assign_default, workspace["id"])
+    request.app.state.directory.customers[workspace["id"]] = Customer(workspace["id"], capacity_limit)
     return workspace
 
 
@@ -1508,6 +1523,7 @@ async def delete_workspace(customer_id: str, request: Request) -> dict:
     if not deleted:
         raise HTTPException(404, "Workspace unavailable")
     state = request.app.state
+    await asyncio.to_thread(state.platform_call_capacity.delete_workspace, customer_id)
     async with state.directory_lock:
         if customer_id not in state.deployment_directory.customers:
             state.directory.customers.pop(customer_id, None)
@@ -2534,6 +2550,15 @@ class CreditGrantBody(BaseModel):
     idempotency_key: str | None = Field(default=None, max_length=200)
 
 
+class CallCapacityPlanBody(BaseModel):
+    label: str = Field(min_length=1, max_length=60)
+    concurrent_calls: int = Field(ge=0, le=10_000)
+
+
+class CallCapacityPlanSelectionBody(BaseModel):
+    plan_id: str = Field(min_length=1, max_length=80)
+
+
 class PlatformModelBody(BaseModel):
     model_id: str = Field(min_length=1, max_length=120)
 
@@ -2839,6 +2864,95 @@ async def get_platform_analytics(request: Request,
         PLATFORM_ANALYTICS_CACHE_TTL_SECONDS,
         lambda: asyncio.to_thread(request.app.state.store.platform_analytics, limit, offset),
     )
+
+
+@app.get("/platform-admin/call-capacity")
+async def get_platform_call_capacity(request: Request) -> dict:
+    require_super_admin(request)
+    state = request.app.state
+    workspaces = await asyncio.to_thread(state.workspace_store.list)
+    plan_data = await asyncio.to_thread(state.platform_call_capacity.list, [item["id"] for item in workspaces])
+    assignments = plan_data["assignments"]
+    result = []
+    for workspace in workspaces:
+        route = state.directory.direct_route(workspace["id"], "web", state.settings.runtime_provider)
+        snapshot = await capacity_call(state.capacity, "status", route)
+        customer_scope = snapshot["scopes"]["customer"]
+        assignment = assignments[workspace["id"]]
+        plan = next(item for item in plan_data["plans"] if item["plan_id"] == assignment["plan_id"])
+        result.append({"workspace_id": workspace["id"], "label": workspace["label"],
+                       "plan_id": plan["plan_id"], "plan_label": plan["label"],
+                       "concurrent_calls": plan["concurrent_calls"], "assignment_source": assignment["source"],
+                       "open_calls": customer_scope["used"],
+                       "available_calls": max(0, customer_scope["limit"] - customer_scope["used"])})
+    return {**plan_data, "workspaces": result,
+            "service_ceilings": {"platform_calls": state.settings.max_calls,
+                                 "runtime_calls": state.settings.runtime_max_calls}}
+
+
+@app.post("/platform-admin/call-capacity/plans")
+async def create_call_capacity_plan(body: CallCapacityPlanBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        await asyncio.to_thread(request.app.state.platform_call_capacity.create, body.label, body.concurrent_calls)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    state = request.app.state
+    return await get_platform_call_capacity(request)
+
+
+@app.put("/platform-admin/call-capacity/plans/{plan_id}")
+async def update_call_capacity_plan(plan_id: str, body: CallCapacityPlanBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        await asyncio.to_thread(request.app.state.platform_call_capacity.update,
+                                plan_id, body.label, body.concurrent_calls)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    state = request.app.state
+    await refresh_directory(state)
+    return await get_platform_call_capacity(request)
+
+
+@app.delete("/platform-admin/call-capacity/plans/{plan_id}")
+async def delete_call_capacity_plan(plan_id: str, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        await asyncio.to_thread(request.app.state.platform_call_capacity.delete, plan_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return await get_platform_call_capacity(request)
+
+
+@app.put("/platform-admin/call-capacity/default")
+async def set_default_call_capacity_plan(body: CallCapacityPlanSelectionBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        await asyncio.to_thread(request.app.state.platform_call_capacity.set_default, body.plan_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return await get_platform_call_capacity(request)
+
+
+@app.put("/platform-admin/call-capacity/workspaces/{workspace_id}")
+async def assign_workspace_call_capacity_plan(workspace_id: str,
+                                              body: CallCapacityPlanSelectionBody,
+                                              request: Request) -> dict:
+    session = require_super_admin(request)
+    state = request.app.state
+    if not any(item["id"] == workspace_id for item in await asyncio.to_thread(state.workspace_store.list)):
+        raise HTTPException(404, "Workspace unavailable")
+    try:
+        await asyncio.to_thread(state.capacity_entitlements.assign_manual,
+                                workspace_id, body.plan_id, session["user"]["id"])
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    await refresh_directory(state)
+    return await get_platform_call_capacity(request)
 
 
 @app.get("/platform-admin/catalog")

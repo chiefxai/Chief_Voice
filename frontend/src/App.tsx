@@ -8,7 +8,7 @@ import {
 import {
   Activity, AudioLines, Check, ChevronDown, ChevronRight,
   BookOpen, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
-  CircleDollarSign, Filter, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, Waves, Wifi, X,
+  CircleDollarSign, Filter, Gauge, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, Waves, Wifi, X,
   Settings2, Trash2,
 } from 'lucide-react';
 import {
@@ -29,6 +29,7 @@ import KnowledgeBasePage from './KnowledgeBasePage';
 import MCPServersPage from './MCPServersPage';
 import PlatformPricingPage from './PlatformPricingPage';
 import PlatformCreditsPage from './PlatformCreditsPage';
+import PlatformCallCapacityPage from './PlatformCallCapacityPage';
 import FeatureFlagsPage from './FeatureFlagsPage';
 import PlatformAnalyticsPage from './PlatformAnalyticsPage';
 import PlatformCatalogPage, { type PlatformCatalogCategory } from './PlatformCatalogPage';
@@ -1211,9 +1212,10 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   </div>;
 }
 
-type PlatformAdminPage = 'Analytics' | 'Pricing' | 'Credits' | 'Feature flags' | PlatformCatalogCategory;
+type PlatformAdminPage = 'Analytics' | 'Pricing' | 'Credits' | 'Call capacity' | 'Feature flags' | PlatformCatalogCategory;
 const platformAdminPaths: Record<PlatformAdminPage, string> = {
-  Analytics: '/platform/analytics', Pricing: '/platform/pricing', Credits: '/platform/credits', 'Feature flags': '/platform/features',
+  Analytics: '/platform/analytics', Pricing: '/platform/pricing', Credits: '/platform/credits',
+  'Call capacity': '/platform/call-capacity', 'Feature flags': '/platform/features',
   Agents: '/platform/agents', LLM: '/platform/llm', STT: '/platform/stt', TTS: '/platform/tts', Telephony: '/platform/telephony',
 };
 const platformAdminPageForPath = (path: string): PlatformAdminPage =>
@@ -1243,6 +1245,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
   const groups: { title: string; items: { name: PlatformAdminPage; icon: typeof Activity }[] }[] = [
     { title: 'Platform administration', items: [
       { name: 'Analytics', icon: Activity }, { name: 'Pricing', icon: CircleDollarSign }, { name: 'Credits', icon: CircleDollarSign },
+      { name: 'Call capacity', icon: Gauge },
       { name: 'Feature flags', icon: SlidersHorizontal },
     ] },
     { title: 'Platform catalog', items: [
@@ -1303,6 +1306,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
         <RouterRoute path="/platform/analytics" element={<PlatformAnalyticsPage />} />
         <RouterRoute path="/platform/pricing" element={<PlatformPricingPage />} />
         <RouterRoute path="/platform/credits" element={<PlatformCreditsPage />} />
+        <RouterRoute path="/platform/call-capacity" element={<PlatformCallCapacityPage />} />
         <RouterRoute path="/platform/features" element={<FeatureFlagsPage />} />
         <RouterRoute path="/platform/agents" element={<PlatformCatalogPage category="Agents" />} />
         <RouterRoute path="/platform/llm" element={<PlatformCatalogPage category="LLM" />} />
