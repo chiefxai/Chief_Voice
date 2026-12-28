@@ -4698,6 +4698,7 @@ body .MuiDialog-root .MuiDialogActions-root {
 }
 .agent-editor-actions-start,
 .agent-editor-actions-end { display: flex; align-items: center; gap: 9px; }
+.mobile-bottom-nav { display: none; }
 @media (max-width: 600px) {
   .agent-wizard-stepper { width: 100%; }
   .agent-editor-page-actions { gap: 10px; }
