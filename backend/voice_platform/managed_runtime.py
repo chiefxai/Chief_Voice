@@ -261,7 +261,9 @@ class ManagedRealtimeRuntime:
 
     def __init__(self, *, profile: dict, llm_credentials: dict[str, str],
                  stt_credentials: dict[str, str], tts_credentials: dict[str, str],
-                 stt_url: str, tts_url: str, on_event: Callable[..., None] | None = None) -> None:
+                 stt_url: str, tts_url: str, on_event: Callable[..., None] | None = None,
+                 stt_model_languages: tuple[str, ...] | None = None,
+                 tts_model_languages: tuple[str, ...] | None = None) -> None:
         self.profile = profile
         self.llm_credentials = llm_credentials
         self.stt_credentials = stt_credentials
@@ -276,8 +278,10 @@ class ManagedRealtimeRuntime:
         self.tts_model = str(profile.get("tts_model") or "chiefvoice-indic-onnx-v1")
         self.stt_adapter = None
         self.tts_adapter = None
-        self.stt_model_languages = stage_model_languages("stt", self.stt_provider, self.stt_model)
-        self.tts_model_languages = stage_model_languages("tts", self.tts_provider, self.tts_model)
+        self.stt_model_languages = (stt_model_languages if stt_model_languages is not None else
+                                    stage_model_languages("stt", self.stt_provider, self.stt_model))
+        self.tts_model_languages = (tts_model_languages if tts_model_languages is not None else
+                                    stage_model_languages("tts", self.tts_provider, self.tts_model))
         self.tts_languages = agent_model_languages(self.tts_model_languages, self.languages)
         self.events: asyncio.Queue[object] = asyncio.Queue(maxsize=2048)
         self.utterances: asyncio.Queue[

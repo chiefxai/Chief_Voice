@@ -12,7 +12,9 @@ import sqlite3
 from typing import Iterator
 
 from .database import connect as db_connect, database_location, ensure_database_parent, table_exists
-from .stage_providers import DEFAULT_MODELS, STAGES, stage_catalog
+from .stage_providers import (
+    DEFAULT_MODELS, STAGES, language_label, stage_catalog, stage_model_languages, tts_voice_options,
+)
 
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}\Z")
 
@@ -49,6 +51,28 @@ class PlatformModelCatalogStore:
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY(stage, provider_id, model_id)
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS platform_stage_model_languages (
+                stage TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                language_code TEXT NOT NULL,
+                enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(stage, provider_id, model_id, language_code)
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS platform_tts_model_voices (
+                provider_id TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                voice_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                gender TEXT NOT NULL,
+                languages_json TEXT NOT NULL,
+                enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(provider_id, model_id, voice_id)
+            )""")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(platform_stage_models)")}
             if "replacement_model_id" not in columns:
                 db.execute("ALTER TABLE platform_stage_models ADD COLUMN replacement_model_id TEXT")
@@ -63,6 +87,20 @@ class PlatformModelCatalogStore:
                             (stage, provider_id, model_id, active, is_default, created_at, updated_at)
                             VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT (stage, provider_id, model_id) DO NOTHING""",
                             (stage, provider["id"], model_id, int(is_default), now, now))
+                        languages = stage_model_languages(stage, provider["id"], model_id) or ()
+                        for language in languages:
+                            db.execute("""INSERT INTO platform_stage_model_languages
+                                (stage, provider_id, model_id, language_code, enabled, created_at, updated_at)
+                                VALUES (?, ?, ?, ?, 1, ?, ?) ON CONFLICT DO NOTHING""",
+                                (stage, provider["id"], model_id, language, now, now))
+                        if stage == "tts":
+                            for voice in tts_voice_options(provider["id"], model_id):
+                                db.execute("""INSERT INTO platform_tts_model_voices
+                                    (provider_id, model_id, voice_id, label, gender, languages_json, enabled, created_at, updated_at)
+                                    VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT DO NOTHING""",
+                                    (provider["id"], model_id, voice["id"], voice.get("label") or voice["id"],
+                                     voice.get("gender") or "unspecified",
+                                     json.dumps(voice.get("languages") or [], ensure_ascii=False), now, now))
 
             # Models already configured through post-call environment variables remain
             # available as registered choices when the platform catalog is introduced.
@@ -142,6 +180,99 @@ class PlatformModelCatalogStore:
                 WHERE stage = ? AND provider_id = ? AND active = 1 AND is_default = 1""",
                 (stage, provider_id)).fetchone()
         return row["model_id"] if row else ""
+
+    def model_languages(self, stage: str, provider_id: str, model_id: str) -> tuple[str, ...]:
+        with self._connection() as db:
+            rows = db.execute("""SELECT language_code FROM platform_stage_model_languages
+                WHERE stage = ? AND provider_id = ? AND model_id = ? AND enabled = 1
+                ORDER BY created_at, language_code""", (stage, provider_id, model_id)).fetchall()
+        return tuple(row["language_code"] for row in rows)
+
+    def language_catalog(self, stage: str, provider_id: str, model_id: str) -> list[dict]:
+        with self._connection() as db:
+            rows = db.execute("""SELECT language_code, enabled FROM platform_stage_model_languages
+                WHERE stage = ? AND provider_id = ? AND model_id = ?
+                ORDER BY created_at, language_code""", (stage, provider_id, model_id)).fetchall()
+        return [{"code": row["language_code"], "label": language_label(row["language_code"]),
+                 "enabled": bool(row["enabled"])} for row in rows]
+
+    def save_model_languages(self, stage: str, provider_id: str, model_id: str,
+                             languages: list[dict]) -> list[dict]:
+        if stage not in {"stt", "tts"}:
+            raise ValueError("Language capabilities apply to speech models")
+        with self._connection() as db:
+            model = db.execute("SELECT active FROM platform_stage_models WHERE stage=? AND provider_id=? AND model_id=?",
+                               (stage, provider_id, model_id)).fetchone()
+            if model is None or not model["active"]:
+                raise ValueError("Choose an active registered speech model")
+            clean = []
+            for item in languages:
+                code = str(item.get("code") or "").strip()
+                if not re.fullmatch(r"[a-z]{2,3}(?:-[A-Z]{2})?", code):
+                    raise ValueError("Use a language code such as ta-IN or en-US")
+                clean.append((code, int(bool(item.get("enabled")))))
+            if len({code for code, _ in clean}) != len(clean):
+                raise ValueError("Language codes must be unique per model")
+            now = _now()
+            db.execute("DELETE FROM platform_stage_model_languages WHERE stage=? AND provider_id=? AND model_id=?",
+                       (stage, provider_id, model_id))
+            db.executemany("""INSERT INTO platform_stage_model_languages
+                (stage, provider_id, model_id, language_code, enabled, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [(stage, provider_id, model_id, code, enabled, now, now) for code, enabled in clean])
+        return self.language_catalog(stage, provider_id, model_id)
+
+    def tts_voices(self, provider_id: str, model_id: str, *, enabled_only: bool = False) -> list[dict]:
+        enabled_languages = ({item["code"] for item in self.language_catalog("tts", provider_id, model_id)
+                             if item["enabled"]} if enabled_only else
+                             {item["code"] for item in self.language_catalog("tts", provider_id, model_id)})
+        with self._connection() as db:
+            rows = db.execute("""SELECT voice_id, label, gender, languages_json, enabled
+                FROM platform_tts_model_voices WHERE provider_id=? AND model_id=?
+                ORDER BY created_at, voice_id""", (provider_id, model_id)).fetchall()
+        result = []
+        for row in rows:
+            if enabled_only and not row["enabled"]:
+                continue
+            languages = [code for code in json.loads(row["languages_json"] or "[]") if code in enabled_languages]
+            if enabled_only and not languages:
+                continue
+            result.append({"id": row["voice_id"], "label": row["label"], "name": row["label"],
+                           "gender": row["gender"], "languages": languages, "enabled": bool(row["enabled"])})
+        return result
+
+    def save_tts_voices(self, provider_id: str, model_id: str, voices: list[dict]) -> list[dict]:
+        with self._connection() as db:
+            model = db.execute("SELECT active FROM platform_stage_models WHERE stage='tts' AND provider_id=? AND model_id=?",
+                               (provider_id, model_id)).fetchone()
+        if model is None or not model["active"]:
+            raise ValueError("Choose an active registered TTS model")
+        if not self.model_languages("tts", provider_id, model_id):
+            raise ValueError("Add and enable at least one supported language before configuring voices")
+        allowed = {item["code"] for item in self.language_catalog("tts", provider_id, model_id)}
+        clean = []
+        for voice in voices:
+            voice_id, label = str(voice.get("id") or "").strip(), str(voice.get("label") or "").strip()
+            gender = str(voice.get("gender") or "unspecified").strip().lower()
+            languages = list(dict.fromkeys(str(code).strip() for code in voice.get("languages", []) if str(code).strip()))
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}", voice_id) or not label:
+                raise ValueError("Each voice needs a valid ID and display name")
+            if gender not in {"male", "female", "neutral", "unspecified"}:
+                raise ValueError("Choose male, female, neutral, or unspecified for voice type")
+            if not languages or any(code not in allowed for code in languages):
+                raise ValueError("Each voice must be linked to supported languages for its model")
+            clean.append((voice_id, label, gender, languages, int(bool(voice.get("enabled")))))
+        if len({row[0] for row in clean}) != len(clean):
+            raise ValueError("Voice IDs must be unique per model")
+        now = _now()
+        with self._connection() as db:
+            db.execute("DELETE FROM platform_tts_model_voices WHERE provider_id=? AND model_id=?", (provider_id, model_id))
+            db.executemany("""INSERT INTO platform_tts_model_voices
+                (provider_id, model_id, voice_id, label, gender, languages_json, enabled, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [(provider_id, model_id, voice_id, label, gender, json.dumps(languages), enabled, now, now)
+                 for voice_id, label, gender, languages, enabled in clean])
+        return self.tts_voices(provider_id, model_id)
 
     @staticmethod
     def _usage_count(db: sqlite3.Connection, stage: str, provider_id: str, model_id: str) -> int:

@@ -49,9 +49,12 @@ SARVAM_V4_RECOMMENDED_LANGUAGE_CODES = {
     "or": ("od-IN",), "pa": ("pa-IN",), "ta": ("ta-IN",), "te": ("te-IN",),
 }
 CHIEFVOICE_MODEL_LANGUAGES = {
-    # The installed ONNX artifact is Tamil-only. Keep this explicit so a
-    # workspace cannot assign an English or mixed-language agent to it.
-    "chiefvoice-indic-onnx-v1": ("ta-IN",),
+    # Initial capabilities are seeded into the admin-managed catalog at startup;
+    # subsequent availability is controlled by that persisted catalog.
+    "chiefvoice-indic-onnx-v1": (
+        "en-IN", "hi-IN", "bn-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN",
+        "mr-IN", "gu-IN", "pa-IN", "od-IN", "as-IN",
+    ),
 }
 SARVAM_STT_LANGUAGES = tuple(SARVAM_LANGUAGES)
 GCP_STT_LANGUAGES = ("en-US", "ta-IN", "hi-IN", "te-IN", "kn-IN", "ml-IN", "bn-IN", "mr-IN",

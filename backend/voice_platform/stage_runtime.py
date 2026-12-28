@@ -60,6 +60,7 @@ class StageAwareRuntime:
         tts_provider: str = "chiefvoice",
         tts_voice: str = "female",
         on_event: Callable[..., None] | None = None,
+        tts_model_languages: tuple[str, ...] | None = None,
     ) -> None:
         self.socket = socket
         self.stt_url = stt_url
@@ -71,7 +72,9 @@ class StageAwareRuntime:
         self.tts_provider = tts_provider
         self.tts_voice = tts_voice
         self.languages = language_codes(language)
-        self.tts_languages = agent_model_languages(stage_model_languages("tts", tts_provider, tts_model),
+        model_languages = (tts_model_languages if tts_model_languages is not None else
+                           stage_model_languages("tts", tts_provider, tts_model))
+        self.tts_languages = agent_model_languages(model_languages,
                                                    self.languages)
         self.stt_provider = "sherpa"
         self.use_sherpa = use_sherpa

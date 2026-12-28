@@ -131,13 +131,15 @@ export const getPlatformAnalytics = async (limit = 100, offset = 0) =>
 
 export type PlatformCatalogModel = { id: string; active: boolean; default: boolean; usage_count: number;
   replacement_model_id?: string | null; migrated_count?: number };
+export type PlatformModelLanguage = { code: string; label: string; enabled: boolean };
+export type PlatformTTSVoice = AgentTTSVoice & { enabled: boolean };
 export type PlatformCredentialField = { id: string; label: string };
 export type PlatformCredentialStatus = { configured: boolean; fields: string[]; updated_at: string | null };
 export type PlatformStageProvider = { id: string; label: string; models: string[]; default_model: string;
   model_details: PlatformCatalogModel[]; credential_fields?: PlatformCredentialField[];
   runtime_adapter_available?: boolean;
   credential_status?: PlatformCredentialStatus;
-  voice_catalog?: Record<string, AgentTTSVoice[]>; language_catalog?: Record<string, AgentTTSLanguage[]> };
+  voice_catalog?: Record<string, PlatformTTSVoice[]>; language_catalog?: Record<string, PlatformModelLanguage[]> };
 export type PlatformStage = 'stt' | 'tts' | 'llm';
 export const savePlatformProviderCredentials = async (stage: PlatformStage, providerId: string,
   credentials: Record<string, string>) =>
@@ -152,6 +154,17 @@ export const addPlatformModel = async (stage: PlatformStage, providerId: string,
   (await api.post<{ stage_providers: Record<PlatformStage, PlatformStageProvider[]> }>(
     `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/models`, { model_id: modelId },
   )).data;
+export const savePlatformModelLanguages = async (stage: 'stt' | 'tts', providerId: string, modelId: string,
+  languages: PlatformModelLanguage[]) =>
+  (await api.put<{ languages: PlatformModelLanguage[] }>(
+    `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}/languages`,
+    { languages: languages.map(({ code, enabled }) => ({ code, enabled })) },
+  )).data.languages;
+export const savePlatformTTSVoices = async (providerId: string, modelId: string, voices: PlatformTTSVoice[]) =>
+  (await api.put<{ voices: PlatformTTSVoice[] }>(
+    `/platform-admin/catalog/tts/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}/voices`,
+    { voices: voices.map(({ id, label, gender, languages, enabled }) => ({ id, label, gender, languages, enabled })) },
+  )).data.voices;
 export const setPlatformModelDefault = async (stage: PlatformStage, providerId: string, modelId: string) =>
   (await api.put<{ stage_providers: Record<PlatformStage, PlatformStageProvider[]> }>(
     `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/models/default`, { model_id: modelId },

@@ -2774,6 +2774,22 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
 .platform-tts-gender-list em { color: var(--cv-muted); font-size: 9px; font-style: normal; }
 .platform-tts-gender-list code { overflow: hidden; color: var(--cv-muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .platform-tts-registry-empty { display: block; padding: 0 9px 8px; color: var(--cv-muted); font-size: 10px; }
+.platform-tts-capability-section { display: grid; gap: 7px; padding: 7px 9px 12px; }
+.platform-tts-capability-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.platform-tts-capability-heading > strong { color: var(--cv-text); font-size: 11px; }
+.platform-tts-capability-row, .platform-tts-voice-summary { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 9px; border: 1px solid var(--cv-border); border-radius: 8px; background: var(--cv-surface); }
+.platform-tts-capability-row > div, .platform-tts-voice-summary > div { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.platform-tts-capability-row strong, .platform-tts-voice-summary strong { color: var(--cv-text); font-size: 11px; }
+.platform-tts-capability-row code, .platform-tts-voice-summary code { color: var(--cv-muted); font-size: 10px; }
+.platform-tts-capability-add { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 3px; }
+.platform-tts-capability-add .MuiTextField-root { flex: 1 1 150px; }
+.platform-tts-voice-add .MuiTextField-root { flex-basis: 130px; }
+.platform-tts-voice-row { display: grid; gap: 5px; padding: 7px; border: 1px solid var(--cv-border); border-radius: 8px; background: var(--cv-surface); }
+.platform-tts-voice-languages { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; padding-left: 6px; }
+.platform-tts-voice-languages > span { width: 100%; color: var(--cv-muted); font-size: 9px; }
+.platform-tts-voice-languages .MuiFormControlLabel-root { margin: 0; }
+.platform-tts-voice-languages .MuiFormControlLabel-label { color: var(--cv-muted); font-size: 10px; }
+.platform-tts-voice-languages .MuiCheckbox-root { padding: 3px; }
 .platform-agent-capabilities { display: flex; width: 100%; flex-direction: column; gap: 0; margin-top: 5px; padding-top: 10px; border-top: 1px solid var(--cv-border); }
 .platform-agent-capabilities > small { margin-bottom: 2px; color: var(--cv-muted); font-size: 11px; }
 .platform-agent-capability-row { display: flex; min-height: 52px; align-items: center; justify-content: space-between; gap: 12px; }

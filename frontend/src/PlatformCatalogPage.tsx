@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Cable, KeyRound, Phone, Radio, Sparkles } from 'lucide-react';
-import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material';
+import { Alert, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material';
 import { addPlatformModel, deletePlatformProviderCredentials, errorMessage, getPlatformCatalog,
   retirePlatformModel, saveLangChainCapabilities, savePlatformProviderCredentials,
-  setPlatformModelDefault, type PlatformAgentCapabilities, type PlatformCatalog, type PlatformCatalogAgent,
-  type PlatformStage, type PlatformStageProvider, type PlatformTelephonyProvider } from './api';
+  savePlatformModelLanguages, savePlatformTTSVoices, setPlatformModelDefault,
+  type PlatformAgentCapabilities, type PlatformCatalog, type PlatformCatalogAgent,
+  type PlatformModelLanguage, type PlatformStage, type PlatformStageProvider,
+  type PlatformTelephonyProvider, type PlatformTTSVoice } from './api';
 import { LoadingState } from './LoadingState';
 import { stageModelLabel } from './stageModelLabel';
 import { useToast } from './ToastProvider';
@@ -157,30 +159,13 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
       </div>}
       <div className="platform-model-note">Defaults affect new configurations. Retiring a model first moves saved agents and queued evaluations to an active replacement.</div>
       {category === 'TTS' && <section className="platform-tts-registry">
-        <div className="platform-tts-registry-heading"><strong>Voice registry</strong>
-          <span>Shared with agent creation</span></div>
+        <div className="platform-tts-registry-heading"><strong>Client voice catalog</strong>
+          <span>Controls the languages and voices offered during agent setup</span></div>
         {provider.models.map(model => {
           const voices = provider.voice_catalog?.[model] || [];
           const languages = provider.language_catalog?.[model] || [];
-          return <details className="platform-tts-model-registry" key={model}>
-            <summary><span>{stageModelLabel(provider.id, model)}</span><span>{voices.length} voices</span></summary>
-            <div className="platform-tts-registry-languages">
-              <span>Supported languages</span>
-              {languages.map(language => <Chip key={language.code} size="small" label={language.label} />)}
-            </div>
-            {voices.length ? <div className="platform-tts-voice-groups">
-              {[...new Set(voices.map(voice => voice.gender || 'unspecified'))].map(gender => <section className="platform-tts-gender-list" key={gender}>
-                <strong>{gender.charAt(0).toUpperCase() + gender.slice(1)}</strong>
-                <div>{voices.filter(voice => (voice.gender || 'unspecified') === gender).map(voice =>
-                  <span key={voice.id} title={voice.id}>
-                    <b>{voice.name || voice.label}</b>
-                    {voice.persona_language ? <em>{voice.persona_language}</em> : null}
-                    {voice.style ? <em>{voice.style}</em> : null}
-                    <code>{voice.id}</code>
-                  </span>)}</div>
-              </section>)}
-            </div> : <span className="platform-tts-registry-empty">No voice entries are registered for this model.</span>}
-          </details>;
+          return <TTSModelEditor key={model} providerId={provider.id} modelId={model}
+            languages={languages} voices={voices} />;
         })}
       </section>}
       {category === 'STT' && <section className="platform-tts-registry">
@@ -277,6 +262,101 @@ function StageCard({ provider, category, capabilitiesUpdating, onCapabilitiesCha
       </div>
     </div>}
   </Paper>;
+}
+
+function TTSModelEditor({ providerId, modelId, languages: savedLanguages, voices: savedVoices }: {
+  providerId: string; modelId: string; languages: PlatformModelLanguage[]; voices: PlatformTTSVoice[];
+}) {
+  const client = useQueryClient();
+  const notify = useToast();
+  const [languages, setLanguages] = useState(savedLanguages);
+  const [voices, setVoices] = useState(savedVoices);
+  const [languageCode, setLanguageCode] = useState('');
+  const [newVoiceId, setNewVoiceId] = useState('');
+  const [newVoiceLabel, setNewVoiceLabel] = useState('');
+  useEffect(() => setLanguages(savedLanguages), [savedLanguages]);
+  useEffect(() => setVoices(savedVoices), [savedVoices]);
+  const refresh = () => client.invalidateQueries({ queryKey: ['platform-catalog'] });
+  const saveLanguages = useMutation({
+    mutationFn: () => savePlatformModelLanguages('tts', providerId, modelId, languages),
+    onSuccess: async result => {
+      setLanguages(result); await refresh(); notify('TTS language availability saved.', 'success');
+    }, onError: error => notify(errorMessage(error), 'error'),
+  });
+  const saveVoices = useMutation({
+    mutationFn: () => savePlatformTTSVoices(providerId, modelId, voices),
+    onSuccess: async result => {
+      setVoices(result); await refresh(); notify('TTS voice availability saved.', 'success');
+    }, onError: error => notify(errorMessage(error), 'error'),
+  });
+  const addLanguage = () => {
+    const code = languageCode.trim();
+    if (!code || languages.some(language => language.code.toLowerCase() === code.toLowerCase())) return;
+    setLanguages(current => [...current, { code, label: code, enabled: true }]);
+    setLanguageCode('');
+  };
+  const addVoice = () => {
+    const id = newVoiceId.trim();
+    const label = newVoiceLabel.trim();
+    const enabledLanguageCodes = languages.filter(language => language.enabled).map(language => language.code);
+    if (!id || !label || !enabledLanguageCodes.length || voices.some(voice => voice.id === id)) return;
+    setVoices(current => [...current, { id, label, name: label, gender: 'unspecified',
+      languages: enabledLanguageCodes, enabled: true }]);
+    setNewVoiceId(''); setNewVoiceLabel('');
+  };
+  const enabledLanguageCodes = new Set(languages.filter(language => language.enabled).map(language => language.code));
+  return <details className="platform-tts-model-registry">
+    <summary><span>{stageModelLabel(providerId, modelId)}</span>
+      <span>{languages.filter(language => language.enabled).length} languages · {voices.filter(voice => voice.enabled).length} voices shown to clients</span></summary>
+    <div className="platform-tts-capability-section">
+      <div className="platform-tts-capability-heading"><strong>Languages</strong>
+        <Button size="small" onClick={() => saveLanguages.mutate()} disabled={saveLanguages.isPending}>Save languages</Button></div>
+      {languages.map(language => <div className="platform-tts-capability-row" key={language.code}>
+        <div><strong>{language.label}</strong><code>{language.code}</code></div>
+        <Switch size="small" checked={language.enabled} onChange={(_, enabled) => setLanguages(current =>
+          current.map(item => item.code === language.code ? { ...item, enabled } : item))}
+          inputProps={{ 'aria-label': `${language.enabled ? 'Hide' : 'Show'} ${language.label} in client setup` }} />
+      </div>)}
+      {!languages.length && <span className="platform-tts-registry-empty">No language capabilities are configured for this model yet.</span>}
+      <div className="platform-tts-capability-add">
+        <TextField size="small" label="Add language code" placeholder="ta-IN" value={languageCode}
+          onChange={event => setLanguageCode(event.target.value)} onKeyDown={event => {
+            if (event.key === 'Enter') { event.preventDefault(); addLanguage(); }
+          }} />
+        <Button variant="outlined" size="small" onClick={addLanguage} disabled={!languageCode.trim()}>Add language</Button>
+      </div>
+    </div>
+    <div className="platform-tts-capability-section">
+      <div className="platform-tts-capability-heading"><strong>Voices</strong>
+        <Button size="small" onClick={() => saveVoices.mutate()} disabled={saveVoices.isPending}>Save voices</Button></div>
+      {voices.map(voice => <div className="platform-tts-voice-row" key={voice.id}>
+        <div className="platform-tts-voice-summary"><div><strong>{voice.label}</strong><code>{voice.id}</code></div>
+          <Switch size="small" checked={voice.enabled} onChange={(_, enabled) => setVoices(current =>
+            current.map(item => item.id === voice.id ? { ...item, enabled } : item))}
+            inputProps={{ 'aria-label': `${voice.enabled ? 'Hide' : 'Show'} ${voice.label} in client setup` }} />
+        </div>
+        <div className="platform-tts-voice-languages"><span>Languages offered for this voice</span>
+          {languages.map(language => <FormControlLabel key={language.code} control={<Checkbox size="small"
+            checked={voice.languages.includes(language.code)} disabled={!enabledLanguageCodes.has(language.code)}
+            onChange={(_, checked) => setVoices(current => current.map(item => item.id === voice.id ? {
+              ...item, languages: checked ? [...item.languages, language.code]
+                : item.languages.filter(code => code !== language.code),
+            } : item))} />}
+            label={language.label} />)}
+        </div>
+      </div>)}
+      {!voices.length && <span className="platform-tts-registry-empty">Add at least one voice and link it to enabled languages.</span>}
+      <div className="platform-tts-capability-add platform-tts-voice-add">
+        <TextField size="small" label="Voice ID" placeholder="female" value={newVoiceId}
+          onChange={event => setNewVoiceId(event.target.value)} />
+        <TextField size="small" label="Client display name" placeholder="Female voice" value={newVoiceLabel}
+          onChange={event => setNewVoiceLabel(event.target.value)} />
+        <Button variant="outlined" size="small" onClick={addVoice}
+          disabled={!newVoiceId.trim() || !newVoiceLabel.trim() || !enabledLanguageCodes.size}>Add voice</Button>
+      </div>
+      <span className="platform-tts-registry-empty">Only enabled voices and their enabled languages appear in client agent setup and voice preview.</span>
+    </div>
+  </details>;
 }
 
 function TelephonyCard({ provider }: { provider: PlatformTelephonyProvider }) {

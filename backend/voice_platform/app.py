@@ -42,8 +42,7 @@ from .provider_profiles import ProviderProfiles, provider_catalog
 from .websocket_security import normalize_websocket_security, websocket_security_rejection
 from .providers import PROVIDERS, provider_label, runtime_provider
 from .stage_providers import (
-    STAGES, default_tts_voice, normalize_language_code, stage_model_languages, stt_language_options, tts_language_options,
-    tts_voice_languages, tts_voice_options, unsupported_agent_languages, valid_tts_voice_id,
+    STAGES, default_tts_voice, normalize_language_code, stt_language_options,
 )
 from .speech_adapters import has_stage_adapter
 from .agents import AgentStore
@@ -2538,6 +2537,27 @@ class PlatformModelRetireBody(BaseModel):
     replacement_model_id: str = Field(min_length=1, max_length=120)
 
 
+class PlatformSpeechLanguageBody(BaseModel):
+    code: str = Field(min_length=2, max_length=6)
+    enabled: bool = True
+
+
+class PlatformSpeechLanguagesBody(BaseModel):
+    languages: list[PlatformSpeechLanguageBody] = Field(default_factory=list, max_length=100)
+
+
+class PlatformTTSVoiceBody(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    label: str = Field(min_length=1, max_length=120)
+    gender: str = Field(default="unspecified", max_length=20)
+    languages: list[str] = Field(min_length=1, max_length=100)
+    enabled: bool = True
+
+
+class PlatformTTSVoicesBody(BaseModel):
+    voices: list[PlatformTTSVoiceBody] = Field(default_factory=list, max_length=500)
+
+
 class PlatformProviderCredentialsBody(BaseModel):
     credentials: dict[str, str] = Field(min_length=1, max_length=4)
 
@@ -2825,10 +2845,14 @@ async def get_platform_catalog(request: Request) -> dict:
             )
     for provider in stages["tts"]:
         provider["voice_catalog"] = {
-            model_id: tts_voice_options(provider["id"], model_id) for model_id in provider["models"]
+            model_id: await asyncio.to_thread(request.app.state.platform_models.tts_voices,
+                                              provider["id"], model_id)
+            for model_id in provider["models"]
         }
         provider["language_catalog"] = {
-            model_id: tts_language_options(provider["id"], model_id) for model_id in provider["models"]
+            model_id: await asyncio.to_thread(request.app.state.platform_models.language_catalog,
+                                              "tts", provider["id"], model_id)
+            for model_id in provider["models"]
         }
     for provider in stages["stt"]:
         provider["language_catalog"] = {
@@ -2888,6 +2912,34 @@ async def add_platform_model(stage: str, provider_id: str, body: PlatformModelBo
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"stage_providers": stages}
+
+
+@app.put("/platform-admin/catalog/{stage}/{provider_id}/models/{model_id}/languages")
+async def save_platform_model_languages(stage: str, provider_id: str, model_id: str,
+                                        body: PlatformSpeechLanguagesBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        languages = await asyncio.to_thread(
+            request.app.state.platform_models.save_model_languages, stage, provider_id, model_id,
+            [item.model_dump() for item in body.languages],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"languages": languages}
+
+
+@app.put("/platform-admin/catalog/tts/{provider_id}/models/{model_id}/voices")
+async def save_platform_tts_voices(provider_id: str, model_id: str,
+                                   body: PlatformTTSVoicesBody, request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        voices = await asyncio.to_thread(
+            request.app.state.platform_models.save_tts_voices, provider_id, model_id,
+            [item.model_dump() for item in body.voices],
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"voices": voices}
 
 
 @app.put("/platform-admin/catalog/{stage}/{provider_id}/models/default")
@@ -2971,11 +3023,16 @@ async def list_agents(customer_id: str, request: Request,
             provider["runtime_adapter_available"] = stage == "llm" or has_stage_adapter(stage, provider["id"])
     post_call_models_by_provider = {provider["id"]: provider["models"] for provider in stage_providers["llm"]}
     tts_voices_by_model = {
-        provider["id"]: {model_id: tts_voice_options(provider["id"], model_id) for model_id in provider["models"]}
+        provider["id"]: {model_id: await asyncio.to_thread(
+            request.app.state.platform_models.tts_voices, provider["id"], model_id, enabled_only=True,
+        ) for model_id in provider["models"]}
         for provider in stage_providers["tts"]
     }
     tts_languages_by_model = {
-        provider["id"]: {model_id: tts_language_options(provider["id"], model_id) for model_id in provider["models"]}
+        provider["id"]: {model_id: await asyncio.to_thread(
+            lambda p=provider["id"], m=model_id: [language for language in
+                request.app.state.platform_models.language_catalog("tts", p, m) if language["enabled"]],
+        ) for model_id in provider["models"]}
         for provider in stage_providers["tts"]
     }
     stt_languages_by_model = {
@@ -2999,11 +3056,11 @@ async def _synthesize_customer_voice_preview(
     provider = next((item for item in catalog["tts"] if item["id"] == provider_id), None)
     if provider is None or model_id not in provider["models"]:
         raise VoicePreviewError(409, "This TTS provider or model is no longer active.")
-    options = tts_voice_options(provider_id, model_id)
+    options = await asyncio.to_thread(
+        request.app.state.platform_models.tts_voices, provider_id, model_id, enabled_only=True,
+    )
     voice_id = voice_id or default_tts_voice(provider_id, model_id)
     voice = next((item for item in options if item["id"] == voice_id), None)
-    if voice is None and valid_tts_voice_id(provider_id, model_id, voice_id):
-        voice = {"id": voice_id, "label": voice_id, "languages": tts_voice_languages(provider_id, model_id, voice_id)}
     if voice is None:
         raise VoicePreviewError(422, "Choose a voice supported by the selected TTS model.")
     selected_gender = (gender or "").strip().lower()
@@ -3109,6 +3166,14 @@ async def check_agent_pipeline_readiness(customer_id: str, agent_id: str, reques
         profile=agent, llm_credentials=llm_credentials,
         stt_credentials=stt_credentials, tts_credentials=tts_credentials,
         stt_url=state.settings.speech_stt_url, tts_url=state.settings.speech_tts_url,
+        stt_model_languages=await asyncio.to_thread(
+            state.platform_models.model_languages, "stt", str(agent.get("stt_provider") or "sherpa"),
+            str(agent.get("stt_model") or "indicconformer-ta-ctc-int8"),
+        ),
+        tts_model_languages=await asyncio.to_thread(
+            state.platform_models.model_languages, "tts", str(agent.get("tts_provider") or "chiefvoice"),
+            str(agent.get("tts_model") or "chiefvoice-indic-onnx-v1"),
+        ),
         on_event=report_preflight,
     )
     try:
@@ -3148,7 +3213,9 @@ async def validate_agent_stages(body: AgentBody, request: Request) -> AgentBody:
             raise HTTPException(422, f"Choose an active registered {stage.upper()} model")
         if (stage in {"stt", "tts"}
                 and request.app.state.settings.runtime_provider == "chiefvoice-managed"
-                and stage_model_languages(stage, provider_id, model_id) is None):
+                and not await asyncio.to_thread(
+                    request.app.state.platform_models.model_languages, stage, provider_id, model_id,
+                )):
             raise HTTPException(
                 422,
                 f"Language capabilities are not registered for {provider_id} model {model_id}. "
@@ -3160,9 +3227,13 @@ async def validate_agent_stages(body: AgentBody, request: Request) -> AgentBody:
     if not selected_languages:
         raise HTTPException(422, "Choose at least one language for the agent")
     for stage in ("stt", "tts"):
-        unsupported = unsupported_agent_languages(
-            stage, getattr(body, f"{stage}_provider"), updates[f"{stage}_model"], selected_languages,
+        supported_locales = await asyncio.to_thread(
+            request.app.state.platform_models.model_languages,
+            stage, getattr(body, f"{stage}_provider"), updates[f"{stage}_model"],
         )
+        supported_codes = {normalize_language_code(code) for code in supported_locales}
+        unsupported = [language for language in selected_languages
+                       if normalize_language_code(language) not in supported_codes]
         if unsupported:
             raise HTTPException(
                 422,
@@ -3171,12 +3242,13 @@ async def validate_agent_stages(body: AgentBody, request: Request) -> AgentBody:
             )
 
     selected_tts_voice = body.tts_voice.strip() or default_tts_voice(body.tts_provider, updates["tts_model"])
-    if not valid_tts_voice_id(body.tts_provider, updates["tts_model"], selected_tts_voice):
-        raise HTTPException(422, "Choose a voice supported by the selected TTS model")
-    voice_language_codes = {
-        normalize_language_code(code)
-        for code in tts_voice_languages(body.tts_provider, updates["tts_model"], selected_tts_voice)
-    }
+    active_voices = await asyncio.to_thread(
+        request.app.state.platform_models.tts_voices, body.tts_provider, updates["tts_model"], enabled_only=True,
+    )
+    selected_voice = next((voice for voice in active_voices if voice["id"] == selected_tts_voice), None)
+    if selected_voice is None:
+        raise HTTPException(422, "Choose an enabled voice supported by the selected TTS model")
+    voice_language_codes = {normalize_language_code(code) for code in selected_voice["languages"]}
     unsupported_voice_languages = [language for language in selected_languages
                                    if normalize_language_code(language) not in voice_language_codes]
     if unsupported_voice_languages:
@@ -3791,6 +3863,14 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                     tts_credentials=tts_credentials,
                     stt_url=settings.speech_stt_url,
                     tts_url=settings.speech_tts_url,
+                    stt_model_languages=await asyncio.to_thread(
+                        state.platform_models.model_languages, "stt", stt_provider,
+                        str(profile.get("stt_model") or "indicconformer-ta-ctc-int8"),
+                    ),
+                    tts_model_languages=await asyncio.to_thread(
+                        state.platform_models.model_languages, "tts", tts_provider,
+                        str(profile.get("tts_model") or "chiefvoice-indic-onnx-v1"),
+                    ),
                     on_event=report,
                 )
                 await serve_runtime(runtime)
@@ -3809,6 +3889,8 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                     use_sherpa = bool(agent_profile and agent_profile.get("stt_provider") == "sherpa")
                     use_chiefvoice_tts = bool(agent_profile and agent_profile.get("tts_provider") == "chiefvoice")
                     if use_sherpa or use_chiefvoice_tts:
+                        selected_tts_provider = (agent_profile or {}).get("tts_provider") or "chiefvoice"
+                        selected_tts_model = (agent_profile or {}).get("tts_model") or "chiefvoice-indic-onnx-v1"
                         runtime = StageAwareRuntime(
                             upstream,
                             stt_url=settings.speech_stt_url,
@@ -3817,12 +3899,16 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                             tts_model=(agent_profile or {}).get("tts_model") or "chiefvoice-indic-onnx-v1",
                             llm_provider=(agent_profile or {}).get("llm_provider") or "gcp",
                             llm_model=(agent_profile or {}).get("llm_model") or "",
-                            tts_provider=(agent_profile or {}).get("tts_provider") or "chiefvoice",
+                            tts_provider=selected_tts_provider,
                             tts_voice=(agent_profile or {}).get("tts_voice") or "female",
                             language=(agent_profile or {}).get("languages")
                             or (agent_profile or {}).get("language") or "en",
                             use_sherpa=use_sherpa,
                             use_chiefvoice_tts=use_chiefvoice_tts,
+                            tts_model_languages=await asyncio.to_thread(
+                                state.platform_models.model_languages, "tts", selected_tts_provider,
+                                selected_tts_model,
+                            ),
                             on_event=report,
                         )
                     else:
