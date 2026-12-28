@@ -44,7 +44,9 @@ def _usage_amount(row: dict) -> Decimal:
         return Decimal(0)
     if not quantity.is_finite() or not rate.is_finite() or quantity <= 0 or rate < 0:
         return Decimal(0)
-    divisor = Decimal(1_000_000) if str(row.get("metric", "")).endswith("_tokens_1m") else Decimal(1)
+    metric = str(row.get("metric", ""))
+    divisor = Decimal(60) if metric == "ai_call_seconds" else (
+        Decimal(1_000_000) if metric.endswith("_tokens_1m") else Decimal(1))
     return (quantity * rate / divisor).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 

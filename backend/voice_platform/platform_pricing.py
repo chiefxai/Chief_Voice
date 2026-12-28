@@ -61,7 +61,8 @@ class PlatformPricingStore:
             db.execute("PRAGMA journal_mode = WAL").fetchone()
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS platform_pricing_meta (
-                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1), currency TEXT NOT NULL DEFAULT 'USD'
+                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1), currency TEXT NOT NULL DEFAULT 'USD',
+                    ai_customer_price_per_minute TEXT
                 );
                 CREATE TABLE IF NOT EXISTS platform_provider_rates (
                     category TEXT NOT NULL, provider_id TEXT NOT NULL, metric TEXT NOT NULL,
@@ -83,6 +84,9 @@ class PlatformPricingStore:
                 db.execute("ALTER TABLE platform_provider_rates ADD COLUMN first_pulse_seconds INTEGER")
             if "incremental_pulse_seconds" not in columns:
                 db.execute("ALTER TABLE platform_provider_rates ADD COLUMN incremental_pulse_seconds INTEGER")
+            meta_columns = {row["name"] for row in db.execute("PRAGMA table_info(platform_pricing_meta)")}
+            if "ai_customer_price_per_minute" not in meta_columns:
+                db.execute("ALTER TABLE platform_pricing_meta ADD COLUMN ai_customer_price_per_minute TEXT")
 
     def get(self) -> dict:
         with self._connection() as db:
@@ -116,12 +120,14 @@ class PlatformPricingStore:
                                 "incremental_pulse_seconds": (row.get("incremental_pulse_seconds") or 60)
                                 if category == "telephony" else None,
                                 "updated_at": row.get("updated_at")})
-        return {"currency": meta["currency"] if meta else "USD", "rates": entries}
+        return {"currency": meta["currency"] if meta else "USD", "rates": entries,
+                "ai_customer_price_per_minute": meta["ai_customer_price_per_minute"] if meta else None}
 
-    def save(self, currency: str, rates: list[dict]) -> dict:
+    def save(self, currency: str, rates: list[dict], ai_customer_price_per_minute: object = None) -> dict:
         currency = currency.strip().upper()
         if not re.fullmatch(r"[A-Z]{3}", currency):
             raise ValueError("Currency must be a three-letter ISO code")
+        ai_price = _amount(ai_customer_price_per_minute)
         model_catalog = self.models.catalog()
         allowed = {(provider["category"], provider["provider_id"], None, metric)
                    for provider in provider_catalog() if provider["category"] == "telephony"
@@ -156,7 +162,8 @@ class PlatformPricingStore:
             seen.add(key)
         updated_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         with self._connection() as db:
-            db.execute("UPDATE platform_pricing_meta SET currency = ? WHERE singleton = 1", (currency,))
+            db.execute("UPDATE platform_pricing_meta SET currency = ?, ai_customer_price_per_minute = ? WHERE singleton = 1",
+                       (currency, ai_price))
             db.execute("DELETE FROM platform_provider_rates")
             db.execute("DELETE FROM platform_model_rates")
             db.executemany("""INSERT INTO platform_provider_rates
