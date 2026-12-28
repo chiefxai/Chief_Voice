@@ -48,11 +48,13 @@ export default function MCPServersPage({ createRequest, onCreateHandled }: {
     {query.isPending ? <LoadingState label="Loading MCP servers…" variant="page" />
       : query.data?.length ? <div className="resource-card-grid mcp-server-grid">{query.data.map(server => <Paper className="resource-card mcp-server-card" key={server.id} elevation={0}>
           <div className="mcp-server-heading">
-            <span className="mcp-server-icon"><MCPMark size={22} /></span>
-            <div className="mcp-server-title"><h2>{server.name}</h2><p>{server.url}</p></div>
+            <span className="mcp-server-icon"><MCPMark size={25} /></span>
+            <div className="mcp-server-title"><h2>{server.name}</h2><span>Model Context Protocol server</span></div>
             <Chip size="small" label={server.transport === 'http' ? 'Streamable HTTP' : 'SSE'} />
           </div>
-          <div className="mcp-server-auth"><span>Authentication</span><strong>{server.token_env || 'None configured'}</strong></div>
+          <div className="mcp-server-endpoint"><span>Endpoint</span><strong title={server.url}>{server.url}</strong></div>
+          <div className="mcp-server-auth"><span>Authentication</span><strong className={server.token_env ? 'is-configured' : ''}>
+            {server.token_env ? 'Credential configured' : 'No credential configured'}</strong></div>
           <div className="mcp-server-actions">{canWrite && <Button variant="outlined" onClick={() => openEditor(server)}>Edit server</Button>}
             {canWrite && <IconButton aria-label={`Delete ${server.name}`} title="Delete" color="error" disabled={remove.isPending}
               onClick={() => setRemoveTarget(server)}><Trash2 size={17} /></IconButton>}</div>

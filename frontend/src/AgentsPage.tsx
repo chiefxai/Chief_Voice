@@ -1268,11 +1268,12 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               <div><Typography variant="subtitle1" fontWeight={700}>Run after each call</Typography>
                 <Typography variant="body2" color="text.secondary">{form.post_call_enabled
                   ? 'After-call settings are active for new completed calls.'
-                  : 'You can configure the prompt and tools now. They will run after you enable this.'}</Typography></div>
+                  : 'Enable this to configure summaries, tools, structured output, and webhook delivery.'}</Typography></div>
               <FormControlLabel control={<Switch checked={form.post_call_enabled}
                 onChange={e => setForm({ ...form, post_call_enabled: e.target.checked })} />}
                 label={form.post_call_enabled ? 'Enabled' : 'Disabled'} />
             </div>
+            {form.post_call_enabled && <>
             <div className="agent-aftercall-model-row">
               <div><Typography variant="subtitle2" fontWeight={700}>Summary model</Typography>
                 <Typography variant="caption" color="text.secondary">Choose which model prepares the after-call result.</Typography></div>
@@ -1364,6 +1365,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               </section>
             </div>
             {schemaError && <Alert severity="error">{schemaError}</Alert>}
+            </>}
           </Stack>
         </>}
       </Stack>

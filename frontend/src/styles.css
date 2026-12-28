@@ -763,6 +763,7 @@ button:focus-visible, tr:focus-visible, .MuiButton-root:focus-visible, .MuiIconB
   .agent-grid, .provider-card-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
+
 .phone-numbers-page { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: 18px; }
 .phone-number-table-panel.MuiPaper-root {
   display: flex;
@@ -4141,4 +4142,84 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .agent-wizard-phone-settings > .MuiTextField-root:first-child, .agent-aftercall-prompt { grid-column: auto; }
   .agent-aftercall-model-row { grid-template-columns: minmax(0, 1fr); }
   .agent-editor-advanced .agent-stage-config-card { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Approved resource and phone connection redesign. */
+.knowledge-grid,
+.mcp-server-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 360px)); gap: 15px; }
+.knowledge-card.MuiPaper-root { min-height: 218px; gap: 13px; padding: 18px; }
+.knowledge-card-heading { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: start; gap: 11px; }
+.knowledge-card-main { padding-top: 1px; }
+.knowledge-card-main h2 { font-size: 17px; }
+.knowledge-card-main p { margin-top: 5px; -webkit-line-clamp: 3; }
+.knowledge-card-tools { display: flex; align-items: center; gap: 1px; margin: -6px -7px 0 0; }
+.knowledge-card-tools .MuiIconButton-root { width: 34px; height: 34px; }
+.knowledge-card-summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--cv-border); border-bottom: 1px solid var(--cv-border); }
+.knowledge-card-source-total { display: flex; align-items: baseline; gap: 7px; color: var(--cv-muted); font-size: 11px; }
+.knowledge-card-source-total strong { color: var(--cv-text); font: 600 19px/1.2 "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
+.knowledge-card-summary .MuiChip-root { height: 24px; font-size: 10px; }
+.knowledge-card-summary .knowledge-ready-chip { color: #74d8b1; background: rgba(83, 204, 155, .11); }
+.knowledge-card-summary .knowledge-empty-chip { color: var(--cv-muted); background: var(--cv-surface-soft); }
+.knowledge-card-actions { gap: 10px; }
+.knowledge-card-actions > .MuiButton-root { flex: 0 0 auto; min-height: 36px; }
+.knowledge-card-source-note { color: var(--cv-muted); font-size: 10px; text-align: right; }
+.mcp-server-card.MuiPaper-root { min-height: 226px; gap: 13px; padding: 17px; }
+.mcp-server-heading { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.mcp-server-icon { width: 42px; height: 42px; }
+.mcp-server-title { min-width: 0; }
+.mcp-server-title h2 { overflow: hidden; margin: 0; color: var(--cv-text); font: 600 16px/1.25 "Space Grotesk", sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-server-title > span { display: block; margin-top: 3px; color: var(--cv-muted); font-size: 10px; }
+.mcp-server-heading > .MuiChip-root { max-width: 120px; font-size: 9px; }
+.mcp-server-endpoint { display: grid; min-width: 0; gap: 5px; padding: 10px 11px; border: 1px solid var(--cv-border); border-radius: 10px; background: color-mix(in srgb, var(--cv-surface) 65%, transparent); }
+.mcp-server-endpoint > span { color: var(--cv-muted); font-size: 10px; }
+.mcp-server-endpoint > strong { overflow: hidden; color: var(--cv-text); font: 500 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-server-auth { padding: 8px 10px; }
+.mcp-server-auth strong.is-configured { color: #74d8b1; }
+.mcp-server-actions > .MuiButton-root { min-height: 34px; }
+.phone-connection-dialog .MuiDialog-paper { width: min(1040px, calc(100vw - 32px)); max-height: min(90vh, 900px); overflow: hidden; border: 1px solid var(--cv-border); border-radius: 18px; background: var(--cv-bg); }
+.phone-connection-dialog .MuiDialogTitle-root.phone-connect-dialog-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 26px 15px; border-bottom: 1px solid var(--cv-border); }
+.phone-connect-dialog-title > div { display: grid; gap: 4px; }
+.phone-connect-dialog-title strong { color: var(--cv-text); font: 600 23px/1.25 "Space Grotesk", sans-serif; }
+.phone-connect-eyebrow { color: var(--cv-violet-bright); font-size: 10px; font-weight: 700; letter-spacing: .1em; }
+.phone-connect-dialog-title .MuiIconButton-root { color: var(--cv-muted); }
+.phone-connect-dialog-title .MuiIconButton-root > span { font-size: 24px; line-height: 1; }
+.phone-connection-dialog .MuiDialogContent-root { padding: 20px 26px 25px; }
+.phone-connection-dialog .MuiDialogActions-root { padding: 13px 26px 20px; border-top: 1px solid var(--cv-border); }
+.phone-connection-subtitle { margin-bottom: 16px !important; color: var(--cv-muted); }
+.phone-connect-provider-step { gap: 16px; }
+.phone-connect-stepper { display: grid; grid-template-columns: auto minmax(22px, 1fr) auto minmax(22px, 1fr) auto; align-items: center; gap: 10px; padding: 13px 15px; border: 1px solid var(--cv-border); border-radius: 13px; background: var(--cv-surface); }
+.phone-connect-stepper > div { display: flex; align-items: center; gap: 8px; color: var(--cv-muted); font-size: 11px; white-space: nowrap; }
+.phone-connect-stepper > div > span { display: grid; width: 24px; height: 24px; place-items: center; border: 1px solid var(--cv-border); border-radius: 50%; font-size: 10px; }
+.phone-connect-stepper > .is-done, .phone-connect-stepper > .is-active { color: var(--cv-text); }
+.phone-connect-stepper > .is-done > span, .phone-connect-stepper > .is-active > span { border-color: var(--cv-violet); color: #fff; background: var(--cv-violet); }
+.phone-connect-stepper > i { height: 1px; background: var(--cv-border); }
+.phone-connect-back.MuiButton-root { padding: 0; }
+.phone-connect-setup-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(300px, .95fr); align-items: start; gap: 14px; }
+.phone-connect-section { display: grid; min-width: 0; align-content: start; gap: 13px; padding: 16px; border: 1px solid var(--cv-border); border-radius: 14px; background: var(--cv-surface); }
+.phone-connect-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.phone-connect-section-heading > div { display: grid; gap: 3px; }
+.phone-connect-section-heading .MuiTypography-body2 { font-size: 11px; }
+.phone-connect-section-heading .MuiChip-root { flex: 0 0 auto; }
+.phone-connect-provider-list { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; max-height: 320px; padding: 0; border: 0; overflow: auto; }
+.phone-connect-provider { grid-template-columns: 34px minmax(0, 1fr) 18px; min-height: 67px; gap: 9px; padding: 10px; border: 1px solid var(--cv-border); border-radius: 11px; background: color-mix(in srgb, var(--cv-bg) 70%, transparent); }
+.phone-connect-provider.selected { border-color: var(--cv-violet); background: color-mix(in srgb, var(--cv-violet) 10%, var(--cv-bg)); }
+.phone-connect-provider strong { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--cv-text); font-size: 12px; }
+.phone-connect-provider strong .MuiChip-root { height: 18px; font-size: 9px; }
+.phone-connect-provider small { color: var(--cv-muted); font-size: 10px; }
+.phone-connect-account { padding-top: 16px; }
+.phone-connect-account-empty { display: flex; min-height: 180px; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border: 1px dashed var(--cv-border); border-radius: 12px; }
+.phone-connect-security { display: flex; align-items: flex-start; gap: 9px; padding: 11px 12px; border: 1px solid color-mix(in srgb, var(--cv-violet) 25%, var(--cv-border)); border-radius: 10px; color: var(--cv-muted); background: color-mix(in srgb, var(--cv-violet) 7%, var(--cv-surface)); font-size: 11px; line-height: 1.45; }
+.phone-connect-security > svg { flex: 0 0 auto; color: var(--cv-violet-bright); }
+@media (max-width: 980px) {
+  .phone-connect-setup-grid { grid-template-columns: minmax(0, 1fr); }
+  .phone-connect-account-empty { min-height: 100px; }
+}
+@media (max-width: 760px) {
+  .knowledge-grid, .mcp-server-grid { grid-template-columns: minmax(0, 1fr); }
+  .knowledge-card-source-note { display: none; }
+  .phone-connection-dialog .MuiDialogTitle-root.phone-connect-dialog-title { padding: 17px 18px 12px; }
+  .phone-connect-dialog-title strong { font-size: 20px; }
+  .phone-connection-dialog .MuiDialogContent-root { padding: 15px 18px 19px; }
+  .phone-connect-stepper { grid-template-columns: 1fr; gap: 8px; }
+  .phone-connect-stepper > i { display: none; }
 }

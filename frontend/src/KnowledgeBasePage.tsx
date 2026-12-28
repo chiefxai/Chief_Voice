@@ -81,14 +81,23 @@ export default function KnowledgeBasePage({ createRequest, onCreateHandled }: {
     {query.isError && <Alert severity="error">{errorMessage(query.error)}</Alert>}
     {query.isPending ? <LoadingState label="Loading knowledge bases…" variant="page" />
       : query.data?.length ? <div className="resource-card-grid knowledge-grid">{query.data.map(base => <Paper key={base.id} className="resource-card knowledge-card" elevation={0}>
-        <div className="knowledge-card-heading"><span className="knowledge-card-icon"><BookOpen size={19} /></span>
-          <div className="knowledge-card-main"><h2>{base.name}</h2><p>{base.description || 'No description added.'}</p></div>
-          <Chip size="small" label={`${base.source_count} ${base.source_count === 1 ? 'source' : 'sources'}`} /></div>
+        <div className="knowledge-card-heading">
+          <span className="knowledge-card-icon"><BookOpen size={20} /></span>
+          <div className="knowledge-card-main"><h2>{base.name}</h2><p>{base.description || 'Add a description to help your team understand this collection.'}</p></div>
+          <div className="knowledge-card-tools">
+            <IconButton aria-label={`Edit ${base.name}`} title="Edit" disabled={!canWrite} onClick={() => openCreate(base)}><span className="knowledge-edit-mark">✎</span></IconButton>
+            <IconButton aria-label={`Delete ${base.name}`} title="Delete" color="error" disabled={!canWrite || remove.isPending}
+              onClick={() => setRemoveTarget({ id: base.id, name: base.name })}><Trash2 size={17} /></IconButton>
+          </div>
+        </div>
+        <div className="knowledge-card-summary">
+          <div className="knowledge-card-source-total"><span>Sources</span><strong>{base.source_count}</strong></div>
+          <Chip size="small" className={base.source_count ? 'knowledge-ready-chip' : 'knowledge-empty-chip'}
+            label={base.source_count ? 'Ready to use' : 'Add sources'} />
+        </div>
         <div className="knowledge-card-actions">
-          <Button variant="outlined" onClick={() => setActiveId(base.id)}>Manage sources</Button>
-          <IconButton aria-label={`Edit ${base.name}`} title="Edit" disabled={!canWrite} onClick={() => openCreate(base)}><span className="knowledge-edit-mark">✎</span></IconButton>
-          <IconButton aria-label={`Delete ${base.name}`} title="Delete" color="error" disabled={!canWrite || remove.isPending}
-            onClick={() => setRemoveTarget({ id: base.id, name: base.name })}><Trash2 size={17} /></IconButton>
+          <Button variant="outlined" onClick={() => setActiveId(base.id)} startIcon={<FileText size={15} />}>Manage sources</Button>
+          <span className="knowledge-card-source-note">Files and links for your agents</span>
         </div>
       </Paper>)}</div> : <div className="resource-empty knowledge-empty">
         <span className="knowledge-empty-icon"><BookOpen size={25} /></span>

@@ -437,9 +437,13 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
           onRowsPerPageChange={event => { setTableLimit(Number(event.target.value)); setTablePage(0); }} />
       </div>
     </Paper>
-    <Dialog open={connectionOpen} onClose={() => !connect.isPending && closeConnection()} fullWidth maxWidth="md"
+    <Dialog open={connectionOpen} onClose={() => !connect.isPending && closeConnection()} fullWidth maxWidth="lg"
       className="phone-connection-dialog">
-      <DialogTitle>{connectionStep === 'choice' ? 'Add a connection' : 'Connect a provider'}</DialogTitle>
+      <DialogTitle className="phone-connect-dialog-title">
+        <div><span className="phone-connect-eyebrow">PHONE NUMBERS</span>
+          <strong>{connectionStep === 'choice' ? 'Add a connection' : 'Connect a provider'}</strong></div>
+        <IconButton aria-label="Close connection dialog" onClick={closeConnection} disabled={connect.isPending}><span aria-hidden="true">×</span></IconButton>
+      </DialogTitle>
       <DialogContent>
         <Typography className="phone-connection-subtitle" variant="body1">
           {connectionStep === 'choice' ? 'Choose how you want to connect phone numbers to ChiefVoice.'
@@ -462,52 +466,64 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
           </button>
         </div> : <div className="phone-connect-provider-step">
           <Button className="phone-connect-back" size="small" startIcon={<ArrowLeft size={15} />}
-            onClick={() => { setConnectionStep('choice'); setVobizAuthId(''); setVobizAuthToken(''); connect.reset(); }}>Back</Button>
-          <TextField fullWidth size="small" label="Search providers" placeholder="Search by provider name"
-            value={providerSearch} onChange={event => setProviderSearch(event.target.value)}
-            slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search size={17} /></InputAdornment> } }} />
-          {providerQuery.isPending ? <LoadingState label="Loading providers…" variant="inline" />
-            : providerQuery.isError ? <Alert severity="error">{errorMessage(providerQuery.error)}</Alert>
-              : <div className="phone-connect-provider-list">
-                {providerOptions.map(option => <button type="button" key={option.id}
-                  className={'phone-connect-provider ' + (connectionProvider === option.id ? 'selected' : '')}
-                  disabled={!option.available} onClick={() => chooseProvider(option)}>
-                  <span className="phone-provider-mark"><Phone size={17} /></span>
-                  <span><strong>{option.label}{option.default && <Chip size="small" label="Default" />}</strong>
-                    <small>{option.available ? 'Telephony provider' : 'Integration planned'}</small></span>
-                  {connectionProvider === option.id && <Check size={18} />}
-                </button>)}
-                {providerOptions.length === 0 && <Typography variant="body2" color="text.secondary">No matching providers.</Typography>}
-              </div>}
-          {selectedProvider && <div className="phone-connect-account">
-            {connectionSource === 'customer' && selectedProvider.id === 'vobiz' ? <>
-              {existingConnection ? <Alert severity="success">This Vobiz account is already connected as “{existingConnection.label}”.</Alert> : <>
-                <Typography fontWeight={650}>Vobiz account credentials</Typography>
-                <TextField fullWidth size="small" label="Connection name" value={connectionName}
-                  onChange={event => setConnectionName(event.target.value)} />
-                <TextField fullWidth size="small" label="Auth ID" autoComplete="off" value={vobizAuthId}
-                  onChange={event => setVobizAuthId(event.target.value)} />
-                <TextField fullWidth size="small" label="Auth Token" type="password" autoComplete="new-password"
-                  value={vobizAuthToken} onChange={event => setVobizAuthToken(event.target.value)} />
-                <Typography variant="caption" color="text.secondary">
-                  ChiefVoice verifies these credentials and fetches your Vobiz number inventory before saving. Credentials are encrypted at rest.
-                </Typography>
-              </>}
-            </> : <>
-              <Typography fontWeight={650}>Provider account</Typography>
-              {connectionAccounts.length ? <TextField select fullWidth label="Select an account" value={connectionAccount}
-                onChange={event => setConnectionAccount(event.target.value)}>
-                {connectionAccounts.map(account => <MenuItem key={account.id} value={account.id}>
-                  {account.id} · {account.limit} concurrent calls
-                </MenuItem>)}
-              </TextField> : <Alert severity="info">
-                No {connectionSource === 'platform' ? 'platform-managed' : 'customer'} {selectedProvider.label} account is configured for this workspace.
-              </Alert>}
-            </>}
-            {existingConnection && !(connectionSource === 'customer' && selectedProvider.id === 'vobiz') &&
-              <Alert severity="success">This account is already connected as “{existingConnection.label}”.</Alert>}
-          </div>}
-          {connect.isError && <Alert severity="error" sx={{ mt: 2 }}>{errorMessage(connect.error)}</Alert>}
+            onClick={() => { setConnectionStep('choice'); setVobizAuthId(''); setVobizAuthToken(''); connect.reset(); }}>Back to connection type</Button>
+          <div className="phone-connect-stepper" aria-label="Connection setup progress">
+            <div className="is-done"><span>✓</span><strong>Connection type</strong></div><i />
+            <div className="is-active"><span>2</span><strong>Provider & account</strong></div><i />
+            <div><span>3</span><strong>Verify & connect</strong></div>
+          </div>
+          <div className="phone-connect-setup-grid">
+            <section className="phone-connect-section phone-connect-directory">
+              <div className="phone-connect-section-heading"><div><Typography variant="subtitle1" fontWeight={700}>Choose a provider</Typography>
+                <Typography variant="body2" color="text.secondary">Provider choices come from your platform catalog.</Typography></div>
+                <Chip size="small" label={`${providerQuery.data?.catalog.filter(option => option.kind === 'telephony').length || 0} in catalog`} /></div>
+              <TextField fullWidth size="small" label="Search providers" placeholder="Search by provider name"
+                value={providerSearch} onChange={event => setProviderSearch(event.target.value)}
+                slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search size={17} /></InputAdornment> } }} />
+              {providerQuery.isPending ? <LoadingState label="Loading providers…" variant="inline" />
+                : providerQuery.isError ? <Alert severity="error">{errorMessage(providerQuery.error)}</Alert>
+                  : <div className="phone-connect-provider-list">
+                    {providerOptions.map(option => <button type="button" key={option.id}
+                      className={'phone-connect-provider ' + (connectionProvider === option.id ? 'selected' : '')}
+                      disabled={!option.available} onClick={() => chooseProvider(option)}>
+                      <span className="phone-provider-mark"><Phone size={18} /></span>
+                      <span><strong>{option.label}{option.default && <Chip size="small" label="Default" />}</strong>
+                        <small>{option.available ? 'Available for this workspace' : 'Coming soon'}</small></span>
+                      {connectionProvider === option.id && <Check size={18} />}
+                    </button>)}
+                    {providerOptions.length === 0 && <Typography variant="body2" color="text.secondary">No matching providers.</Typography>}
+                  </div>}
+            </section>
+            <section className="phone-connect-section phone-connect-account">
+              <div className="phone-connect-section-heading"><div><Typography variant="subtitle1" fontWeight={700}>Connection details</Typography>
+                <Typography variant="body2" color="text.secondary">Choose an existing account or enter provider credentials.</Typography></div></div>
+              {!selectedProvider ? <div className="phone-connect-account-empty"><span className="phone-connect-icon"><Phone size={20} /></span>
+                <Typography variant="body2" color="text.secondary">Select a provider to continue.</Typography></div>
+                : connectionSource === 'customer' && selectedProvider.id === 'vobiz' ? <>
+                  {existingConnection ? <Alert severity="success">This provider account is already connected as “{existingConnection.label}”.</Alert> : <>
+                    <TextField fullWidth size="small" label="Connection name" value={connectionName}
+                      onChange={event => setConnectionName(event.target.value)} />
+                    <TextField fullWidth size="small" label="Account ID" autoComplete="off" value={vobizAuthId}
+                      onChange={event => setVobizAuthId(event.target.value)} />
+                    <TextField fullWidth size="small" label="Auth token" type="password" autoComplete="new-password"
+                      value={vobizAuthToken} onChange={event => setVobizAuthToken(event.target.value)} />
+                    <div className="phone-connect-security"><ShieldCheck size={17} /><span>Credentials are encrypted at rest and used only to connect this provider account.</span></div>
+                  </>}
+                </> : <>
+                  {connectionAccounts.length ? <TextField select fullWidth label="Select an account" value={connectionAccount}
+                    onChange={event => setConnectionAccount(event.target.value)}>
+                    {connectionAccounts.map(account => <MenuItem key={account.id} value={account.id}>
+                      {account.id} · {account.limit} concurrent calls
+                    </MenuItem>)}
+                  </TextField> : <Alert severity="info">
+                    No {connectionSource === 'platform' ? 'platform-managed' : 'customer'} {selectedProvider.label} account is configured for this workspace.
+                  </Alert>}
+                </>}
+              {existingConnection && !(connectionSource === 'customer' && selectedProvider?.id === 'vobiz') &&
+                <Alert severity="success">This account is already connected as “{existingConnection.label}”.</Alert>}
+              {connect.isError && <Alert severity="error">{errorMessage(connect.error)}</Alert>}
+            </section>
+          </div>
         </div>}
       </DialogContent>
       {connectionStep === 'provider' && <DialogActions>
