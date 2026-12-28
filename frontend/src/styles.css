@@ -4723,6 +4723,21 @@ body .MuiDialog-root .MuiDialogActions-root {
   .app-shell { display: block; min-height: 100dvh; }
   .desktop-sidebar { display: none; }
   .main { min-height: 100dvh; }
+  .mobile-drawer-paper.MuiDrawer-paper {
+    display: flex;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+  .drawer-sidebar {
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 0;
+    max-height: 100%;
+    overflow: hidden;
+  }
+  .drawer-sidebar nav { min-height: 0; flex: 1 1 auto; overflow-y: auto; }
+  .drawer-sidebar .sidebar-footer { flex: 0 0 auto; margin-top: auto; }
   .topbar {
     position: sticky;
     top: 0;
