@@ -8,7 +8,7 @@ import {
 import {
   Activity, AudioLines, Check, ChevronDown, ChevronRight,
   BookOpen, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
-  CircleDollarSign, Filter, Gauge, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, UsersRound, Waves, Wifi, X,
+  CircleDollarSign, ExternalLink, Filter, Gauge, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, UsersRound, Waves, Wifi, X,
   Settings2, Trash2,
 } from 'lucide-react';
 import {
@@ -34,6 +34,7 @@ import PlatformCallCapacityPage from './PlatformCallCapacityPage';
 import FeatureFlagsPage from './FeatureFlagsPage';
 import PlatformAnalyticsPage from './PlatformAnalyticsPage';
 import PlatformCatalogPage, { type PlatformCatalogCategory } from './PlatformCatalogPage';
+import DocumentationPage from './DocumentationPage';
 import { useToast } from './ToastProvider';
 import { switchWorkspace } from './workspace';
 import AgentsPage from './AgentsPage';
@@ -111,12 +112,13 @@ function SidebarLogo({ collapsed, interactive, onToggle }: {
     </span>
   </button>;
 }
-function MobileBottomNav({ items, moreGroups, active, onSelect, onProfile }: {
+function MobileBottomNav({ items, moreGroups, active, onSelect, onProfile, showDocumentation = false }: {
   items: { name: string; label?: string; icon: typeof Activity }[];
   moreGroups: { title: string; items: { name: string; icon: typeof Activity }[] }[];
   active: string;
   onSelect: (name: string) => void;
   onProfile: (anchor: HTMLElement) => void;
+  showDocumentation?: boolean;
 }) {
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const primaryNames = new Set(items.map(item => item.name));
@@ -152,6 +154,9 @@ function MobileBottomNav({ items, moreGroups, active, onSelect, onProfile }: {
           </MenuItem>),
         ];
       })}
+      {showDocumentation && <MenuItem component="a" href="/documentation" target="_blank" rel="noopener noreferrer">
+        <BookOpen size={17} /><span>Documentation</span><ExternalLink size={14} className="mobile-more-docs-external" />
+      </MenuItem>}
       <Divider />
       <MenuItem onClick={() => {
         const anchor = moreAnchor;
@@ -1223,7 +1228,12 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     <IconButton className="drawer-close" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><X size={20} /></IconButton>
     <nav aria-label="Main navigation">{visibleSidebarGroups.map(group => <div className="nav-group" key={group.title}><div className="nav-title">{group.title}</div>
       {group.items.map(({ name, icon: Icon }) => <button className={'nav-item ' + (page === name ? 'active' : '')} key={name} title={name} aria-label={name} aria-current={page === name ? 'page' : undefined} onClick={() => navigate(name)}>
-        <Icon size={19} strokeWidth={name === 'MCP servers' ? 16 : 1.8} /><span>{name}</span></button>)}</div>)}</nav>
+        <Icon size={19} strokeWidth={name === 'MCP servers' ? 16 : 1.8} /><span>{name}</span></button>)}</div>)}
+      <a className="nav-item sidebar-documentation-link" href="/documentation" target="_blank" rel="noopener noreferrer"
+        title="Documentation" aria-label="Open documentation in a new tab">
+        <BookOpen size={19} strokeWidth={1.8} /><span>Documentation</span><ExternalLink className="sidebar-docs-external" size={14} />
+      </a>
+    </nav>
     <div className="sidebar-footer">
       <button type="button" className="sidebar-profile" aria-label="Open profile menu"
         aria-haspopup="menu" aria-expanded={!!profileMenuAnchor}
@@ -1369,7 +1379,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       {page === 'Platform pricing' && session.is_super_admin && <PlatformPricingPage />}
       {page === 'Feature flags' && session.is_super_admin && <FeatureFlagsPage />}
     </div></main>
-    <MobileBottomNav active={page} onSelect={name => navigate(name as Page)} moreGroups={visibleSidebarGroups}
+    <MobileBottomNav active={page} onSelect={name => navigate(name as Page)} moreGroups={visibleSidebarGroups} showDocumentation
       onProfile={anchor => setProfileMenuAnchor(anchor)}
       items={[{ name: 'Overview', icon: LayoutDashboard }, { name: 'Call history', label: 'Calls', icon: List },
         { name: 'Agents', icon: AudioLines }, { name: 'Usage', icon: Activity }]} />
@@ -1519,7 +1529,10 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
 }
 
 export default function App() {
-  const auth = useQuery({ queryKey: ['auth-session'], queryFn: getAuthSession, retry: false, staleTime: 60_000 });
+  const location = useLocation();
+  const isDocumentationRoute = location.pathname === '/documentation' || location.pathname.startsWith('/documentation/');
+  const auth = useQuery({ queryKey: ['auth-session'], queryFn: getAuthSession, retry: false, staleTime: 60_000,
+    enabled: !isDocumentationRoute });
   const session = auth.data;
   const featureFlags = useQuery({ queryKey: ['feature-flags'], queryFn: getFeatureFlags, retry: false,
     enabled: Boolean(session), staleTime: 0 });
@@ -1527,6 +1540,7 @@ export default function App() {
   useEffect(() => {
     if (session && !workspace && session.workspaces[0]) switchWorkspace(session.workspaces[0].id);
   }, [session, workspace]);
+  if (isDocumentationRoute) return <DocumentationPage />;
   if (auth.isPending) return <LoadingState label="Loading your workspace…" variant="screen" />;
   if (!session) return <AuthPage />;
   if (session.is_super_admin) return <PlatformAdminConsole session={session} />;
