@@ -49,7 +49,7 @@ import { Navigate, Route as RouterRoute, Routes, useLocation, useNavigate } from
 type Page = 'Overview' | 'Call history' | 'Usage' | 'Inbound' | 'Outbound' | 'WebSocket' | 'Agents' | 'Workflows' | 'Phone numbers' | 'Knowledge base' | 'MCP servers' | 'Settings' | 'Platform pricing' | 'Feature flags';
 type Destination = Page | 'Voice studio';
 const pagePaths: Record<Page, string> = {
-  Overview: '/overview', 'Call history': '/calls', Usage: '/usage', Inbound: '/inbound', Outbound: '/outbound',
+  Overview: '/', 'Call history': '/calls', Usage: '/usage', Inbound: '/inbound', Outbound: '/outbound',
   WebSocket: '/websocket', Agents: '/agents', Workflows: '/workflows', 'Phone numbers': '/phone-numbers',
   'Knowledge base': '/knowledge-base', 'MCP servers': '/mcp-servers', Settings: '/settings', 'Platform pricing': '/platform/pricing',
   'Feature flags': '/platform/features',
@@ -1349,7 +1349,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
 
 type PlatformAdminPage = 'Analytics' | 'Pricing' | 'Credits' | 'Call capacity' | 'Feature flags' | PlatformCatalogCategory;
 const platformAdminPaths: Record<PlatformAdminPage, string> = {
-  Analytics: '/platform/analytics', Pricing: '/platform/pricing', Credits: '/platform/credits',
+  Analytics: '/platform/', Pricing: '/platform/pricing', Credits: '/platform/credits',
   'Call capacity': '/platform/call-capacity', 'Feature flags': '/platform/features',
   Agents: '/platform/agents', LLM: '/platform/llm', STT: '/platform/stt', TTS: '/platform/tts', Telephony: '/platform/telephony',
 };
@@ -1444,8 +1444,9 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
     </header>
     <div className="content platform-admin-content">
       <Routes>
-        <RouterRoute path="/platform" element={<Navigate to={platformAdminPaths.Analytics} replace />} />
-        <RouterRoute path="/platform/analytics" element={<PlatformAnalyticsPage />} />
+        <RouterRoute path="/platform/analytics" element={<Navigate to={platformAdminPaths.Analytics} replace />} />
+        <RouterRoute path="/platform/" element={location.pathname === '/platform/'
+          ? <PlatformAnalyticsPage /> : <Navigate to={platformAdminPaths.Analytics} replace />} />
         <RouterRoute path="/platform/pricing" element={<PlatformPricingPage />} />
         <RouterRoute path="/platform/credits" element={<PlatformCreditsPage />} />
         <RouterRoute path="/platform/call-capacity" element={<PlatformCallCapacityPage />} />
@@ -1489,7 +1490,7 @@ export default function App() {
   const firstAvailableRoute = dashboardRoutes.find(([page]) => page !== 'Platform pricing' && page !== 'Feature flags')?.[1];
   const fallbackPath = firstAvailableRoute || (session.is_super_admin ? pagePaths['Feature flags'] : '/features-disabled');
   return <PermissionsProvider role={(workspace.role || 'viewer') as WorkspaceRole}><Routes>
-    <RouterRoute path="/" element={<Navigate to={featureEnabled('overview') ? pagePaths.Overview : fallbackPath} replace />} />
+    <RouterRoute path="/overview" element={<Navigate to={featureEnabled('overview') ? pagePaths.Overview : fallbackPath} replace />} />
     {dashboardRoutes.map(([page, path]) => <RouterRoute key={page} path={path} element={<Dashboard session={session} featureEnabled={featureEnabled} />} />)}
     {featureEnabled('call_history') && <RouterRoute path={`${pagePaths['Call history']}/:sessionId`} element={<Dashboard session={session} featureEnabled={featureEnabled} />} />}
     {featureEnabled('agents') && <RouterRoute path={`${pagePaths.Agents}/new`} element={<Dashboard session={session} featureEnabled={featureEnabled} />} />}
