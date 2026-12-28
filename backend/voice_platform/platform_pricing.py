@@ -90,10 +90,7 @@ class PlatformPricingStore:
 
     def get(self) -> dict:
         with self._connection() as db:
-            meta = db.execute(
-                "SELECT currency, ai_customer_price_per_minute "
-                "FROM platform_pricing_meta WHERE singleton = 1"
-            ).fetchone()
+            meta = db.execute("SELECT currency FROM platform_pricing_meta WHERE singleton = 1").fetchone()
             saved = {(row["category"], row["provider_id"], row["metric"]): dict(row)
                      for row in db.execute("SELECT * FROM platform_provider_rates")}
             model_saved = {(row["category"], row["provider_id"], row["model_id"], row["metric"]): dict(row)
@@ -123,14 +120,12 @@ class PlatformPricingStore:
                                 "incremental_pulse_seconds": (row.get("incremental_pulse_seconds") or 60)
                                 if category == "telephony" else None,
                                 "updated_at": row.get("updated_at")})
-        return {"currency": meta["currency"] if meta else "USD", "rates": entries,
-                "ai_customer_price_per_minute": meta["ai_customer_price_per_minute"] if meta else None}
+        return {"currency": meta["currency"] if meta else "USD", "rates": entries}
 
-    def save(self, currency: str, rates: list[dict], ai_customer_price_per_minute: object = None) -> dict:
+    def save(self, currency: str, rates: list[dict]) -> dict:
         currency = currency.strip().upper()
         if not re.fullmatch(r"[A-Z]{3}", currency):
             raise ValueError("Currency must be a three-letter ISO code")
-        ai_price = _amount(ai_customer_price_per_minute)
         model_catalog = self.models.catalog()
         allowed = {(provider["category"], provider["provider_id"], None, metric)
                    for provider in provider_catalog() if provider["category"] == "telephony"
@@ -165,8 +160,7 @@ class PlatformPricingStore:
             seen.add(key)
         updated_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         with self._connection() as db:
-            db.execute("UPDATE platform_pricing_meta SET currency = ?, ai_customer_price_per_minute = ? WHERE singleton = 1",
-                       (currency, ai_price))
+            db.execute("UPDATE platform_pricing_meta SET currency = ? WHERE singleton = 1", (currency,))
             db.execute("DELETE FROM platform_provider_rates")
             db.execute("DELETE FROM platform_model_rates")
             db.executemany("""INSERT INTO platform_provider_rates

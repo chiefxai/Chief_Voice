@@ -2608,7 +2608,6 @@ class PlatformProviderRateBody(BaseModel):
 
 class PlatformPricingBody(BaseModel):
     currency: str = Field(min_length=3, max_length=3)
-    ai_customer_price_per_minute: str | None = Field(default=None, max_length=50)
     rates: list[PlatformProviderRateBody] = Field(default_factory=list, max_length=200)
 
 
@@ -3227,7 +3226,6 @@ async def set_platform_pricing(body: PlatformPricingBody, request: Request) -> d
             request.app.state.platform_pricing.save,
             body.currency,
             [entry.model_dump() for entry in body.rates],
-            body.ai_customer_price_per_minute,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -4008,7 +4006,7 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                         "category": category, "provider_id": provider_id, "model_id": model_id,
                         "metric": metric, "quantity": quantity,
                         "provider_rate": price.get("provider_cost"),
-                        "customer_rate": None,
+                        "customer_rate": price.get("customer_price"),
                         "currency": platform_pricing_snapshot["currency"],
                     })
             stage = (
@@ -4175,16 +4173,6 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
         try:
             if meter_rows:
                 try:
-                    ai_price = platform_pricing_snapshot.get("ai_customer_price_per_minute")
-                    duration_seconds = record.duration_seconds or 0
-                    if ai_price is not None and duration_seconds > 0:
-                        await asyncio.to_thread(state.credit_ledger.charge_usage,
-                            (await asyncio.to_thread(state.workspace_access.credit_account_for_workspace,
-                                                     record.customer_id)) or record.customer_id,
-                            [{"event_id": f"call:{sid}:ai-customer", "category": "ai",
-                              "metric": "ai_call_seconds", "quantity": duration_seconds,
-                              "customer_rate": ai_price,
-                              "currency": platform_pricing_snapshot["currency"]}])
                     await asyncio.to_thread(
                         state.usage_meter.record_many, record.customer_id, sid, meter_rows,
                     )

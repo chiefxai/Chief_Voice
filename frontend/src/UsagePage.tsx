@@ -273,7 +273,7 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
           <div><small>Est. telephony cost</small><strong>{moneyIn(providerSummary?.estimated_telephony_cost, providerSummary?.estimated_telephony_currency)}</strong></div>
           <div><small>AI stage cost</small><strong>{aiSummaryMoney(providerSummary?.ai_stage_cost, 'Set provider rates')}</strong></div>
           <div><small>AI cost / min</small><strong>{aiSummaryMoney(providerSummary?.ai_cost_per_minute, 'Set provider rates')}</strong></div>
-          <div><small>AI price / min</small><strong>{aiSummaryMoney(providerSummary?.ai_customer_price_per_minute, 'Set customer prices')}</strong></div>
+          <div><small>Effective AI price / min</small><strong>{aiSummaryMoney(providerSummary?.ai_customer_price_per_minute, 'Set model customer rates')}</strong></div>
           <div><small>Provider reported cost</small><strong>{providerCostLabel}</strong></div>
         </div>
         <div className="provider-usage-table-scroll">

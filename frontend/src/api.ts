@@ -97,7 +97,7 @@ export type PlatformPricingRate = { category: 'telephony' | 'stt' | 'tts' | 'llm
   provider_label: string; model_id: string | null; metric: string; metric_label: string; provider_cost: string | null;
   first_pulse_seconds: number | null; incremental_pulse_seconds: number | null;
   customer_price: string | null; updated_at: string | null };
-export type PlatformPricing = { currency: string; rates: PlatformPricingRate[]; ai_customer_price_per_minute: string | null };
+export type PlatformPricing = { currency: string; rates: PlatformPricingRate[] };
 export const getPlatformPricing = async () => (await api.get<PlatformPricing>('/platform-admin/pricing')).data;
 export const savePlatformPricing = async (pricing: PlatformPricing) =>
   (await api.put<PlatformPricing>('/platform-admin/pricing', pricing)).data;

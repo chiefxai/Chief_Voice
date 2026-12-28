@@ -18,7 +18,6 @@ export default function PlatformPricingPage() {
   const client = useQueryClient();
   const pricing = useQuery({ queryKey: ['platform-pricing'], queryFn: getPlatformPricing });
   const [currency, setCurrency] = useState('USD');
-  const [aiCustomerRate, setAiCustomerRate] = useState('');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [page, setPage] = useState(0);
   const [limit, setLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
@@ -30,7 +29,6 @@ export default function PlatformPricingPage() {
   useEffect(() => {
     if (!pricing.data) return;
     setCurrency(pricing.data.currency);
-    setAiCustomerRate(pricing.data.ai_customer_price_per_minute || '');
     setDrafts(Object.fromEntries(pricing.data.rates.map(rate => [rateKey(rate), {
       provider_cost: rate.provider_cost || '', customer_price: rate.customer_price || '',
       first_pulse_seconds: String(rate.first_pulse_seconds ?? 60),
@@ -57,8 +55,8 @@ export default function PlatformPricingPage() {
     return draft && (draft.provider_cost !== (rate.provider_cost || '') || draft.customer_price !== (rate.customer_price || '')
       || draft.first_pulse_seconds !== String(rate.first_pulse_seconds ?? 60)
       || draft.incremental_pulse_seconds !== String(rate.incremental_pulse_seconds ?? 60));
-  }), [allRows, drafts, currency, aiCustomerRate, pricing.data?.currency, pricing.data?.ai_customer_price_per_minute]);
-  const save = useMutation({ mutationFn: async () => savePlatformPricing({ currency, ai_customer_price_per_minute: aiCustomerRate || null,
+  }), [allRows, drafts, currency, pricing.data?.currency]);
+  const save = useMutation({ mutationFn: async () => savePlatformPricing({ currency,
     rates: allRows.map(rate => {
       const draft = drafts[rateKey(rate)];
       return { ...rate, provider_cost: draft.provider_cost, customer_price: draft.customer_price,
@@ -101,7 +99,13 @@ export default function PlatformPricingPage() {
         </button>;
       })}
     </section>}
-    {!selectedCategory && <Paper className="platform-pricing-panel" elevation={0}><Typography component="h2">AI customer price</Typography><Typography variant="body2" color="text.secondary">Charged across STT, TTS, and LLM usage by actual call duration. Ten seconds is billed as ten seconds. Telephony is priced separately.</Typography><TextField className="platform-price-input" label={`Customer price per AI minute (${currency})`} type="number" inputProps={{ min: 0, step: 'any' }} value={aiCustomerRate} onChange={event => setAiCustomerRate(event.target.value)} placeholder="Not set" /></Paper>}
+    {!selectedCategory && <Paper className="platform-pricing-panel" elevation={0}>
+      <Typography component="h2">Customer pricing by model</Typography>
+      <Typography variant="body2" color="text.secondary">
+        Set a customer rate for each model and usage unit. STT is priced per audio minute, TTS per 1,000 characters,
+        and LLM input and output per 1 million tokens. Charges use actual measured usage; telephony stays separate.
+      </Typography>
+    </Paper>}
     {selectedCategory && <Paper className="platform-pricing-panel" elevation={0}>
       <div className="platform-pricing-panel-heading">
         <div className="platform-pricing-category-title"><Button size="small" startIcon={<ArrowLeft size={15} />} onClick={() => { setSelectedCategory(null); setSelectedProvider(null); setSelectedModel(null); }}>All services</Button>
@@ -119,8 +123,8 @@ export default function PlatformPricingPage() {
             { id: 'service', label: 'Service', width: 130, minWidth: 95 },
             { id: 'provider', label: 'Provider', width: 130, minWidth: 100 },
             { id: 'usage-unit', label: 'Usage unit', width: 130, minWidth: 100 },
-            { id: 'provider-cost', label: `Provider cost (${currency})`, width: 170, minWidth: 120 },
-            { id: 'customer-price', label: `Customer price (${currency})`, width: 190, minWidth: 130 },
+            { id: 'provider-cost', label: `Provider cost / unit (${currency})`, width: 190, minWidth: 145 },
+            { id: 'customer-price', label: `Customer price / unit (${currency})`, width: 210, minWidth: 155 },
             { id: 'price-difference', label: 'Price difference', width: 150, minWidth: 110 },
           ]}><tbody>{visibleRows.map(rate => {
               const draft = drafts[rateKey(rate)] || { provider_cost: '', customer_price: '', first_pulse_seconds: '60', incremental_pulse_seconds: '60' };
