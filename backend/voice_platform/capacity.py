@@ -39,14 +39,16 @@ class CallRoute:
     number_id: str | None = None
     number_limit: PlanLimit = "unlimited"
     channel: str = "telephony"
+    capacity_account_id: str | None = None
+    capacity_account_limit: PlanLimit = "unlimited"
 
 
 def same_route(left: CallRoute, right: CallRoute) -> bool:
     """A reservation keeps its route identity when limits change."""
     return (left.name, left.customer_id, left.number_id, left.channel, left.runtime,
-            left.account.key if left.account else None) == (
+            left.account.key if left.account else None, left.capacity_account_id) == (
                 right.name, right.customer_id, right.number_id, right.channel, right.runtime,
-                right.account.key if right.account else None)
+                right.account.key if right.account else None, right.capacity_account_id)
 
 
 @dataclass(slots=True)
@@ -95,6 +97,11 @@ class CallCapacity:
             },
             "platform": {"used": len(reservations), "limit": self.platform_limit},
         }
+        if route.capacity_account_id is not None:
+            scopes["account"] = {
+                "used": sum(x.route.capacity_account_id == route.capacity_account_id for x in reservations),
+                "limit": route.capacity_account_limit,
+            }
         if route.account is not None:
             scopes["provider_account"] = {
                 "used": sum(x.route.account is not None and x.route.account.key == account_key for x in reservations),

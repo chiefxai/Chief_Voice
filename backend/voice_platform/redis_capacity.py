@@ -165,7 +165,15 @@ for i = 1, #rows, 2 do
   end
 end
 local previous = redis.call('HGET', KEYS[1], ARGV[2])
-if previous then return same_route(cjson.decode(previous).route, ARGV[3]) and 1 or 0 end
+if previous then
+  local item = cjson.decode(previous)
+  if not same_route(item.route, ARGV[3]) then return 0 end
+  local replacement = cjson.decode(ARGV[4])
+  item.route = replacement.route
+  item.scopes = replacement.scopes
+  redis.call('HSET', KEYS[1], ARGV[2], cjson.encode(item))
+  return 1
+end
 redis.call('HSET', KEYS[1], ARGV[2], ARGV[4])
 return 1
 """
@@ -276,6 +284,8 @@ class RedisCallCapacity:
             ("runtime", ["runtime", route.runtime], runtime_limits[route.runtime]),
             ("platform", ["platform"], platform_limit),
         ]
+        if route.capacity_account_id is not None:
+            items.append(("account", ["account", route.capacity_account_id], route.capacity_account_limit))
         if account is not None:
             items.append(("provider_account", ["provider_account", *account.key], account.limit))
         if route.number_id is not None:
@@ -290,6 +300,7 @@ class RedisCallCapacity:
         return json.dumps({"route": route.name, "customer": route.customer_id,
                            "number": route.number_id, "channel": route.channel,
                            "account": route.account.key if route.account else None,
+                           "capacity_account": route.capacity_account_id,
                            "runtime": route.runtime, "scopes": definitions},
                           sort_keys=True, separators=(",", ":"))
 

@@ -6,10 +6,10 @@ import {
 } from '@mui/material';
 import { Gauge, Layers3, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import {
-  assignWorkspaceCallCapacityPlan, createPlatformCallCapacityPlan, deletePlatformCallCapacityPlan,
+  assignAccountCallCapacityPlan, createPlatformCallCapacityPlan, deletePlatformCallCapacityPlan,
   errorMessage, getPlatformCallCapacity, setDefaultCallCapacityPlan, updatePlatformCallCapacityPlan,
 } from './api';
-import type { PlatformCallCapacityPlan, PlatformCallCapacityWorkspace } from './api';
+import type { PlatformCallCapacityAccount, PlatformCallCapacityPlan } from './api';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
@@ -38,13 +38,13 @@ export default function PlatformCallCapacityPage() {
   });
   const setDefault = useMutation({
     mutationFn: setDefaultCallCapacityPlan,
-    onSuccess: () => { refresh(); notify('Default plan updated for new workspaces.', 'success'); },
+    onSuccess: () => { refresh(); notify('Default plan updated for new accounts.', 'success'); },
     onError: error => notify(errorMessage(error), 'error'),
   });
   const assignPlan = useMutation({
-    mutationFn: ({ workspaceId, planId }: { workspaceId: string; planId: string }) =>
-      assignWorkspaceCallCapacityPlan(workspaceId, planId),
-    onSuccess: () => { refresh(); notify('Workspace plan updated.', 'success'); },
+    mutationFn: ({ accountId, planId }: { accountId: string; planId: string }) =>
+      assignAccountCallCapacityPlan(accountId, planId),
+    onSuccess: () => { refresh(); notify('Shared account plan updated.', 'success'); },
     onError: error => { refresh(); notify(errorMessage(error), 'error'); },
   });
   const deletePlan = useMutation({
@@ -53,7 +53,7 @@ export default function PlatformCallCapacityPage() {
     onError: error => notify(errorMessage(error), 'error'),
   });
   const plans = capacity.data?.plans || [];
-  const workspaces = capacity.data?.workspaces || [];
+  const accounts = capacity.data?.accounts || [];
   const ceilings = capacity.data?.service_ceilings;
   const lowestCeiling = ceilings ? Math.min(ceilings.platform_calls, ceilings.runtime_calls) : null;
   const exceedsCeiling = lowestCeiling !== null && plans.some(plan => plan.concurrent_calls > lowestCeiling);
@@ -62,7 +62,7 @@ export default function PlatformCallCapacityPage() {
     setEditing(plan); setPlanName(plan.label); setCallLimit(String(plan.concurrent_calls));
     setStartsLimit(String(plan.call_starts_per_minute)); setDialogOpen(true);
   };
-  const sourceLabel = (source: PlatformCallCapacityWorkspace['assignment_source']) =>
+  const sourceLabel = (source: PlatformCallCapacityAccount['assignment_source']) =>
     source === 'manual' ? 'Admin assigned' : source === 'subscription' ? 'Subscription' : 'Default';
 
   return <div className="platform-admin-page platform-call-capacity-page">
@@ -70,27 +70,27 @@ export default function PlatformCallCapacityPage() {
     <Paper className="platform-capacity-ceilings" elevation={0}>
       <div className="platform-capacity-ceiling-icon"><Gauge size={19} /></div>
       <div className="platform-capacity-ceiling-copy"><strong>Service safeguards</strong>
-        <span>Workspace plans apply within these platform-wide runtime limits.</span></div>
+        <span>Account plans apply within these platform-wide runtime limits.</span></div>
       <div className="platform-capacity-ceiling-value"><strong>{ceilings?.platform_calls ?? '—'}</strong><span>Platform calls</span></div>
       <div className="platform-capacity-ceiling-value"><strong>{ceilings?.runtime_calls ?? '—'}</strong><span>Runtime calls</span></div>
     </Paper>
-    {exceedsCeiling && <Alert severity="info">Some plans exceed the current service safeguards. Those workspaces can still be limited by the lower platform or runtime ceiling; raise service capacity before offering that concurrency.</Alert>}
+    {exceedsCeiling && <Alert severity="info">Some plans exceed the current service safeguards. Those accounts can still be limited by the lower platform or runtime ceiling; raise service capacity before offering that concurrency.</Alert>}
 
     <section className="platform-capacity-section">
       <div className="platform-capacity-section-heading"><div><span className="eyebrow">Reusable plans</span>
         <Typography component="h2">Concurrency tiers</Typography>
-        <Typography variant="body2" color="text.secondary">New workspaces receive the default plan. Existing assignments stay attached until an admin changes them.</Typography></div>
+        <Typography variant="body2" color="text.secondary">Each account has one shared allowance across all its workspaces. New accounts receive the default plan.</Typography></div>
         <Button variant="contained" startIcon={<Plus size={16} />} onClick={openNewPlan}>Create plan</Button></div>
       {capacity.isPending ? <div className="platform-capacity-plan-grid">
         {Array.from({ length: 3 }, (_, i) => <Paper key={i} className="platform-capacity-plan-skeleton" elevation={0}><LoadingState label="Loading plans…" variant="compact" /></Paper>)}
       </div> : <div className="platform-capacity-plan-grid">
         {plans.map(plan => <Paper className={`platform-capacity-plan${plan.is_default ? ' is-default' : ''}`} elevation={0} key={plan.plan_id}>
           <div className="platform-capacity-plan-top"><span className="platform-capacity-plan-icon"><Layers3 size={18} /></span>
-            <div className="platform-capacity-plan-name"><strong>{plan.label}</strong>{plan.is_default && <Chip size="small" label="Default for new workspaces" color="primary" />}</div>
+            <div className="platform-capacity-plan-name"><strong>{plan.label}</strong>{plan.is_default && <Chip size="small" label="Default for new accounts" color="primary" />}</div>
             <div className="platform-capacity-plan-actions">
               <Tooltip title="Edit plan"><IconButton size="small" aria-label={`Edit ${plan.label} plan`} onClick={() => openEditPlan(plan)}><Pencil size={15} /></IconButton></Tooltip>
-              <Tooltip title={plan.is_default ? 'Choose another default first' : plan.workspace_count ? 'Move assigned workspaces first' : 'Delete plan'}>
-                <span><IconButton size="small" aria-label={`Delete ${plan.label} plan`} disabled={plan.is_default || plan.workspace_count > 0 || deletePlan.isPending}
+              <Tooltip title={plan.is_default ? 'Choose another default first' : plan.account_count ? 'Move assigned accounts first' : 'Delete plan'}>
+                <span><IconButton size="small" aria-label={`Delete ${plan.label} plan`} disabled={plan.is_default || plan.account_count > 0 || deletePlan.isPending}
                   onClick={() => deletePlan.mutate(plan.plan_id)}><Trash2 size={15} /></IconButton></span>
               </Tooltip>
             </div>
@@ -99,7 +99,7 @@ export default function PlatformCallCapacityPage() {
             <div className="platform-capacity-plan-limit"><strong>{plan.concurrent_calls.toLocaleString()}</strong><span>concurrent calls</span></div>
             <div className="platform-capacity-plan-limit"><strong>{plan.call_starts_per_minute.toLocaleString()}</strong><span>call starts per minute</span></div>
           </div>
-          <div className="platform-capacity-plan-footer"><span><Users size={14} /> {plan.workspace_count} workspaces</span>
+          <div className="platform-capacity-plan-footer"><span><Users size={14} /> {plan.account_count} accounts</span>
             {!plan.is_default && <Button size="small" variant="text" disabled={setDefault.isPending}
               onClick={() => setDefault.mutate(plan.plan_id)}>Set as default</Button>}
           </div>
@@ -109,36 +109,37 @@ export default function PlatformCallCapacityPage() {
 
     <Paper className="platform-call-capacity-workspaces" elevation={0}>
       <div className="platform-capacity-section-heading"><div><span className="eyebrow">Customer mapping</span>
-        <Typography component="h2">Workspace assignments</Typography>
-        <Typography variant="body2" color="text.secondary">Assign a higher plan to a workspace when its customer needs more concurrent calls.</Typography></div>
-        <Chip size="small" label={`${workspaces.length} workspaces`} /></div>
-      {capacity.isPending ? <TableLoadingSkeleton columns={4} rows={5} label="Loading workspace assignments" /> : workspaces.length ?
+        <Typography component="h2">Account assignments</Typography>
+        <Typography variant="body2" color="text.secondary">Assign one shared plan to an account. Every workspace owned by that account uses the same limits.</Typography></div>
+        <Chip size="small" label={`${accounts.length} accounts`} /></div>
+      {capacity.isPending ? <TableLoadingSkeleton columns={4} rows={5} label="Loading account assignments" /> : accounts.length ?
         <ResizableTable id="platform-call-capacity" className="platform-call-capacity-table" minWidth={900} columns={[
-          { id: 'workspace', label: 'Workspace', width: 300, minWidth: 220 },
+          { id: 'account', label: 'Account · workspaces', width: 300, minWidth: 220 },
           { id: 'open', label: 'Calls in use', width: 150, minWidth: 120 },
           { id: 'starts', label: 'Starts this minute', width: 180, minWidth: 150 },
           { id: 'limit', label: 'Plan limits', width: 190, minWidth: 160 },
           { id: 'plan', label: 'Assigned plan', width: 240, minWidth: 200 },
-        ]}><tbody>{workspaces.map(workspace => <tr key={workspace.workspace_id}>
-          <td><strong>{workspace.label}</strong><small className="platform-capacity-workspace-id">{workspace.workspace_id}</small></td>
-          <td><strong>{workspace.open_calls}</strong><small className="platform-capacity-workspace-id">{workspace.available_calls} available</small></td>
-          <td><strong>{workspace.call_starts_this_minute} / {workspace.call_starts_per_minute}</strong><small className="platform-capacity-workspace-id">calls started in rolling 60s</small></td>
-          <td>{workspace.concurrent_calls} concurrent · {workspace.call_starts_per_minute}/min</td>
+        ]}><tbody>{accounts.map(account => <tr key={account.account_id}>
+          <td><strong>{account.label}</strong>{account.email && <small className="platform-capacity-workspace-id">{account.email}</small>}
+            <small className="platform-capacity-workspace-id">{account.workspaces.map(workspace => workspace.label).join(' · ')}</small></td>
+          <td><strong>{account.open_calls}</strong><small className="platform-capacity-workspace-id">{account.available_calls} available across account</small></td>
+          <td><strong>{account.call_starts_this_minute} / {account.call_starts_per_minute}</strong><small className="platform-capacity-workspace-id">calls started in rolling 60s</small></td>
+          <td>{account.concurrent_calls} concurrent · {account.call_starts_per_minute}/min</td>
           <td><div className="platform-capacity-assignment-cell">
-            <TextField select size="small" label="Capacity plan" value={workspace.plan_id}
-              disabled={assignPlan.isPending} onChange={event => assignPlan.mutate({ workspaceId: workspace.workspace_id, planId: event.target.value })}>
+            <TextField select size="small" label="Capacity plan" value={account.plan_id}
+              disabled={assignPlan.isPending} onChange={event => assignPlan.mutate({ accountId: account.account_id, planId: event.target.value })}>
               {plans.map(plan => <MenuItem key={plan.plan_id} value={plan.plan_id}>{plan.label} · {plan.concurrent_calls} concurrent · {plan.call_starts_per_minute}/min</MenuItem>)}
-            </TextField><Chip size="small" variant="outlined" label={sourceLabel(workspace.assignment_source)} />
+            </TextField><Chip size="small" variant="outlined" label={sourceLabel(account.assignment_source)} />
           </div></td>
-        </tr>)}</tbody></ResizableTable> : <div className="platform-capacity-empty">No customer workspaces yet. New workspaces will inherit the default plan.</div>}
+        </tr>)}</tbody></ResizableTable> : <div className="platform-capacity-empty">No customer accounts yet. New accounts will inherit the default plan.</div>}
     </Paper>
 
     <Dialog open={dialogOpen} onClose={() => { if (!savePlan.isPending) { setDialogOpen(false); setEditing(null); } }} fullWidth maxWidth="xs">
       <DialogTitle>{editing ? 'Edit capacity plan' : 'Create capacity plan'}</DialogTitle>
       <DialogContent className="platform-capacity-dialog-content">
-        <Typography variant="body2" color="text.secondary">Plans can be assigned to multiple workspaces and changed without altering the call routing setup.</Typography>
+        <Typography variant="body2" color="text.secondary">One account plan is shared by all workspaces owned by that account.</Typography>
         <TextField autoFocus label="Plan name" value={planName} onChange={event => setPlanName(event.target.value)} inputProps={{ maxLength: 60 }} />
-        <TextField label="Concurrent calls per workspace" type="number" value={callLimit}
+        <TextField label="Concurrent calls per account" type="number" value={callLimit}
           onChange={event => setCallLimit(event.target.value)} inputProps={{ min: 0, max: 10000, step: 1 }} />
         <TextField label="Call starts per minute" type="number" value={startsLimit}
           onChange={event => setStartsLimit(event.target.value)} inputProps={{ min: 1, max: 10000, step: 1 }} />

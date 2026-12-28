@@ -48,14 +48,14 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
           <Paper className="panel settings-card settings-subscription-card" elevation={0}>
             <div className="settings-card-heading"><div className="settings-card-icon"><Layers3 size={19} /></div>
               <div><Typography variant="h6">Subscription plan</Typography>
-                <Typography variant="body2" color="text.secondary">Your workspace call allowance.</Typography></div>
+                <Typography variant="body2" color="text.secondary">One shared call allowance across all workspaces in this account.</Typography></div>
             </div>
             {plan.isPending ? <LoadingState label="Loading plan…" variant="inline" /> : plan.isError
               ? <Alert severity="warning">Plan details are temporarily unavailable.</Alert>
               : <>
                 <div className="settings-plan-summary"><strong>{plan.data.label}</strong>
                   <span>{plan.data.assignment_source === 'subscription' ? 'Subscription entitlement'
-                    : plan.data.assignment_source === 'manual' ? 'Admin assigned' : 'Default workspace plan'}</span></div>
+                    : plan.data.assignment_source === 'manual' ? 'Admin assigned' : 'Default account plan'}</span></div>
                 <div className="settings-plan-limits">
                   <div><span><Gauge size={15} /> Concurrent calls</span><strong>{plan.data.open_calls} / {plan.data.concurrent_calls}</strong>
                     <LinearProgress variant="determinate" value={plan.data.concurrent_calls > 0

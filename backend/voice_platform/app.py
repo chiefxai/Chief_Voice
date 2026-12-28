@@ -295,19 +295,28 @@ async def lifespan(app: FastAPI):
         list(directory.customers.values()), list(directory.accounts.values()), list(directory.numbers.values()),
     )
     workspace_store = WorkspaceStore(settings.db_path)
+    workspace_access = SQLiteWorkspaceAccessStore(settings.db_path)
     platform_call_capacity = PlatformCallCapacityStore(settings.db_path)
     await asyncio.to_thread(platform_call_capacity.initialize)
-    capacity_entitlements = CapacityEntitlementService(platform_call_capacity)
+    capacity_entitlements = CapacityEntitlementService(
+        platform_call_capacity, workspace_access.credit_account_for_workspace,
+    )
     auth_provider = create_auth_provider(settings.auth_provider, settings.db_path)
-    workspace_access = SQLiteWorkspaceAccessStore(settings.db_path)
     provider_profiles = ProviderProfiles(settings.db_path)
     stored_workspaces = await asyncio.to_thread(workspace_store.list)
     await asyncio.to_thread(platform_call_capacity.ensure_workspaces, [workspace["id"] for workspace in stored_workspaces])
+    workspace_accounts = {}
+    for workspace in stored_workspaces:
+        owner_id = await asyncio.to_thread(workspace_access.credit_account_for_workspace, workspace["id"])
+        workspace_accounts[workspace["id"]] = owner_id or workspace["id"]
+    await asyncio.to_thread(platform_call_capacity.migrate_workspace_assignments, workspace_accounts)
     for workspace in stored_workspaces:
         if workspace["id"] in directory.customers:
             raise ValueError("Console workspace conflicts with a configured workspace")
+        account_id = workspace_accounts[workspace["id"]]
         directory.customers[workspace["id"]] = Customer(
-            workspace["id"], await asyncio.to_thread(platform_call_capacity.plan_limit, workspace["id"]),
+            workspace["id"], "unlimited", capacity_account_id=account_id,
+            capacity_account_limit=await asyncio.to_thread(platform_call_capacity.plan_limit, account_id),
         )
     for stored_account in await asyncio.to_thread(provider_profiles.customer_vobiz_accounts):
         customer = directory.customers.get(stored_account["customer_id"])
@@ -489,8 +498,12 @@ async def refresh_directory(state) -> Directory:
         for workspace in await asyncio.to_thread(state.workspace_store.list):
             if workspace["id"] in directory.customers:
                 raise ValueError("Console workspace conflicts with a configured workspace")
+            account_id = await asyncio.to_thread(
+                state.capacity_entitlements.account_id_for_workspace, workspace["id"],
+            )
             directory.customers[workspace["id"]] = Customer(
-                workspace["id"], await asyncio.to_thread(state.platform_call_capacity.plan_limit, workspace["id"]),
+                workspace["id"], "unlimited", capacity_account_id=account_id,
+                capacity_account_limit=await asyncio.to_thread(state.platform_call_capacity.plan_limit, account_id),
             )
         accounts = await asyncio.to_thread(state.provider_profiles.customer_vobiz_accounts)
         for stored_account in accounts:
@@ -1344,7 +1357,10 @@ async def register_account(body: RegisterBody, request: Request) -> JSONResponse
         user = auth.register(body.display_name, body.email, body.password)
         workspace = access.create_workspace(user["id"], body.workspace_label)
         capacity_limit = await asyncio.to_thread(request.app.state.capacity_entitlements.assign_default, workspace["id"])
-        request.app.state.directory.customers[workspace["id"]] = Customer(workspace["id"], capacity_limit)
+        request.app.state.directory.customers[workspace["id"]] = Customer(
+            workspace["id"], "unlimited", capacity_account_id=user["id"],
+            capacity_account_limit=capacity_limit,
+        )
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409, "An account with this email already exists") from exc
     except ValueError as exc:
@@ -1354,6 +1370,14 @@ async def register_account(body: RegisterBody, request: Request) -> JSONResponse
             if workspace_id == workspace["id"] or workspace_id not in request.app.state.directory.customers:
                 continue
             access.add_workspace(workspace_id, user["id"], "owner")
+            capacity_limit = await asyncio.to_thread(
+                request.app.state.capacity_entitlements.assign_default, workspace_id,
+            )
+            customer = request.app.state.directory.customers[workspace_id]
+            request.app.state.directory.customers[workspace_id] = Customer(
+                customer.customer_id, customer.limit, customer.token, customer.recording_mode,
+                user["id"], capacity_limit,
+            )
     workspaces, workspace_total = access.memberships_page(user["id"], MAX_PAGE_LIMIT, 0)
     token, expires_at = auth.create_session(user["id"])
     response = JSONResponse({"user": user, "workspaces": workspaces, "expires_at": expires_at,
@@ -1514,7 +1538,13 @@ async def create_workspace(body: WorkspaceBody, request: Request) -> dict:
         require_operator(request)
         workspace = await asyncio.to_thread(request.app.state.workspace_store.create, label)
     capacity_limit = await asyncio.to_thread(request.app.state.capacity_entitlements.assign_default, workspace["id"])
-    request.app.state.directory.customers[workspace["id"]] = Customer(workspace["id"], capacity_limit)
+    account_id = await asyncio.to_thread(
+        request.app.state.capacity_entitlements.account_id_for_workspace, workspace["id"],
+    )
+    request.app.state.directory.customers[workspace["id"]] = Customer(
+        workspace["id"], "unlimited", capacity_account_id=account_id,
+        capacity_account_limit=capacity_limit,
+    )
     return workspace
 
 
@@ -1597,7 +1627,7 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
             state.capacity_entitlements.consume_call_starts, customer_id, 1,
         )
         if not admitted:
-            raise HTTPException(429, "Workspace call-start rate limit reached",
+            raise HTTPException(429, "Account call-start rate limit reached",
                                 headers={"Retry-After": str(retry_after)})
         record = await asyncio.to_thread(
             state.store.observe_answer, "direct", str(uuid4()),
@@ -1645,7 +1675,8 @@ async def customer_capacity(customer_id: str, request: Request,
             "channel": route.channel, "number_id": route.number_id,
             "number": state.directory.numbers[route.number_id].number if route.number_id else None,
             "direction": state.directory.numbers[route.number_id].direction if route.number_id else None,
-            "customer": status["scopes"]["customer"], "available": status["available"],
+            "customer": status["scopes"].get("account", status["scopes"]["customer"]),
+            "available": status["available"],
         })
     runtime_host = (urlsplit(state.settings.runtime_url).hostname or "").lower()
     managed_runtime = state.settings.runtime_provider == "chiefvoice-managed"
@@ -2273,18 +2304,19 @@ async def get_workspace_settings(customer_id: str, request: Request) -> dict:
 async def get_workspace_subscription_plan(customer_id: str, request: Request) -> dict:
     require_customer(customer_id, request)
     state = request.app.state
-    plan = await asyncio.to_thread(state.platform_call_capacity.workspace_plan, customer_id)
+    account_id = await asyncio.to_thread(state.capacity_entitlements.account_id_for_workspace, customer_id)
+    plan = await asyncio.to_thread(state.platform_call_capacity.account_plan, account_id)
     route = state.directory.direct_route(customer_id, "web", state.settings.runtime_provider)
     snapshot = await capacity_call(state.capacity, "status", route)
-    customer_scope = snapshot["scopes"]["customer"]
+    account_scope = snapshot["scopes"].get("account", snapshot["scopes"]["customer"])
     return {"plan_id": plan["plan_id"], "label": plan["label"],
             "assignment_source": plan["assignment_source"],
             "concurrent_calls": plan["concurrent_calls"],
             "call_starts_per_minute": plan["call_starts_per_minute"],
-            "open_calls": customer_scope["used"],
-            "available_calls": max(0, customer_scope["limit"] - customer_scope["used"]),
+            "open_calls": account_scope["used"],
+            "available_calls": max(0, account_scope["limit"] - account_scope["used"]),
             "call_starts_this_minute": await asyncio.to_thread(
-                state.platform_call_capacity.call_starts_in_window, customer_id)}
+                state.platform_call_capacity.call_starts_in_window, account_id)}
 
 
 @app.put("/customers/{customer_id}/settings/recording")
@@ -2907,24 +2939,47 @@ async def get_platform_call_capacity(request: Request) -> dict:
     require_super_admin(request)
     state = request.app.state
     workspaces = await asyncio.to_thread(state.workspace_store.list)
-    plan_data = await asyncio.to_thread(state.platform_call_capacity.list, [item["id"] for item in workspaces])
+    workspace_by_id = {item["id"]: item for item in workspaces}
+    owners = await asyncio.to_thread(state.workspace_access.credit_owners)
+    accounts = []
+    owned_workspace_ids: set[str] = set()
+    for owner in owners:
+        owner_workspaces = [item for item in owner["workspaces"] if item["customer_id"] in workspace_by_id]
+        if not owner_workspaces:
+            continue
+        owned_workspace_ids.update(item["customer_id"] for item in owner_workspaces)
+        accounts.append({"account_id": owner["user_id"],
+                         "label": owner["display_name"] or owner["email"],
+                         "email": owner["email"],
+                         "workspaces": [{"workspace_id": item["customer_id"], "label": item["label"]}
+                                        for item in owner_workspaces]})
+    # Legacy operator-managed workspaces without an owner retain an independent
+    # account scope until they are linked to an account.
+    for workspace in workspaces:
+        if workspace["id"] not in owned_workspace_ids:
+            accounts.append({"account_id": workspace["id"], "label": workspace["label"], "email": None,
+                             "workspaces": [{"workspace_id": workspace["id"], "label": workspace["label"]}]})
+    account_ids = [item["account_id"] for item in accounts]
+    plan_data = await asyncio.to_thread(state.platform_call_capacity.list, account_ids)
     assignments = plan_data["assignments"]
     result = []
-    for workspace in workspaces:
-        route = state.directory.direct_route(workspace["id"], "web", state.settings.runtime_provider)
+    plans_by_id = {item["plan_id"]: item for item in plan_data["plans"]}
+    for account in accounts:
+        route = state.directory.direct_route(account["workspaces"][0]["workspace_id"], "web",
+                                             state.settings.runtime_provider)
         snapshot = await capacity_call(state.capacity, "status", route)
-        customer_scope = snapshot["scopes"]["customer"]
-        assignment = assignments[workspace["id"]]
-        plan = next(item for item in plan_data["plans"] if item["plan_id"] == assignment["plan_id"])
-        result.append({"workspace_id": workspace["id"], "label": workspace["label"],
+        account_scope = snapshot["scopes"].get("account", snapshot["scopes"]["customer"])
+        assignment = assignments[account["account_id"]]
+        plan = plans_by_id[assignment["plan_id"]]
+        result.append({**account,
                        "plan_id": plan["plan_id"], "plan_label": plan["label"],
                        "concurrent_calls": plan["concurrent_calls"], "assignment_source": assignment["source"],
                        "call_starts_per_minute": plan["call_starts_per_minute"],
                        "call_starts_this_minute": await asyncio.to_thread(
-                           state.platform_call_capacity.call_starts_in_window, workspace["id"]),
-                       "open_calls": customer_scope["used"],
-                       "available_calls": max(0, customer_scope["limit"] - customer_scope["used"])})
-    return {**plan_data, "workspaces": result,
+                           state.platform_call_capacity.call_starts_in_window, account["account_id"]),
+                       "open_calls": account_scope["used"],
+                       "available_calls": max(0, account_scope["limit"] - account_scope["used"])})
+    return {**plan_data, "accounts": result,
             "service_ceilings": {"platform_calls": state.settings.max_calls,
                                  "runtime_calls": state.settings.runtime_max_calls}}
 
@@ -2978,17 +3033,24 @@ async def set_default_call_capacity_plan(body: CallCapacityPlanSelectionBody, re
     return await get_platform_call_capacity(request)
 
 
-@app.put("/platform-admin/call-capacity/workspaces/{workspace_id}")
-async def assign_workspace_call_capacity_plan(workspace_id: str,
+@app.put("/platform-admin/call-capacity/accounts/{account_id}")
+async def assign_account_call_capacity_plan(account_id: str,
                                               body: CallCapacityPlanSelectionBody,
                                               request: Request) -> dict:
     session = require_super_admin(request)
     state = request.app.state
-    if not any(item["id"] == workspace_id for item in await asyncio.to_thread(state.workspace_store.list)):
-        raise HTTPException(404, "Workspace unavailable")
+    workspace_ids = {item["id"] for item in await asyncio.to_thread(state.workspace_store.list)}
+    owners = await asyncio.to_thread(state.workspace_access.credit_owners)
+    account_ids = {owner["user_id"] for owner in owners}
+    for workspace_id in workspace_ids:
+        owner_id = await asyncio.to_thread(state.workspace_access.credit_account_for_workspace, workspace_id)
+        if owner_id is None:
+            account_ids.add(workspace_id)
+    if account_id not in account_ids:
+        raise HTTPException(404, "Account unavailable")
     try:
-        await asyncio.to_thread(state.capacity_entitlements.assign_manual,
-                                workspace_id, body.plan_id, session["user"]["id"])
+        await asyncio.to_thread(state.platform_call_capacity.assign, account_id, body.plan_id,
+                                source="manual", updated_by=session["user"]["id"])
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     await refresh_directory(state)

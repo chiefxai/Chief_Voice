@@ -1,4 +1,4 @@
-"""Reusable workspace call-capacity plans managed by platform admins."""
+"""Reusable account call-capacity plans shared across an owner's workspaces."""
 
 from __future__ import annotations
 
@@ -64,6 +64,21 @@ class PlatformCallCapacityStore:
                 );
                 CREATE INDEX IF NOT EXISTS workspace_call_start_events_window
                     ON workspace_call_start_events (workspace_id, occurred_at);
+                CREATE TABLE IF NOT EXISTS account_call_capacity_plans (
+                    account_id TEXT PRIMARY KEY,
+                    plan_id TEXT NOT NULL,
+                    assignment_source TEXT NOT NULL DEFAULT 'default',
+                    external_reference TEXT,
+                    updated_by TEXT,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS account_call_start_events (
+                    event_id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL,
+                    occurred_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS account_call_start_events_window
+                    ON account_call_start_events (account_id, occurred_at);
             """)
             plan_columns = {row[1] for row in db.execute("PRAGMA table_info(platform_call_capacity_plans)")}
             if "call_starts_per_minute" not in plan_columns:
@@ -94,41 +109,92 @@ class PlatformCallCapacityStore:
             row = db.execute("SELECT default_plan_id FROM platform_call_capacity_meta WHERE singleton = 1").fetchone()
         return str(row[0])
 
-    def plan_limit(self, workspace_id: str) -> int:
+    def migrate_workspace_assignments(self, workspace_accounts: dict[str, str]) -> None:
+        """Move existing workspace entitlements and recent starts to owner accounts once."""
+        if not workspace_accounts:
+            return
+        grouped: dict[str, list[str]] = {}
+        for workspace_id, account_id in workspace_accounts.items():
+            grouped.setdefault(account_id, []).append(workspace_id)
+        with closing(self._connection()) as db, db:
+            now = _now()
+            for account_id, workspace_ids in grouped.items():
+                row = db.execute("SELECT 1 FROM account_call_capacity_plans WHERE account_id = ?",
+                                 (account_id,)).fetchone()
+                if row is None:
+                    placeholders = ",".join("?" for _ in workspace_ids)
+                    candidates = db.execute(f"""SELECT p.plan_id, p.concurrent_calls, p.call_starts_per_minute,
+                            w.assignment_source, w.external_reference, w.updated_by, w.updated_at
+                        FROM workspace_call_capacity_plans w JOIN platform_call_capacity_plans p ON p.plan_id = w.plan_id
+                        WHERE w.workspace_id IN ({placeholders})""", workspace_ids).fetchall()
+                    if candidates:
+                        # When old workspaces had different assignments, retain the strongest existing tier
+                        # as the shared account tier. Explicit billing/admin assignments win ties.
+                        source_rank = {"default": 0, "manual": 1, "subscription": 2}
+                        selected = max(candidates, key=lambda item: (
+                            int(item["concurrent_calls"]), int(item["call_starts_per_minute"]),
+                            source_rank.get(item["assignment_source"], 0), item["updated_at"],
+                        ))
+                        plan_id = selected["plan_id"]
+                        source = selected["assignment_source"]
+                        external_reference = selected["external_reference"]
+                        updated_by = selected["updated_by"]
+                        updated_at = selected["updated_at"] or now
+                    else:
+                        plan_id = self.default_plan_id()
+                        source = "default"
+                        external_reference = updated_by = None
+                        updated_at = now
+                    db.execute("""INSERT INTO account_call_capacity_plans
+                        (account_id, plan_id, assignment_source, external_reference, updated_by, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(account_id) DO NOTHING""",
+                               (account_id, plan_id, source, external_reference, updated_by, updated_at))
+                for workspace_id in workspace_ids:
+                    events = db.execute("SELECT event_id, occurred_at FROM workspace_call_start_events WHERE workspace_id = ?",
+                                        (workspace_id,)).fetchall()
+                    db.executemany("""INSERT INTO account_call_start_events (event_id, account_id, occurred_at)
+                        VALUES (?, ?, ?) ON CONFLICT(event_id) DO NOTHING""",
+                                   [(event["event_id"], account_id, event["occurred_at"]) for event in events])
+
+    def plan_limit(self, account_id: str) -> int:
         with closing(self._connection()) as db:
             row = db.execute("""SELECT p.concurrent_calls
                 FROM platform_call_capacity_plans p
                 JOIN platform_call_capacity_meta m ON m.singleton = 1
-                LEFT JOIN workspace_call_capacity_plans w ON w.workspace_id = ?
-                WHERE p.plan_id = COALESCE(w.plan_id, m.default_plan_id)""", (workspace_id,)).fetchone()
+                LEFT JOIN account_call_capacity_plans a ON a.account_id = ?
+                WHERE p.plan_id = COALESCE(a.plan_id, m.default_plan_id)""", (account_id,)).fetchone()
         if row is None:
             raise LookupError("Workspace call-capacity plan unavailable")
         return int(row[0])
 
-    def plan_rate_limit(self, workspace_id: str) -> int:
+    def plan_rate_limit(self, account_id: str) -> int:
         with closing(self._connection()) as db:
             row = db.execute("""SELECT p.call_starts_per_minute
                 FROM platform_call_capacity_plans p
                 JOIN platform_call_capacity_meta m ON m.singleton = 1
-                LEFT JOIN workspace_call_capacity_plans w ON w.workspace_id = ?
-                WHERE p.plan_id = COALESCE(w.plan_id, m.default_plan_id)""", (workspace_id,)).fetchone()
+                LEFT JOIN account_call_capacity_plans a ON a.account_id = ?
+                WHERE p.plan_id = COALESCE(a.plan_id, m.default_plan_id)""", (account_id,)).fetchone()
         if row is None:
             raise LookupError("Workspace call-capacity plan unavailable")
         return int(row[0])
 
-    def workspace_plan(self, workspace_id: str) -> dict:
+    def account_plan(self, account_id: str) -> dict:
         with closing(self._connection()) as db:
             row = db.execute("""SELECT p.plan_id, p.label, p.concurrent_calls, p.call_starts_per_minute,
-                    COALESCE(w.assignment_source, 'default') AS assignment_source
+                    COALESCE(a.assignment_source, 'default') AS assignment_source
                 FROM platform_call_capacity_plans p
                 JOIN platform_call_capacity_meta m ON m.singleton = 1
-                LEFT JOIN workspace_call_capacity_plans w ON w.workspace_id = ?
-                WHERE p.plan_id = COALESCE(w.plan_id, m.default_plan_id)""", (workspace_id,)).fetchone()
+                LEFT JOIN account_call_capacity_plans a ON a.account_id = ?
+                WHERE p.plan_id = COALESCE(a.plan_id, m.default_plan_id)""", (account_id,)).fetchone()
         if row is None:
-            raise LookupError("Workspace call-capacity plan unavailable")
+            raise LookupError("Account call-capacity plan unavailable")
         return dict(row)
 
-    def consume_call_starts(self, workspace_id: str, requested: int = 1) -> tuple[bool, int]:
+    def workspace_plan(self, account_id: str) -> dict:
+        """Compatibility alias; capacity is now attached to the owner account."""
+        return self.account_plan(account_id)
+
+    def consume_call_starts(self, account_id: str, requested: int = 1) -> tuple[bool, int]:
         """Atomically apply a shared-database rolling 60-second call-start limit."""
         if requested < 1:
             raise ValueError("At least one call start is required")
@@ -142,52 +208,62 @@ class PlatformCallCapacityStore:
                 row = db.execute("""SELECT p.call_starts_per_minute
                     FROM platform_call_capacity_plans p
                     JOIN platform_call_capacity_meta m ON m.singleton = 1
-                    LEFT JOIN workspace_call_capacity_plans w ON w.workspace_id = ?
-                    WHERE p.plan_id = COALESCE(w.plan_id, m.default_plan_id)""", (workspace_id,)).fetchone()
+                    LEFT JOIN account_call_capacity_plans a ON a.account_id = ?
+                    WHERE p.plan_id = COALESCE(a.plan_id, m.default_plan_id)""", (account_id,)).fetchone()
                 if row is None:
-                    raise LookupError("Workspace call-capacity plan unavailable")
+                    raise LookupError("Account call-capacity plan unavailable")
                 limit = int(row[0])
-                db.execute("DELETE FROM workspace_call_start_events WHERE occurred_at <= ?", (cutoff,))
-                count = int(db.execute("SELECT COUNT(*) FROM workspace_call_start_events WHERE workspace_id = ?",
-                                       (workspace_id,)).fetchone()[0])
+                db.execute("DELETE FROM account_call_start_events WHERE occurred_at <= ?", (cutoff,))
+                count = int(db.execute("SELECT COUNT(*) FROM account_call_start_events WHERE account_id = ?",
+                                       (account_id,)).fetchone()[0])
                 if requested > limit or count + requested > limit:
                     retry_after = 60
                     if requested <= limit:
                         expired_needed = count + requested - limit
-                        event = db.execute("""SELECT occurred_at FROM workspace_call_start_events
-                            WHERE workspace_id = ? ORDER BY occurred_at LIMIT 1 OFFSET ?""",
-                                           (workspace_id, expired_needed - 1)).fetchone()
+                        event = db.execute("""SELECT occurred_at FROM account_call_start_events
+                            WHERE account_id = ? ORDER BY occurred_at LIMIT 1 OFFSET ?""",
+                                           (account_id, expired_needed - 1)).fetchone()
                         if event is not None:
                             retry_after = max(1, int(event[0] + 60 - now + 0.999))
                     db.commit()
                     return False, retry_after
-                db.executemany("INSERT INTO workspace_call_start_events (event_id, workspace_id, occurred_at) VALUES (?, ?, ?)",
-                               [(str(uuid4()), workspace_id, now) for _ in range(requested)])
+                db.executemany("INSERT INTO account_call_start_events (event_id, account_id, occurred_at) VALUES (?, ?, ?)",
+                               [(str(uuid4()), account_id, now) for _ in range(requested)])
                 db.commit()
                 return True, 0
             except Exception:
                 db.rollback()
                 raise
 
-    def call_starts_in_window(self, workspace_id: str) -> int:
+    def call_starts_in_window(self, account_id: str) -> int:
         with closing(self._connection()) as db:
-            return int(db.execute("SELECT COUNT(*) FROM workspace_call_start_events WHERE workspace_id = ? AND occurred_at > ?",
-                                  (workspace_id, time.time() - 60)).fetchone()[0])
+            return int(db.execute("SELECT COUNT(*) FROM account_call_start_events WHERE account_id = ? AND occurred_at > ?",
+                                  (account_id, time.time() - 60)).fetchone()[0])
 
-    def call_start_budget(self, workspace_id: str) -> int:
+    def call_start_budget(self, account_id: str) -> int:
         now = time.time()
         with closing(self._connection()) as db:
             row = db.execute("""SELECT p.call_starts_per_minute,
-                    (SELECT COUNT(*) FROM workspace_call_start_events e
-                     WHERE e.workspace_id = ? AND e.occurred_at > ?) AS used
+                    (SELECT COUNT(*) FROM account_call_start_events e
+                     WHERE e.account_id = ? AND e.occurred_at > ?) AS used
                 FROM platform_call_capacity_plans p
                 JOIN platform_call_capacity_meta m ON m.singleton = 1
-                LEFT JOIN workspace_call_capacity_plans w ON w.workspace_id = ?
-                WHERE p.plan_id = COALESCE(w.plan_id, m.default_plan_id)""",
-                               (workspace_id, now - 60, workspace_id)).fetchone()
+                LEFT JOIN account_call_capacity_plans a ON a.account_id = ?
+                WHERE p.plan_id = COALESCE(a.plan_id, m.default_plan_id)""",
+                               (account_id, now - 60, account_id)).fetchone()
         if row is None:
-            raise LookupError("Workspace call-capacity plan unavailable")
+            raise LookupError("Account call-capacity plan unavailable")
         return max(0, int(row[0]) - int(row[1]))
+
+    def ensure_accounts(self, account_ids: list[str]) -> None:
+        if not account_ids:
+            return
+        now = _now()
+        with closing(self._connection()) as db, db:
+            db.executemany("""INSERT INTO account_call_capacity_plans
+                (account_id, plan_id, assignment_source, updated_at)
+                SELECT ?, default_plan_id, 'default', ? FROM platform_call_capacity_meta WHERE singleton = 1
+                ON CONFLICT(account_id) DO NOTHING""", [(account_id, now) for account_id in set(account_ids)])
 
     def ensure_workspaces(self, workspace_ids: list[str]) -> None:
         if not workspace_ids:
@@ -198,36 +274,32 @@ class PlatformCallCapacityStore:
                 SELECT ?, default_plan_id, ? FROM platform_call_capacity_meta WHERE singleton = 1
                 ON CONFLICT(workspace_id) DO NOTHING""", [(workspace_id, now) for workspace_id in workspace_ids])
 
-    def assign_default(self, workspace_id: str) -> int:
+    def assign_default(self, account_id: str) -> int:
         now = _now()
         with closing(self._connection()) as db, db:
-            db.execute("""INSERT INTO workspace_call_capacity_plans (workspace_id, plan_id, updated_at)
-                SELECT ?, default_plan_id, ? FROM platform_call_capacity_meta WHERE singleton = 1
-                ON CONFLICT(workspace_id) DO NOTHING""", (workspace_id, now))
-            row = db.execute("""SELECT p.concurrent_calls FROM workspace_call_capacity_plans w
-                JOIN platform_call_capacity_plans p ON p.plan_id = w.plan_id WHERE w.workspace_id = ?""",
-                             (workspace_id,)).fetchone()
+            db.execute("""INSERT INTO account_call_capacity_plans (account_id, plan_id, assignment_source, updated_at)
+                SELECT ?, default_plan_id, 'default', ? FROM platform_call_capacity_meta WHERE singleton = 1
+                ON CONFLICT(account_id) DO NOTHING""", (account_id, now))
+            row = db.execute("""SELECT p.concurrent_calls FROM account_call_capacity_plans a
+                JOIN platform_call_capacity_plans p ON p.plan_id = a.plan_id WHERE a.account_id = ?""",
+                             (account_id,)).fetchone()
         if row is None:
-            raise LookupError("Default workspace call-capacity plan unavailable")
+            raise LookupError("Default account call-capacity plan unavailable")
         return int(row[0])
 
-    def delete_workspace(self, workspace_id: str) -> None:
-        with closing(self._connection()) as db, db:
-            db.execute("DELETE FROM workspace_call_capacity_plans WHERE workspace_id = ?", (workspace_id,))
-
-    def list(self, workspace_ids: list[str]) -> dict:
-        self.ensure_workspaces(workspace_ids)
+    def list(self, account_ids: list[str]) -> dict:
+        self.ensure_accounts(account_ids)
         with closing(self._connection()) as db:
             default_row = db.execute("SELECT default_plan_id FROM platform_call_capacity_meta WHERE singleton = 1").fetchone()
             default_plan_id = str(default_row[0])
             assigned_counts = {row[0]: int(row[1]) for row in db.execute(
-                "SELECT plan_id, COUNT(*) FROM workspace_call_capacity_plans GROUP BY plan_id")}
+                "SELECT plan_id, COUNT(*) FROM account_call_capacity_plans GROUP BY plan_id")}
             plans = [{**dict(row), "is_default": row["plan_id"] == default_plan_id,
-                      "workspace_count": assigned_counts.get(row["plan_id"], 0)}
+                      "account_count": assigned_counts.get(row["plan_id"], 0)}
                      for row in db.execute("SELECT * FROM platform_call_capacity_plans ORDER BY concurrent_calls, label")]
-            assignments = {row["workspace_id"]: {"plan_id": row["plan_id"],
-                                                     "source": row["assignment_source"]}
-                           for row in db.execute("SELECT workspace_id, plan_id, assignment_source FROM workspace_call_capacity_plans")}
+            assignments = {row["account_id"]: {"plan_id": row["plan_id"],
+                                                 "source": row["assignment_source"]}
+                           for row in db.execute("SELECT account_id, plan_id, assignment_source FROM account_call_capacity_plans")}
         return {"default_plan_id": default_plan_id, "plans": plans, "assignments": assignments}
 
     def create(self, label: str, concurrent_calls: int, call_starts_per_minute: int) -> dict:
@@ -278,7 +350,7 @@ class PlatformCallCapacityStore:
                 raise LookupError("Call-capacity plan unavailable")
             db.execute("UPDATE platform_call_capacity_meta SET default_plan_id = ? WHERE singleton = 1", (plan_id,))
 
-    def assign(self, workspace_id: str, plan_id: str, *, source: str,
+    def assign(self, account_id: str, plan_id: str, *, source: str,
                external_reference: str | None = None, updated_by: str | None = None) -> None:
         if source not in {"default", "manual", "subscription"}:
             raise ValueError("Invalid call-capacity assignment source")
@@ -288,32 +360,32 @@ class PlatformCallCapacityStore:
         with closing(self._connection()) as db, db:
             if db.execute("SELECT 1 FROM platform_call_capacity_plans WHERE plan_id = ?", (plan_id,)).fetchone() is None:
                 raise LookupError("Call-capacity plan unavailable")
-            db.execute("""INSERT INTO workspace_call_capacity_plans
-                (workspace_id, plan_id, assignment_source, external_reference, updated_by, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET
+            db.execute("""INSERT INTO account_call_capacity_plans
+                (account_id, plan_id, assignment_source, external_reference, updated_by, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET
                 plan_id = excluded.plan_id, assignment_source = excluded.assignment_source,
                 external_reference = excluded.external_reference, updated_by = excluded.updated_by,
                 updated_at = excluded.updated_at""",
-                       (workspace_id, plan_id, source, external_reference, updated_by, now))
+                       (account_id, plan_id, source, external_reference, updated_by, now))
 
-    def assignment(self, workspace_id: str) -> dict | None:
+    def assignment(self, account_id: str) -> dict | None:
         with closing(self._connection()) as db:
             row = db.execute("""SELECT plan_id, assignment_source, external_reference
-                FROM workspace_call_capacity_plans WHERE workspace_id = ?""", (workspace_id,)).fetchone()
+                FROM account_call_capacity_plans WHERE account_id = ?""", (account_id,)).fetchone()
         return ({"plan_id": row["plan_id"], "source": row["assignment_source"],
                  "external_reference": row["external_reference"]} if row else None)
 
-    def reset_to_default(self, workspace_id: str, *, updated_by: str | None = None) -> None:
+    def reset_to_default(self, account_id: str, *, updated_by: str | None = None) -> None:
         plan_id = self.default_plan_id()
-        self.assign(workspace_id, plan_id, source="default", updated_by=updated_by)
+        self.assign(account_id, plan_id, source="default", updated_by=updated_by)
 
     def delete(self, plan_id: str) -> None:
         with closing(self._connection()) as db, db:
             if db.execute("SELECT default_plan_id FROM platform_call_capacity_meta WHERE singleton = 1").fetchone()[0] == plan_id:
                 raise ValueError("Choose another default plan before deleting this one")
-            assigned = db.execute("SELECT COUNT(*) FROM workspace_call_capacity_plans WHERE plan_id = ?", (plan_id,)).fetchone()[0]
+            assigned = db.execute("SELECT COUNT(*) FROM account_call_capacity_plans WHERE plan_id = ?", (plan_id,)).fetchone()[0]
             if assigned:
-                raise ValueError("Move workspaces to another plan before deleting this one")
+                raise ValueError("Move assigned accounts to another plan before deleting this one")
             cursor = db.execute("DELETE FROM platform_call_capacity_plans WHERE plan_id = ?", (plan_id,))
             if cursor.rowcount != 1:
                 raise LookupError("Call-capacity plan unavailable")

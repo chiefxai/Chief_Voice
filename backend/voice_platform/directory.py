@@ -48,6 +48,8 @@ class Customer:
     limit: PlanLimit
     token: str = field(default="", repr=False)
     recording_mode: str | None = None
+    capacity_account_id: str | None = None
+    capacity_account_limit: PlanLimit = "unlimited"
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +81,8 @@ class NumberBinding:
         return CallRoute(
             "websocket", self.account.capacity, runtime, self.route_limit,
             self.customer.customer_id, self.customer.limit, self.number_id, self.limit,
+            capacity_account_id=self.customer.capacity_account_id,
+            capacity_account_limit=self.customer.capacity_account_limit,
         )
 
 
@@ -175,4 +179,6 @@ class Directory:
         return CallRoute(
             "direct-websocket", None, runtime, customer_id=customer_id,
             customer_limit=customer.limit, channel=channel,
+            capacity_account_id=customer.capacity_account_id,
+            capacity_account_limit=customer.capacity_account_limit,
         )

@@ -634,12 +634,12 @@ function OverviewPlanCard({ plan, loading, onOpenSettings }: {
   const ratePercent = plan?.call_starts_per_minute
     ? Math.min(100, plan.call_starts_this_minute / plan.call_starts_per_minute * 100) : 0;
   return <Paper className="panel overview-plan-card" elevation={0}>
-    <div className="overview-widget-heading"><div><div className="eyebrow">Workspace plan</div><h3>Subscription & call limits</h3></div>
+    <div className="overview-widget-heading"><div><div className="eyebrow">Account plan</div><h3>Subscription & call limits</h3></div>
       <Button size="small" onClick={onOpenSettings}>Plan details <ChevronRight size={15} /></Button></div>
     {loading ? <div className="overview-plan-skeleton"><Skeleton width="32%" /><Skeleton variant="rounded" height={55} /></div>
       : plan ? <>
         <div className="overview-plan-title"><strong>{plan.label}</strong><span>{plan.assignment_source === 'subscription' ? 'Subscription entitlement'
-          : plan.assignment_source === 'manual' ? 'Assigned by your provider' : 'Default workspace plan'}</span></div>
+          : plan.assignment_source === 'manual' ? 'Assigned by your provider' : 'Default account plan'}</span></div>
         <div className="overview-plan-limits">
           <Tooltip title={`${plan.open_calls} active calls out of ${plan.concurrent_calls} concurrent calls allowed`} arrow>
             <div tabIndex={0}><div><span>Concurrent calls</span><strong>{plan.open_calls} / {plan.concurrent_calls}</strong></div>
@@ -739,7 +739,7 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
   ];
   const metrics = [
     { label: 'Recent sessions', value: String(calls.length), note: 'Latest 100 sessions' },
-    { label: 'Capacity in use', value: routes.length ? String(routes[0].customer.used) : '—', note: 'Customer allocation' },
+    { label: 'Capacity in use', value: routes.length ? String(routes[0].customer.used) : '—', note: 'Shared account allowance' },
     { label: 'Avg. call duration', value: duration(avg), note: 'Reported call durations' },
     { label: 'Recording mode', value: recording ? (recording === 'provider' ? 'Provider' : recording[0].toUpperCase() + recording.slice(1)) : '—', note: 'Telephony default' },
   ];
