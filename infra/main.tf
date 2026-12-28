@@ -41,7 +41,7 @@ locals {
   }
   cloud_run_concurrency_by_service = {
     api = var.cloud_run_api_concurrency != null ? var.cloud_run_api_concurrency : (
-      var.environment == "prod" ? 60 : var.cloud_run_concurrency
+      var.environment == "prod" ? 35 : var.cloud_run_concurrency
     )
     media = var.cloud_run_media_concurrency != null ? var.cloud_run_media_concurrency : (
       var.environment == "prod" ? 40 : var.cloud_run_concurrency
@@ -636,7 +636,7 @@ resource "google_cloud_run_v2_service" "services" {
         container_port = 8080
       }
       resources {
-        limits   = { cpu = "2", memory = "2Gi" }
+        limits   = { cpu = "2", memory = "1Gi" }
         cpu_idle = true
       }
 

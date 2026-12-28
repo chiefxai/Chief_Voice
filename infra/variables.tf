@@ -145,7 +145,7 @@ variable "cloud_run_concurrency" {
 }
 
 variable "cloud_run_api_concurrency" {
-  description = "Optional concurrency override for the API Cloud Run service. Production defaults to 60; non-production environments use cloud_run_concurrency."
+  description = "Optional concurrency override for the API Cloud Run service. Production defaults to 35; non-production environments use cloud_run_concurrency."
   type        = number
   default     = null
   nullable    = true
