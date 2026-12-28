@@ -7,7 +7,7 @@ import {
 } from '@mui/material';
 import {
   Activity, AudioLines, Check, ChevronDown, ChevronRight,
-  BookOpen, Cable, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
+  BookOpen, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
   CircleDollarSign, Filter, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, Waves, Wifi, X,
   Settings2, Trash2,
 } from 'lucide-react';
@@ -23,6 +23,7 @@ import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 import { AudioWavePlayer } from './AudioWavePlayer';
+import MCPMark from './MCPMark';
 import { TableSkeletonRows } from './TableLoadingSkeleton';
 import KnowledgeBasePage from './KnowledgeBasePage';
 import MCPServersPage from './MCPServersPage';
@@ -64,7 +65,7 @@ const groups: { title: string; items: { name: Page; icon: typeof Activity }[] }[
   ] },
   { title: 'Agent setup', items: [
     { name: 'Agents', icon: AudioLines }, { name: 'Workflows', icon: GitBranch }, { name: 'Knowledge base', icon: BookOpen },
-    { name: 'MCP servers', icon: Cable },
+    { name: 'MCP servers', icon: MCPMark },
   ] },
   { title: 'Deploy', items: [
     { name: 'Phone numbers', icon: Phone }, { name: 'WebSocket', icon: Wifi },

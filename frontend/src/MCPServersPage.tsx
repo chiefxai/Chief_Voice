@@ -4,8 +4,9 @@ import {
   Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton,
   MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
-import { Cable, Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { api, customerPath, errorMessage, getMCPServers, MCPServer } from './api';
+import MCPMark from './MCPMark';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
@@ -46,15 +47,17 @@ export default function MCPServersPage({ createRequest, onCreateHandled }: {
     {query.isError && <Alert severity="error">{errorMessage(query.error)}</Alert>}
     {query.isPending ? <LoadingState label="Loading MCP servers…" variant="page" />
       : query.data?.length ? <div className="resource-card-grid mcp-server-grid">{query.data.map(server => <Paper className="resource-card mcp-server-card" key={server.id} elevation={0}>
-          <div className="mcp-server-heading"><span className="mcp-server-icon"><Cable size={19} /></span>
-            <Chip size="small" label={server.transport === 'http' ? 'Streamable HTTP' : 'SSE'} /></div>
-          <div className="mcp-server-copy"><h2>{server.name}</h2><p>{server.url}</p></div>
+          <div className="mcp-server-heading">
+            <span className="mcp-server-icon"><MCPMark size={22} /></span>
+            <div className="mcp-server-title"><h2>{server.name}</h2><p>{server.url}</p></div>
+            <Chip size="small" label={server.transport === 'http' ? 'Streamable HTTP' : 'SSE'} />
+          </div>
           <div className="mcp-server-auth"><span>Authentication</span><strong>{server.token_env || 'None configured'}</strong></div>
           <div className="mcp-server-actions">{canWrite && <Button variant="outlined" onClick={() => openEditor(server)}>Edit server</Button>}
             {canWrite && <IconButton aria-label={`Delete ${server.name}`} title="Delete" color="error" disabled={remove.isPending}
               onClick={() => setRemoveTarget(server)}><Trash2 size={17} /></IconButton>}</div>
         </Paper>)}</div> : <div className="resource-empty mcp-empty">
-          <span className="mcp-empty-icon"><Cable size={25} /></span>
+          <span className="mcp-empty-icon"><MCPMark size={28} /></span>
           <Typography variant="h6" fontWeight={650}>No MCP servers configured</Typography>
           <Typography color="text.secondary">Add a reusable MCP connection and attach it to a post-call agent.</Typography>
           {canWrite && <Button variant="contained" startIcon={<Plus size={16} />} onClick={() => openEditor()}>Add MCP server</Button>}

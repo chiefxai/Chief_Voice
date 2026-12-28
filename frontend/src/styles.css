@@ -3909,3 +3909,119 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .platform-billing-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .platform-billing-metrics strong { font-size: 12px; }
 }
+
+/* Content-led resource cards: keep the layout close to each card's content. */
+.agent-grid { grid-auto-rows: minmax(0, auto); }
+.resource-card.agent-card.MuiPaper-root {
+  min-height: 0;
+  align-self: start;
+  gap: 15px;
+  padding: 18px;
+}
+.agent-card-head { gap: 10px; }
+.agent-card-head .setting-main { flex: 1; }
+.agent-card-head > .MuiChip-root { flex: 0 0 auto; }
+.agent-connection-summary {
+  align-items: center;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 1px solid var(--cv-border);
+  border-radius: 10px;
+  background: var(--cv-surface-soft);
+}
+.agent-card-languages { gap: 7px; }
+.agent-card-languages > span { font-size: 10px; letter-spacing: .07em; text-transform: uppercase; }
+.agent-knowledge-summary {
+  min-height: 38px;
+  gap: 8px;
+  padding-top: 11px;
+  border-top: 1px solid var(--cv-border);
+}
+.agent-knowledge-summary > span { flex: 1; }
+.agent-knowledge-summary > strong { color: var(--cv-text); font-size: 11px; font-weight: 600; white-space: nowrap; }
+
+.knowledge-grid,
+.mcp-server-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 360px));
+  grid-auto-rows: minmax(0, auto);
+  gap: 14px;
+}
+.resource-card.knowledge-card.MuiPaper-root,
+.resource-card.mcp-server-card.MuiPaper-root {
+  min-height: 0;
+  align-self: start;
+  gap: 15px;
+  padding: 17px;
+  border-color: var(--cv-border);
+  border-radius: 16px;
+  background: var(--cv-surface);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .09);
+  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+.resource-card.knowledge-card.MuiPaper-root:hover,
+.resource-card.mcp-server-card.MuiPaper-root:hover {
+  border-color: var(--cv-border-strong);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, .13);
+  transform: translateY(-2px);
+}
+.knowledge-card-heading { gap: 12px; }
+.knowledge-card-icon { width: 42px; height: 42px; flex-basis: 42px; }
+.knowledge-card-main h2 { font-size: 17px; }
+.knowledge-card-main p { margin-top: 4px; line-height: 1.55; }
+.knowledge-card-heading > .MuiChip-root { height: 25px; font-size: 11px; font-weight: 650; }
+.knowledge-card-actions { gap: 8px; padding-top: 12px; }
+.knowledge-card-actions > .MuiButton-root { min-height: 38px; border-radius: 10px; }
+.knowledge-card-actions > .MuiIconButton-root { width: 38px; height: 38px; border: 1px solid var(--cv-border); border-radius: 10px; }
+
+.mcp-server-heading {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.mcp-server-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+}
+.mcp-server-icon svg { color: var(--cv-violet-bright); }
+.mcp-server-title { min-width: 0; }
+.mcp-server-title h2 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--cv-text);
+  font: 600 17px/1.25 "Space Grotesk", sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-server-title p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 4px 0 0;
+  color: var(--cv-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.mcp-server-heading > .MuiChip-root { max-width: 128px; height: 25px; font-size: 10px; }
+.mcp-server-auth {
+  align-items: center;
+  padding: 11px 12px;
+  border-color: var(--cv-border);
+  background: var(--cv-surface-soft);
+}
+.mcp-server-auth strong { max-width: 65%; color: var(--cv-text); }
+.mcp-server-actions { gap: 8px; padding-top: 12px; border-top: 1px solid var(--cv-border); }
+.mcp-server-actions > .MuiButton-root { min-height: 38px; border-radius: 10px; }
+.mcp-server-actions > .MuiIconButton-root { width: 38px; height: 38px; border: 1px solid var(--cv-border); border-radius: 10px; }
+.mcp-empty-icon { width: 56px; height: 56px; }
+.mcp-empty-icon svg { color: var(--cv-violet-bright); }
+@media (max-width: 760px) {
+  .resource-card.agent-card.MuiPaper-root,
+  .resource-card.knowledge-card.MuiPaper-root,
+  .resource-card.mcp-server-card.MuiPaper-root { min-height: 0; padding: 15px; }
+  .knowledge-grid,
+  .mcp-server-grid { grid-template-columns: minmax(0, 1fr); }
+}
