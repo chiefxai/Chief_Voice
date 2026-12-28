@@ -3952,7 +3952,20 @@ async def _save_agent_with_inbound_routing_locked(
                           error_code=rollback_error.code)
         raise
     if previous_number_id and previous_number_id != next_number_id:
-        _release_inbound_route(customer_id, previous_number_id, request)
+        try:
+            _release_inbound_route(customer_id, previous_number_id, request)
+        except HTTPException:
+            # Keep the previous inbound assignment in the profile when the
+            # provider did not confirm cleanup. Otherwise a retry sees an
+            # already-outbound profile and loses the number it must detach.
+            if previous_agent is not None:
+                try:
+                    await asyncio.to_thread(store.save, customer_id, previous_agent, agent_id)
+                except Exception as rollback_error:
+                    log_event("agent_inbound_release_profile_rollback_failed",
+                              customer_id=customer_id, agent_id=agent_id,
+                              error_type=type(rollback_error).__name__)
+            raise
     return saved
 
 

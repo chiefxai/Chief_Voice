@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from dataclasses import replace
 import voice_platform.app as application
+from voice_platform.inbound_routing import InboundRoutingError
 from voice_platform.telephony_providers import TELEPHONY_PROVIDERS
 
 
@@ -22,6 +23,7 @@ class FakeRoutingAdapter:
         self.assigned = []
         self.detached = []
         self.deleted_applications = []
+        self.fail_next_restore = False
 
     def create_application(self, name, answer_url, hangup_url):
         self.created += 1
@@ -40,6 +42,9 @@ class FakeRoutingAdapter:
         self.detached.append(number)
 
     def restore_number(self, number, application_id):
+        if self.fail_next_restore:
+            self.fail_next_restore = False
+            raise InboundRoutingError("vobiz_transport_failure")
         if application_id:
             self.assign_number(number, application_id)
         else:
@@ -100,7 +105,7 @@ class InboundAssignmentApiTests(unittest.IsolatedAsyncioTestCase):
                     account_id = json.loads(raw)["accounts"][0]["id"]
                     status, raw = await request(application.app, token, prefix + "/telephony-config/numbers", "POST", {
                         "account_id": account_id, "number": "+14155550100", "concurrency": 2,
-                        "route_concurrency": "unlimited", "direction": "inbound",
+                        "route_concurrency": "unlimited", "direction": "both",
                     })
                     self.assertEqual(status, 200, raw)
                     number_id = json.loads(raw)["id"]
@@ -132,6 +137,40 @@ class InboundAssignmentApiTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(adapter.hangup_url.endswith("/vobiz/accounts/default/hangup"))
                     state = application.app.state
                     account = state.directory.numbers[number_id].account
+
+                    outbound_body = {**body, "call_direction": "outbound",
+                                     "inbound_number_id": None, "outbound_number_id": number_id,
+                                     "allow_inbound_routing_override": False}
+                    adapter.fail_next_restore = True
+                    status, raw = await request(
+                        application.app, token, f"{prefix}/agents/{agent_id}", "PUT", outbound_body,
+                    )
+                    self.assertEqual(status, 502, raw)
+                    # A failed provider cleanup must leave the old assignment
+                    # in the profile so another save can retry the detach.
+                    saved_agent = await asyncio.to_thread(state.agents.get, "default", agent_id)
+                    self.assertEqual(saved_agent["call_direction"], "inbound")
+                    self.assertEqual(saved_agent["inbound_number_id"], number_id)
+                    self.assertEqual(adapter.application_id, "chiefvoice-app")
+
+                    status, raw = await request(
+                        application.app, token, f"{prefix}/agents/{agent_id}", "PUT", outbound_body,
+                    )
+                    self.assertEqual(status, 200, raw)
+                    saved_agent = await asyncio.to_thread(state.agents.get, "default", agent_id)
+                    self.assertEqual(saved_agent["call_direction"], "outbound")
+                    self.assertIsNone(saved_agent["inbound_number_id"])
+                    # The provider's original application is restored while
+                    # ChiefVoice's managed route is removed.
+                    self.assertEqual(adapter.application_id, "existing-vobiz-app")
+
+                    # Re-enable inbound so the provider inventory reconciliation
+                    # path remains covered below.
+                    status, raw = await request(
+                        application.app, token, f"{prefix}/agents/{agent_id}", "PUT", body,
+                    )
+                    self.assertEqual(status, 200, raw)
+                    self.assertEqual(adapter.application_id, "chiefvoice-app")
                     adapter.application_id = None  # Vobiz account owner removed the number.
                     await application.reconcile_provider_number_inventory(
                         "default", account, [], SimpleNamespace(app=SimpleNamespace(state=state)),
@@ -140,7 +179,7 @@ class InboundAssignmentApiTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(revoked_agent["connection_type"], "websocket")
                     self.assertNotIn(number_id, state.directory.numbers)
                     self.assertIsNone(state.inbound_routing_store.number_assignment("default", number_id))
-                    self.assertEqual(adapter.deleted_applications, ["chiefvoice-app"])
+                    self.assertEqual(adapter.deleted_applications, ["chiefvoice-app", "chiefvoice-app"])
 
 
 if __name__ == "__main__":

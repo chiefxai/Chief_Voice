@@ -6,6 +6,7 @@ from contextlib import closing
 import json
 import logging
 import sqlite3
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -242,25 +243,57 @@ class InboundRoutingService:
 
     def release(self, provider_id: str, adapter, account_id: str, number_id: str, number: str) -> None:
         assignment = self.store.number_assignment(account_id, number_id)
+        managed_id = (assignment["managed_application_id"] if assignment
+                      else self.store.application_id(account_id))
+        current = adapter.current_application_id(number)
+
         if assignment:
-            adapter.restore_number(number, assignment.get("previous_application_id"))
             expected = assignment.get("previous_application_id")
-            if adapter.current_application_id(number) != expected:
-                raise InboundRoutingError("inbound_route_release_unverified")
-            managed_id = assignment["managed_application_id"]
+            if current == assignment["managed_application_id"]:
+                adapter.restore_number(number, expected)
+            elif current != expected:
+                # Another Vobiz change happened after ChiefVoice assigned the
+                # number. Preserve that external route instead of overwriting it.
+                logger.info("inbound_route_assignment provider=%s account_ref=%s phase=release result=external_route_preserved",
+                            provider_id, account_id)
+                expected = current
+        elif managed_id and current == managed_id:
+            # Older/partially reconciled assignments can lack a per-number
+            # record even though the account-managed ChiefVoice app is known.
+            # In that case detach only our own application from this number.
+            expected = None
+            adapter.detach_number(number)
+        else:
+            # No local assignment and no evidence that this number uses our
+            # managed app. Do not touch a customer-owned Vobiz application.
+            logger.info("inbound_route_assignment provider=%s account_ref=%s phase=release result=no_managed_binding",
+                        provider_id, account_id)
+            return
+
+        verified = False
+        for delay in (0, 0.2, 0.4, 0.8):
+            if delay:
+                time.sleep(delay)
+            if adapter.current_application_id(number) == expected:
+                verified = True
+                break
+        if not verified:
+            raise InboundRoutingError("inbound_route_release_unverified")
+
+        if assignment:
             self.store.delete_number_assignment(account_id, number_id)
-            if self.store.active_number_count(account_id) == 0:
-                try:
-                    adapter.delete_application(managed_id)
-                    self.store.delete_application_id(account_id)
-                    logger.info("inbound_route_assignment provider=%s account_ref=%s phase=application_cleanup result=deleted",
-                                provider_id, account_id)
-                except InboundRoutingError as exc:
-                    # The application may have been manually attached elsewhere;
-                    # Vobiz rejects deletion while references remain. It is safe
-                    # to keep the reusable application record for later cleanup.
-                    logger.info("inbound_route_assignment provider=%s account_ref=%s phase=application_cleanup result=deferred error_code=%s",
-                                provider_id, account_id, exc.code)
+        if managed_id and self.store.active_number_count(account_id) == 0:
+            try:
+                adapter.delete_application(managed_id)
+                self.store.delete_application_id(account_id)
+                logger.info("inbound_route_assignment provider=%s account_ref=%s phase=application_cleanup result=deleted",
+                            provider_id, account_id)
+            except InboundRoutingError as exc:
+                # The application may have been manually attached elsewhere;
+                # Vobiz rejects deletion while references remain. It is safe
+                # to keep the reusable application record for later cleanup.
+                logger.info("inbound_route_assignment provider=%s account_ref=%s phase=application_cleanup result=deferred error_code=%s",
+                            provider_id, account_id, exc.code)
         logger.info("inbound_route_assignment provider=%s account_ref=%s phase=release result=complete",
                     provider_id, account_id)
 

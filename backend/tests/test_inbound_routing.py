@@ -90,6 +90,30 @@ class InboundRoutingTests(unittest.TestCase):
         self.assertIsNone(adapter.current)
         self.assertEqual(adapter.detached, ["+14155550100"])
 
+    def test_release_detaches_managed_app_when_number_record_is_missing(self):
+        adapter = FakeInboundRoutingAdapter("cv-app-1")
+        self.store.save_application_id("acct-a", "cv-app-1")
+
+        self.service.release("vobiz", adapter, "acct-a", "num-a", "+14155550100")
+
+        self.assertIsNone(adapter.current)
+        self.assertEqual(adapter.detached, ["+14155550100"])
+        self.assertEqual(adapter.deleted_applications, ["cv-app-1"])
+        self.assertIsNone(self.store.application_id("acct-a"))
+
+    def test_release_preserves_number_rerouted_outside_chiefvoice(self):
+        adapter = FakeInboundRoutingAdapter()
+        self.service.assign("vobiz", adapter, "acct-a", "num-a", "+14155550100",
+                            "https://api.example/answer", "https://api.example/hangup", False)
+        adapter.current = "external-app"
+
+        self.service.release("vobiz", adapter, "acct-a", "num-a", "+14155550100")
+
+        self.assertEqual(adapter.current, "external-app")
+        self.assertEqual(adapter.detached, [])
+        self.assertIsNone(self.store.number_assignment("acct-a", "num-a"))
+        self.assertEqual(adapter.deleted_applications, ["cv-app-1"])
+
 
 if __name__ == "__main__":
     unittest.main()
