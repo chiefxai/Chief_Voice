@@ -87,7 +87,8 @@ function NumberEditor({ item, accounts, initialAccountId, initialNumber, onClose
     onError: error => notify(errorMessage(error), 'error'),
   });
 
-  return <Dialog open onClose={save.isPending ? undefined : onClose} fullWidth maxWidth="xs">
+  return <Dialog open onClose={save.isPending ? undefined : onClose} fullWidth maxWidth="xs"
+    className="form-overlay-dialog">
     <DialogTitle>{item ? 'Edit phone number' : 'Add phone number'}</DialogTitle>
     <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
       <TextField select label="Provider account" value={account} disabled={!!item}
@@ -438,7 +439,7 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
       </div>
     </Paper>
     <Dialog open={connectionOpen} onClose={() => !connect.isPending && closeConnection()} fullWidth maxWidth="lg"
-      className="phone-connection-dialog">
+      className="form-overlay-dialog phone-connection-dialog">
       <DialogTitle className="phone-connect-dialog-title">
         <div><span className="phone-connect-eyebrow">PHONE NUMBERS</span>
           <strong>{connectionStep === 'choice' ? 'Add a connection' : 'Connect a provider'}</strong></div>

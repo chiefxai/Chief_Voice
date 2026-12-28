@@ -828,19 +828,12 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       <IconButton color="error" aria-label={`Delete ${selectedAgent.name}`} title="Delete agent"
         onClick={() => setRemove(selectedAgent)}><Trash2 size={17} /></IconButton>
     </div> : null;
-  const editorHeaderActions = isEditorPage && canWrite ? <div className="agent-detail-page-actions">
-    <IconButton aria-label={pageMode === 'edit' ? 'Back to agent' : 'Back to agents'} title={pageMode === 'edit' ? 'Back to agent' : 'Back to agents'}
-      onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>
-      <ArrowLeft size={18} />
-    </IconButton>
-  </div> : null;
   useEffect(() => {
     setAgentHeaderSlot(typeof document === 'undefined' ? null : document.getElementById('agent-detail-header-actions'));
   }, [agentId, pageMode]);
 
   return <>
-    {(agentHeaderActions || editorHeaderActions) && agentHeaderSlot &&
-      createPortal(agentHeaderActions || editorHeaderActions, agentHeaderSlot)}
+    {agentHeaderActions && agentHeaderSlot && createPortal(agentHeaderActions, agentHeaderSlot)}
     {query.isPending ? <LoadingState label="Loading agents…" variant="page" />
       : query.isError ? <Alert severity="error">{errorMessage(query.error)}</Alert>
         : isEditorPage ? null
@@ -994,7 +987,16 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         This agent is unavailable in the current workspace.
       </Alert>}
     {canWrite && isEditorPage && !query.isPending && !query.isError &&
-      (pageMode === 'create' || (selectedAgent && editing !== false)) && <Paper className="panel agent-editor-page" elevation={0}>
+      (pageMode === 'create' || (selectedAgent && editing !== false)) && <Dialog open fullWidth maxWidth="xl"
+        className="form-overlay-dialog agent-editor-dialog" onClose={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>
+      <DialogTitle className="form-overlay-title">
+        <span>{pageMode === 'edit' ? 'Edit agent' : 'Create an agent'}</span>
+        <IconButton aria-label="Close agent form" onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>
+          <X size={18} />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent className="agent-editor-dialog-content">
+      <Paper className="panel agent-editor-page" elevation={0}>
       <div className="agent-editor-page-heading">
         <div className="agent-wizard-stepper" aria-label="Agent setup steps">
           {['Basics', 'Voice', 'Behavior'].map((label, index) => <button key={label} type="button"
@@ -1365,7 +1367,9 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
           disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || customTtsVoiceNeedsPreview || save.isPending}
           onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>}
       </div>
-    </Paper>}
+    </Paper>
+      </DialogContent>
+    </Dialog>}
     <Dialog open={ttsPreviewOpen} onClose={() => {
       setTtsPreviewOpen(false);
       setTtsPreviewAutoPlay(false);

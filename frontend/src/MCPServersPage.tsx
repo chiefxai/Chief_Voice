@@ -65,7 +65,8 @@ export default function MCPServersPage({ createRequest, onCreateHandled }: {
           {canWrite && <Button variant="contained" startIcon={<Plus size={16} />} onClick={() => openEditor()}>Add MCP server</Button>}
         </div>}
 
-    <Dialog open={editing} onClose={() => !save.isPending && setEditing(false)} fullWidth maxWidth="sm">
+    <Dialog open={editing} onClose={() => !save.isPending && setEditing(false)} fullWidth maxWidth="sm"
+      className="form-overlay-dialog">
       <DialogTitle>{editingId ? 'Edit MCP server' : 'Add MCP server'}</DialogTitle>
       <DialogContent dividers><Stack spacing={2} sx={{ pt: 1 }}>
         <TextField autoFocus label="Server name" placeholder="crm-tools" value={draft.name}

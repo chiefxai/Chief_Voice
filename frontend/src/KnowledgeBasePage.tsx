@@ -106,7 +106,8 @@ export default function KnowledgeBasePage({ createRequest, onCreateHandled }: {
         {canWrite && <Button variant="contained" startIcon={<Plus size={16} />} onClick={() => openCreate()}>Create knowledge base</Button>}
       </div>}
 
-    <Dialog open={editing} onClose={() => !save.isPending && setEditing(false)} fullWidth maxWidth="sm">
+    <Dialog open={editing} onClose={() => !save.isPending && setEditing(false)} fullWidth maxWidth="sm"
+      className="form-overlay-dialog">
       <DialogTitle>{editingId ? 'Edit knowledge base' : 'Create knowledge base'}</DialogTitle>
       <DialogContent dividers><Stack spacing={2} sx={{ pt: 1 }}>
         <TextField autoFocus label="Name" value={name} onChange={event => setName(event.target.value)} inputProps={{ maxLength: 100 }} />

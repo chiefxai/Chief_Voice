@@ -4559,3 +4559,38 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .websocket-create-footer { align-items: stretch; flex-direction: column; }
   .websocket-create-actions { justify-content: flex-end; }
 }
+
+/* Create and edit flows share one overlay shell across workspace resources. */
+.form-overlay-dialog .MuiDialog-paper {
+  width: min(100%, 940px);
+  max-height: min(92vh, 980px);
+  overflow: hidden;
+  border: 1px solid var(--cv-border-strong) !important;
+  border-radius: 18px !important;
+  background: var(--cv-bg) !important;
+  box-shadow: 0 28px 88px rgba(0, 0, 0, .52) !important;
+}
+.form-overlay-dialog .MuiDialogTitle-root { padding: 17px 22px 13px; }
+.form-overlay-title.MuiDialogTitle-root { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--cv-border); font-size: 15px; font-weight: 650; }
+.form-overlay-title .MuiIconButton-root { width: 34px; height: 34px; }
+.form-overlay-dialog .MuiDialogContent-root { padding: 18px 22px; }
+.form-overlay-dialog .MuiDialogActions-root { padding: 12px 22px 18px; border-top: 1px solid var(--cv-border); }
+.form-overlay-dialog.agent-editor-dialog .MuiDialog-paper { width: min(100%, 1160px); }
+.agent-editor-dialog-content.MuiDialogContent-root { overflow: auto; padding: 0 30px; }
+.agent-editor-dialog .agent-editor-page.MuiPaper-root { max-width: none; }
+.form-overlay-dialog.websocket-create-dialog .MuiDialog-paper { width: min(100%, 980px); }
+.form-overlay-dialog.websocket-create-dialog .websocket-create-page { width: 100%; padding: 0 22px 22px; }
+.form-overlay-dialog.websocket-create-dialog .websocket-create-page-heading { margin-top: 18px; }
+.form-overlay-dialog.websocket-create-dialog .websocket-create-form-card.MuiPaper-root { padding-top: 20px; }
+.resource-card.knowledge-card.MuiPaper-root,
+.resource-card.mcp-server-card.MuiPaper-root,
+.websocket-create-form-card.MuiPaper-root {
+  background: transparent !important;
+  background-image: none !important;
+}
+@media (max-width: 600px) {
+  .form-overlay-dialog .MuiDialog-paper { max-height: 96vh; border-radius: 14px !important; }
+  .form-overlay-dialog .MuiDialogContent-root { padding: 15px; }
+  .form-overlay-dialog.agent-editor-dialog .MuiDialogContent-root { padding: 0 15px; }
+  .form-overlay-dialog.websocket-create-dialog .websocket-create-page { padding-right: 15px; padding-left: 15px; }
+}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Portal, Stack, TextField, Typography } from '@mui/material';
-import { ArrowLeft, Eye, Info, Radio, ShieldCheck, Trash2, Wifi, X } from 'lucide-react';
+import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Stack, TextField, Typography } from '@mui/material';
+import { Eye, Info, Radio, ShieldCheck, Trash2, Wifi, X } from 'lucide-react';
 import { api, customerPath, errorMessage, getProviderProfiles, ProviderProfile } from './api';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -83,11 +83,8 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
       You don’t have permission to create WebSocket connections in this workspace.
     </Alert>;
     return <>
-      <Portal container={() => document.getElementById('websocket-create-header-actions')}>
-        <Button className="websocket-create-back" startIcon={<ArrowLeft size={16} />} onClick={() => navigate('/websocket')}>
-          WebSocket
-        </Button>
-      </Portal>
+      <Dialog open fullWidth maxWidth="md" className="form-overlay-dialog websocket-create-dialog"
+        onClose={() => navigate('/websocket')}>
       <div className="websocket-create-page">
       <div className="websocket-create-page-heading">
         <div className="eyebrow">Connection setup</div>
@@ -125,6 +122,7 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
         </div>
       </Paper>
       </div>
+      </Dialog>
     </>;
   }
 
