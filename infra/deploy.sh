@@ -89,16 +89,19 @@ terraform -chdir="$TF_DIR" init -reconfigure \
   -backend-config="prefix=chiefvoice/$ENVIRONMENT"
 
 persist_available_origins() {
-  local api_gateway_url api_service_url media_url
+  local api_gateway_url api_service_url media_url programmatic_url
   api_gateway_url="$(terraform -chdir="$TF_DIR" output -raw api_gateway_url 2>/dev/null || true)"
   api_service_url="$(terraform -chdir="$TF_DIR" output -raw api_service_url 2>/dev/null || true)"
   media_url="$(terraform -chdir="$TF_DIR" output -raw media_service_url 2>/dev/null || true)"
+  programmatic_url="$(terraform -chdir="$TF_DIR" output -raw programmatic_service_url 2>/dev/null || true)"
   [[ "$api_gateway_url" == https://*.gateway.dev ]] || api_gateway_url=""
   [[ "$api_service_url" == https://*.run.app ]] || api_service_url=""
   [[ "$media_url" == https://*.run.app ]] || media_url=""
+  [[ "$programmatic_url" == https://*.run.app ]] || programmatic_url=""
   API_GATEWAY_URL="$api_gateway_url" \
     API_SERVICE_URL="$api_service_url" \
     MEDIA_ORIGIN="$media_url" \
+    PROGRAMMATIC_SERVICE_URL="$programmatic_url" \
     python3 - "$TFVARS" <<'PY'
 import json
 import os
@@ -111,6 +114,7 @@ values = {
     "public_api_origin": os.environ.get("API_GATEWAY_URL", "").rstrip("/"),
     "cloud_tasks_api_url": os.environ.get("API_SERVICE_URL", "").rstrip("/"),
     "media_origin": os.environ.get("MEDIA_ORIGIN", "").rstrip("/"),
+    "programmatic_service_url": os.environ.get("PROGRAMMATIC_SERVICE_URL", "").rstrip("/"),
 }
 values = {key: value for key, value in values.items() if value}
 if not values:

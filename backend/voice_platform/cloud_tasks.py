@@ -30,25 +30,48 @@ class CloudTasksDispatcher:
         self.invoker_email = invoker_email
 
     @classmethod
-    def from_environment(cls) -> "CloudTasksDispatcher | None":
-        enabled = os.getenv("VOICE_CLOUD_TASKS_ENABLED", "false").strip().lower()
+    def from_environment(cls, prefix: str = "VOICE_CLOUD_TASKS") -> "CloudTasksDispatcher | None":
+        enabled = os.getenv(f"{prefix}_ENABLED", "false").strip().lower()
         if enabled not in {"true", "false"}:
-            raise ValueError("VOICE_CLOUD_TASKS_ENABLED must be true or false")
+            raise ValueError(f"{prefix}_ENABLED must be true or false")
         if enabled == "false":
             return None
         names = {
-            "project": "VOICE_CLOUD_TASKS_PROJECT",
-            "location": "VOICE_CLOUD_TASKS_LOCATION",
-            "queue": "VOICE_CLOUD_TASKS_QUEUE",
-            "target_url": "VOICE_CLOUD_TASKS_TARGET_URL",
-            "audience": "VOICE_CLOUD_TASKS_AUDIENCE",
-            "invoker_email": "VOICE_CLOUD_TASKS_INVOKER_EMAIL",
+            "project": f"{prefix}_PROJECT",
+            "location": f"{prefix}_LOCATION",
+            "queue": f"{prefix}_QUEUE",
+            "target_url": f"{prefix}_TARGET_URL",
+            "audience": f"{prefix}_AUDIENCE",
+            "invoker_email": f"{prefix}_INVOKER_EMAIL",
         }
         values = {key: os.getenv(env_name, "").strip() for key, env_name in names.items()}
         if any(not value for value in values.values()):
             missing = ", ".join(name for key, name in names.items() if not values[key])
             raise ValueError(f"Cloud Tasks configuration is incomplete: {missing}")
         return cls(**values)
+
+    def enqueue_outbound(self, batch_id: str) -> None:
+        """Create one deterministic dispatch task for a persisted outbound batch."""
+        task: dict = {
+            "name": self.client.task_path(self.project, self.location, self.queue, f"outbound-{batch_id}"),
+            "http_request": {
+                "http_method": self.tasks_v2.HttpMethod.POST,
+                "url": f"{self.target_url}/internal/tasks/programmatic-outbound/{batch_id}",
+                "headers": {"Content-Type": "application/json"},
+                "oidc_token": {
+                    "service_account_email": self.invoker_email,
+                    "audience": self.audience,
+                },
+            },
+            "dispatch_deadline": {"seconds": 600},
+        }
+        try:
+            self.client.create_task(parent=self.parent, task=task)
+        except Exception as exc:
+            # A duplicate enqueue is expected when a client retries with the same
+            # idempotency key after the original response was lost.
+            if getattr(exc, "code", None) != 409:
+                raise
 
     def enqueue_evaluation(self, job_id: str, schedule_at: float | None = None) -> None:
         task: dict = {

@@ -2,6 +2,7 @@ locals {
   name_prefix                 = "chiefvoice-${var.environment}"
   artifact_repository         = var.artifact_repository != "" ? var.artifact_repository : local.name_prefix
   service_name                = var.service_name != "" ? var.service_name : "${local.name_prefix}-api"
+  programmatic_service_name   = var.programmatic_service_name != "" ? var.programmatic_service_name : "${local.name_prefix}-programmatic"
   media_service_name          = var.media_service_name != "" ? var.media_service_name : "${local.name_prefix}-media"
   backend_image               = var.backend_image != "" ? var.backend_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/voice-platform:latest"
   speech_tts_image            = var.speech_tts_image != "" ? var.speech_tts_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/chiefvoice-indic-tts:latest"
@@ -36,8 +37,9 @@ locals {
     "vpcaccess.googleapis.com",
   ])
   services                    = {
-    api   = local.service_name
-    media = local.media_service_name
+    api          = local.service_name
+    media        = local.media_service_name
+    programmatic = local.programmatic_service_name
   }
   cloud_run_concurrency_by_service = {
     api = var.cloud_run_api_concurrency != null ? var.cloud_run_api_concurrency : (
@@ -46,6 +48,7 @@ locals {
     media = var.cloud_run_media_concurrency != null ? var.cloud_run_media_concurrency : (
       var.environment == "prod" ? 40 : var.cloud_run_concurrency
     )
+    programmatic = 10
   }
   speech_concurrency_by_service = {
     tts = var.environment == "prod" ? 2 : 1
@@ -373,6 +376,27 @@ resource "google_cloud_tasks_queue" "postcall" {
   depends_on = [google_project_service.required]
 }
 
+resource "google_cloud_tasks_queue" "programmatic_outbound" {
+  project  = var.project_id
+  location = var.region
+  name     = "${local.name_prefix}-programmatic-outbound"
+
+  rate_limits {
+    max_dispatches_per_second = 5
+    max_concurrent_dispatches = 10
+  }
+
+  retry_config {
+    max_attempts       = 8
+    max_backoff        = "300s"
+    max_doublings      = 4
+    min_backoff        = "2s"
+    max_retry_duration = "3600s"
+  }
+
+  depends_on = [google_project_service.required]
+}
+
 resource "google_project_iam_member" "api_tasks_enqueuer" {
   project = var.project_id
   role    = "roles/cloudtasks.enqueuer"
@@ -622,6 +646,7 @@ resource "google_cloud_run_v2_service" "services" {
     timeout                          = "3600s"
     max_instance_request_concurrency = local.cloud_run_concurrency_by_service[each.key]
     scaling {
+      min_instance_count = each.key == "programmatic" ? 0 : null
       max_instance_count = var.cloud_run_max_instances
     }
 
@@ -679,6 +704,62 @@ resource "google_cloud_run_v2_service" "services" {
       env {
         name  = "VOICE_CLOUD_TASKS_INVOKER_EMAIL"
         value = google_service_account.task_invoker.email
+      }
+      dynamic "env" {
+        for_each = each.key == "programmatic" ? [1] : []
+        content {
+          name  = "VOICE_OUTBOUND_TASKS_ENABLED"
+          value = "true"
+        }
+      }
+      dynamic "env" {
+        for_each = each.key == "programmatic" ? [1] : []
+        content {
+          name  = "VOICE_OUTBOUND_TASKS_PROJECT"
+          value = var.project_id
+        }
+      }
+      dynamic "env" {
+        for_each = each.key == "programmatic" ? [1] : []
+        content {
+          name  = "VOICE_OUTBOUND_TASKS_LOCATION"
+          value = var.region
+        }
+      }
+      dynamic "env" {
+        for_each = each.key == "programmatic" ? [1] : []
+        content {
+          name  = "VOICE_OUTBOUND_TASKS_QUEUE"
+          value = google_cloud_tasks_queue.programmatic_outbound.name
+        }
+      }
+      dynamic "env" {
+        for_each = each.key == "programmatic" ? [1] : []
+        content {
+          name  = "VOICE_OUTBOUND_TASKS_TARGET_URL"
+          value = var.programmatic_service_url != "" ? trimsuffix(var.programmatic_service_url, "/") : "https://programmatic-service-not-ready.invalid"
+        }
+      }
+      dynamic "env" {
+        for_each = each.key == "programmatic" ? [1] : []
+        content {
+          name  = "VOICE_OUTBOUND_TASKS_AUDIENCE"
+          value = var.programmatic_service_url != "" ? trimsuffix(var.programmatic_service_url, "/") : "https://programmatic-service-not-ready.invalid"
+        }
+      }
+      dynamic "env" {
+        for_each = each.key == "programmatic" ? [1] : []
+        content {
+          name  = "VOICE_OUTBOUND_TASKS_INVOKER_EMAIL"
+          value = google_service_account.task_invoker.email
+        }
+      }
+      dynamic "env" {
+        for_each = each.key == "programmatic" ? [1] : []
+        content {
+          name  = "VOICE_OUTBOUND_CALLBACK_ORIGIN"
+          value = "${local.public_api_origin}/programmatic-callbacks"
+        }
       }
       env {
         name  = "VOICE_CORS_ORIGINS"
@@ -946,16 +1027,18 @@ resource "google_cloud_run_v2_service_iam_member" "public_invoker" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
+  for_each = toset(["api", "programmatic"])
   project  = var.project_id
-  location = google_cloud_run_v2_service.services["api"].location
-  name     = google_cloud_run_v2_service.services["api"].name
+  location = google_cloud_run_v2_service.services[each.value].location
+  name     = google_cloud_run_v2_service.services[each.value].name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.task_invoker.email}"
 }
 
 locals {
   api_gateway_openapi = templatefile("${path.module}/api-gateway.yaml.tftpl", {
-    backend_url = google_cloud_run_v2_service.services["api"].uri
+    backend_url             = google_cloud_run_v2_service.services["api"].uri
+    programmatic_backend_url = google_cloud_run_v2_service.services["programmatic"].uri
   })
   api_gateway_config_id = "${local.name_prefix}-api-${substr(sha256(local.api_gateway_openapi), 0, 12)}"
 }

@@ -128,6 +128,7 @@ class OutboundBatch:
     jobs: tuple[OutboundJob, ...]
     traceparent: str | None = None
     tracestate: str | None = None
+    dispatch_lane: str = "api"
 
     @property
     def status(self) -> str:
@@ -191,6 +192,7 @@ class OutboundStore:
                     traceparent TEXT,
                     tracestate TEXT,
                     created_by_user_id TEXT,
+                    dispatch_lane TEXT NOT NULL DEFAULT 'api',
                     created_at TEXT NOT NULL,
                     UNIQUE (customer_id, idempotency_key)
                 )
@@ -203,6 +205,8 @@ class OutboundStore:
                 db.execute("ALTER TABLE outbound_batches ADD COLUMN tracestate TEXT")
             if "created_by_user_id" not in columns:
                 db.execute("ALTER TABLE outbound_batches ADD COLUMN created_by_user_id TEXT")
+            if "dispatch_lane" not in columns:
+                db.execute("ALTER TABLE outbound_batches ADD COLUMN dispatch_lane TEXT NOT NULL DEFAULT 'api'")
             db.execute(
                 """
                 CREATE TABLE IF NOT EXISTS outbound_jobs (
@@ -251,6 +255,7 @@ class OutboundStore:
             mode=row["mode"], scheduled_at=row["scheduled_at"], idempotency_key=row["idempotency_key"],
             created_at=row["created_at"], jobs=jobs,
             traceparent=row["traceparent"], tracestate=row["tracestate"],
+            dispatch_lane=row["dispatch_lane"],
         )
 
     @classmethod
@@ -274,17 +279,25 @@ class OutboundStore:
 
     def existing(
         self, customer_id: str, idempotency_key: str, request: OutboundRequest | None = None,
+        dispatch_lane: str = "api",
     ) -> OutboundBatch | None:
         with self._connection() as db:
-            return self._existing(db, customer_id, idempotency_key, request)
+            batch = self._existing(db, customer_id, idempotency_key, request)
+            if batch is not None and batch.dispatch_lane != dispatch_lane:
+                raise IdempotencyConflict("Idempotency key already belongs to another outbound API")
+            return batch
 
     def submit(self, request: OutboundRequest, idempotency_key: str,
-               created_by_user_id: str | None = None) -> OutboundBatch:
+               created_by_user_id: str | None = None, dispatch_lane: str = "api") -> OutboundBatch:
+        if dispatch_lane not in {"api", "programmatic"}:
+            raise ValueError("Invalid outbound dispatch lane")
         if not isinstance(idempotency_key, str) or not IDENTIFIER.fullmatch(idempotency_key):
             raise ValueError("Idempotency key must contain 1 to 128 identifier characters")
         with self._connection(write=True) as db:
             existing = self._existing(db, request.customer_id, idempotency_key, request)
             if existing is not None:
+                if existing.dispatch_lane != dispatch_lane:
+                    raise IdempotencyConflict("Idempotency key already belongs to another outbound API")
                 return existing
             created_at = _timestamp()
             scheduled_at = _timestamp(request.scheduled_at) if request.scheduled_at is not None else None
@@ -294,12 +307,12 @@ class OutboundStore:
                 """
                 INSERT INTO outbound_batches
                   (batch_id, customer_id, number_id, mode, scheduled_at, due_at,
-                   idempotency_key, request_json, created_at, traceparent, tracestate, created_by_user_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   idempotency_key, request_json, created_at, traceparent, tracestate, created_by_user_id, dispatch_lane)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (batch_id, request.customer_id, request.number_id, request.mode, scheduled_at,
                  scheduled_at or created_at, idempotency_key, request.serialized(), created_at,
-                 traceparent, tracestate, created_by_user_id),
+                 traceparent, tracestate, created_by_user_id, dispatch_lane),
             )
             db.executemany(
                 """
@@ -345,20 +358,23 @@ class OutboundStore:
             ).fetchone()
             return json.loads(row["request_json"]).get("agent_id") if row else None
 
-    def next_due(self, now: datetime | None = None, limit: int = 100) -> tuple[OutboundBatch, ...]:
+    def next_due(self, now: datetime | None = None, limit: int = 100,
+                 dispatch_lane: str = "api") -> tuple[OutboundBatch, ...]:
         if not 1 <= limit <= MAX_BATCH_SIZE:
             raise ValueError("Invalid due batch limit")
+        if dispatch_lane not in {"api", "programmatic"}:
+            raise ValueError("Invalid outbound dispatch lane")
         with self._connection() as db:
             return tuple(self._batch(db, row) for row in db.execute(
                 """
                 SELECT b.* FROM outbound_batches AS b
-                WHERE due_at <= ? AND EXISTS (
+                WHERE due_at <= ? AND dispatch_lane=? AND EXISTS (
                     SELECT 1 FROM outbound_jobs WHERE batch_id=b.batch_id AND status='pending'
                 )
                 ORDER BY CASE WHEN mode='queue' THEN 1 ELSE 0 END, due_at, created_at, batch_id
                 LIMIT ?
                 """,
-                (_timestamp(now), limit),
+                (_timestamp(now), dispatch_lane, limit),
             ))
 
     def claim_jobs(
@@ -445,26 +461,36 @@ class OutboundStore:
 
     def mark_uncertain(
         self, older_than_seconds: float = 60, now: datetime | None = None,
+        dispatch_lane: str | None = None,
     ) -> tuple[OutboundJob, ...]:
         if older_than_seconds < 0:
             raise ValueError("Claim age cannot be negative")
+        if dispatch_lane is not None and dispatch_lane not in {"api", "programmatic"}:
+            raise ValueError("Invalid outbound dispatch lane")
         current = _utc(now)
         cutoff = _timestamp(current - timedelta(seconds=older_than_seconds))
         with self._connection(write=True) as db:
             changed = db.execute(
                 """
                 UPDATE outbound_jobs SET status='uncertain', error='origination_claim_expired', updated_at=?
-                WHERE status='dispatching' AND claimed_at <= ? RETURNING job_id
+                WHERE status='dispatching' AND claimed_at <= ?
+                  AND (? IS NULL OR batch_id IN (
+                    SELECT batch_id FROM outbound_batches WHERE dispatch_lane=?
+                  )) RETURNING job_id
                 """,
-                (_timestamp(current), cutoff),
+                (_timestamp(current), cutoff, dispatch_lane, dispatch_lane),
             ).fetchall()
             return tuple(self._get_job(db, row["job_id"]) for row in changed)
 
-    def active_jobs(self) -> tuple[OutboundJob, ...]:
+    def active_jobs(self, dispatch_lane: str | None = None) -> tuple[OutboundJob, ...]:
+        if dispatch_lane is not None and dispatch_lane not in {"api", "programmatic"}:
+            raise ValueError("Invalid outbound dispatch lane")
         with self._connection() as db:
             return tuple(OutboundJob(**dict(row)) for row in db.execute(
                 self._job_select() + """
                 WHERE j.status IN ('dispatching','originated','ringing','answered','uncertain')
+                  AND (? IS NULL OR b.dispatch_lane=?)
                 ORDER BY j.claimed_at, j.job_id
                 """,
+                (dispatch_lane, dispatch_lane),
             ))

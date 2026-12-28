@@ -64,6 +64,18 @@ variable "service_name" {
   default     = ""
 }
 
+variable "programmatic_service_name" {
+  description = "Optional isolated Cloud Run service used only by the experimental programmatic outbound-call API."
+  type        = string
+  default     = ""
+}
+
+variable "programmatic_service_url" {
+  description = "Direct URL of the isolated programmatic Cloud Run service, persisted by deploy.sh after service creation."
+  type        = string
+  default     = ""
+}
+
 variable "media_service_name" {
   description = "Optional Cloud Run media service name. Defaults to chiefvoice-<environment>-media."
   type        = string

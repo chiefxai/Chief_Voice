@@ -64,6 +64,16 @@ request = urllib.request.Request(
 with urllib.request.urlopen(request) as response:
     batch = json.load(response)`;
 
+const programmaticOutboundExample = `curl -X POST "https://voice.elvoryx.in/programmatic/customers/WORKSPACE_ID/outbound" \\
+  -H "Authorization: Bearer YOUR_WORKSPACE_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -H "Idempotency-Key: YOUR_UNIQUE_REQUEST_ID" \\
+  -d '{
+    "number_id": "PHONE_NUMBER_ID",
+    "agent_id": "AGENT_ID",
+    "destinations": ["+919876543210"]
+  }'`;
+
 type DocumentationGuide = {
   id: string;
   title: string;
@@ -180,7 +190,8 @@ const adminGuides: DocumentationGuide[] = [
 
 const apiSections = [
   ['api-overview', 'API overview'], ['api-authentication', 'Authentication'], ['api-outbound', 'Outbound phone calls'],
-  ['api-direct', 'Direct WebSocket sessions'], ['api-tracking', 'Track a call'], ['api-errors', 'Errors and limits'],
+  ['api-programmatic-outbound', 'Queued outbound calls'], ['api-direct', 'Direct WebSocket sessions'],
+  ['api-tracking', 'Track a call'], ['api-errors', 'Errors and limits'],
 ];
 const documentationGroups = [
   { id: 'platform', title: 'Platform documentation', sections: [...workspaceGuides, ...adminGuides].map(({ id, title }) => [id, title]) },
@@ -336,6 +347,24 @@ export default function DocumentationPage() {
     }
   ]
 }`}</CodeBlock>
+        </section>
+
+        <section id="api-programmatic-outbound" className="api-doc-section api-doc-api-section">
+          <div className="api-doc-section-type">EXPERIMENTAL PROGRAMMATIC ENDPOINT</div>
+          <div className="api-doc-section-heading"><div><span className="api-doc-method">POST</span><code>/programmatic/customers/{'{workspace_id}'}/outbound</code></div><ChevronRight size={18} /></div>
+          <h2>Queue an outbound phone call</h2>
+          <p>This separate endpoint accepts a telephony call request and queues carrier dispatch in the background. It is intended for server-side API-key use and does not change the existing workspace outbound endpoint or direct WebSocket flow.</p>
+          <CodeBlock language="bash">{programmaticOutboundExample}</CodeBlock>
+          <div className="api-doc-table-wrap"><table><thead><tr><th>Field</th><th>Required</th><th>Description</th></tr></thead><tbody>
+            <tr><td><code>number_id</code></td><td>Yes</td><td>Workspace phone number enabled for outbound calling.</td></tr>
+            <tr><td><code>agent_id</code></td><td>Yes</td><td>Telephony agent configured to use the selected number.</td></tr>
+            <tr><td><code>destinations</code></td><td>Yes</td><td>One or more destination phone numbers in international format.</td></tr>
+            <tr><td><code>recording_mode</code></td><td>No</td><td><code>off</code>, <code>platform</code>, or <code>provider</code>, when supported.</td></tr>
+          </tbody></table></div>
+          <p>Always send a unique <code>Idempotency-Key</code>. The endpoint returns <code>202 Accepted</code> after the request is saved and queued. That means the request is accepted for processing; it does not mean the carrier has placed or connected the call yet.</p>
+          <h3>Check dispatch status</h3>
+          <CodeBlock language="http">{'GET /programmatic/customers/{workspace_id}/outbound/{batch_id}'}</CodeBlock>
+          <p className="api-doc-muted">The pilot service uses zero minimum instances to avoid an always-on instance charge. Its first request after idle can still cold-start, and the queue may add dispatch delay. Reusing the same idempotency key is safe when retrying an uncertain request.</p>
         </section>
 
         <section id="api-direct" className="api-doc-section api-doc-api-section">

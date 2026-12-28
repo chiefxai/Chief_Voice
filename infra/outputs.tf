@@ -3,6 +3,11 @@ output "api_service_url" {
   description = "Direct Cloud Run REST API URL. API Gateway and telephony callbacks use the generated gateway URL."
 }
 
+output "programmatic_service_url" {
+  value       = google_cloud_run_v2_service.services["programmatic"].uri
+  description = "Direct URL for the isolated experimental programmatic outbound-call service."
+}
+
 output "media_service_url" {
   value       = google_cloud_run_v2_service.services["media"].uri
   description = "Direct Cloud Run URL for media WebSocket clients."

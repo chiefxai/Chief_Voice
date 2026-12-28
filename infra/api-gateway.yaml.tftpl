@@ -17,3 +17,91 @@ paths:
       responses:
         "200":
           description: Backend health response.
+  /programmatic/customers/{customer_id}/outbound:
+    post:
+      operationId: queueProgrammaticOutboundCall
+      x-google-backend:
+        address: "${programmatic_backend_url}"
+        path_translation: APPEND_PATH_TO_ADDRESS
+        disable_auth: true
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          type: string
+        - name: Idempotency-Key
+          in: header
+          required: true
+          type: string
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            required: [number_id, agent_id, destinations]
+            properties:
+              number_id:
+                type: string
+              agent_id:
+                type: string
+              destinations:
+                type: array
+                items:
+                  type: string
+              recording_mode:
+                type: string
+      responses:
+        "202":
+          description: Call batch durably queued for asynchronous carrier dispatch.
+        "400":
+          description: Missing idempotency key or invalid request.
+        "401":
+          description: Workspace API key is missing or invalid.
+        "429":
+          description: Workspace or platform call-start limit reached.
+        "503":
+          description: Request was saved but task queueing failed; retry with the same idempotency key.
+  /programmatic/customers/{customer_id}/outbound/{batch_id}:
+    get:
+      operationId: getProgrammaticOutboundCallStatus
+      x-google-backend:
+        address: "${programmatic_backend_url}"
+        path_translation: APPEND_PATH_TO_ADDRESS
+        disable_auth: true
+      parameters:
+        - name: customer_id
+          in: path
+          required: true
+          type: string
+        - name: batch_id
+          in: path
+          required: true
+          type: string
+      responses:
+        "200":
+          description: Current call batch and job statuses.
+        "401":
+          description: Workspace API key is missing or invalid.
+        "404":
+          description: Batch unavailable in this workspace.
+  /programmatic-callbacks/vobiz/outbound/{job_id}/{event}:
+    post:
+      operationId: programmaticOutboundCarrierCallback
+      x-google-backend:
+        address: "${programmatic_backend_url}"
+        path_translation: APPEND_PATH_TO_ADDRESS
+        disable_auth: true
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          type: string
+        - name: event
+          in: path
+          required: true
+          type: string
+      responses:
+        "200":
+          description: Carrier callback processed.
+        "204":
+          description: Carrier callback acknowledged.

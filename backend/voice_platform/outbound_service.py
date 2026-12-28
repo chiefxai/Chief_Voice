@@ -68,10 +68,10 @@ class OutboundService:
         return bool(binding.number and binding.direction in ("outbound", "both") and provider and provider.outbound_factory
                     and (provider.can_originate is None or provider.can_originate(binding.account)))
 
-    async def restore(self) -> None:
+    async def restore(self, dispatch_lane: str = "api") -> None:
         store = self.state.outbound
-        await asyncio.to_thread(store.mark_uncertain, 0)
-        for job in await asyncio.to_thread(store.active_jobs):
+        await asyncio.to_thread(store.mark_uncertain, 60, None, dispatch_lane)
+        for job in await asyncio.to_thread(store.active_jobs, dispatch_lane):
             binding = self.binding(job.customer_id, job.number_id)
             record = None
             if job.provider_call_id:
@@ -84,15 +84,15 @@ class OutboundService:
                 )
 
     async def submit(self, request: OutboundRequest, idempotency_key: str,
-                     created_by_user_id: str | None = None):
+                     created_by_user_id: str | None = None, dispatch_lane: str = "api"):
         with span("voice.outbound.admission", {
             "voice.channel": "telephony", "voice.mode": request.mode,
             "voice.request_count": len(request.destinations),
         }):
-            return await self._submit(request, idempotency_key, created_by_user_id)
+            return await self._submit(request, idempotency_key, created_by_user_id, dispatch_lane)
 
     async def _submit(self, request: OutboundRequest, idempotency_key: str,
-                      created_by_user_id: str | None = None):
+                      created_by_user_id: str | None = None, dispatch_lane: str = "api"):
         self.dispatch_modes.require_enabled(request.mode)
         binding = self.binding(request.customer_id, request.number_id)
         if not self.capable(binding):
@@ -100,7 +100,9 @@ class OutboundService:
         route = binding.route(self.runtime)
         store = self.state.outbound
         async with self.state.admission_lock:
-            previous = await asyncio.to_thread(store.existing, request.customer_id, idempotency_key, request)
+            previous = await asyncio.to_thread(
+                store.existing, request.customer_id, idempotency_key, request, dispatch_lane,
+            )
             if previous is not None:
                 return previous
             if request.scheduled_at and request.scheduled_at <= datetime.now(timezone.utc):
@@ -111,7 +113,9 @@ class OutboundService:
                 )
                 if len(request.destinations) > rate_budget:
                     raise OutboundRateLimited(60)
-            batch = await asyncio.to_thread(store.submit, request, idempotency_key, created_by_user_id)
+            batch = await asyncio.to_thread(
+                store.submit, request, idempotency_key, created_by_user_id, dispatch_lane,
+            )
             if request.mode == "immediate":
                 blocked = await capacity_call(
                     self.state.capacity, "reserve_many", tuple(job.job_id for job in batch.jobs), route,
@@ -129,7 +133,7 @@ class OutboundService:
         try:
             while True:
                 try:
-                    batches = await asyncio.to_thread(self.state.outbound.next_due)
+                    batches = await asyncio.to_thread(self.state.outbound.next_due, None, 100, "api")
                     for batch in batches:
                         await self.dispatch(batch.batch_id)
                 except Exception:
@@ -174,7 +178,8 @@ class OutboundService:
                     attributes={"voice.mode": batch.mode, "voice.provider": binding.account.capacity.provider})
             if batch.mode != "queue":
                 due = datetime.fromisoformat(batch.scheduled_at or batch.created_at)
-                if (datetime.now(timezone.utc) - due).total_seconds() > EXACT_START_GRACE_SECONDS:
+                if (batch.dispatch_lane != "programmatic"
+                        and (datetime.now(timezone.utc) - due).total_seconds() > EXACT_START_GRACE_SECONDS):
                     await asyncio.to_thread(store.reject_batch, batch_id, "start_time_missed")
                     for job_id in pending:
                         await capacity_call(capacity, "release", job_id)
@@ -225,6 +230,16 @@ class OutboundService:
                 task = asyncio.create_task(self.originate(job, binding))
                 self.tasks.add(task)
                 task.add_done_callback(self._finished)
+
+    async def dispatch_for_task(self, batch_id: str) -> None:
+        """Wait until a task-backed batch has been durably attempted at the carrier."""
+        before = set(self.tasks)
+        await self.dispatch(batch_id)
+        started = tuple(self.tasks.difference(before))
+        if started:
+            results = await asyncio.gather(*started, return_exceptions=True)
+            if any(isinstance(result, BaseException) for result in results):
+                raise RuntimeError("Outbound provider attempt did not finish cleanly")
 
     def _finished(self, task: asyncio.Task) -> None:
         self.tasks.discard(task)

@@ -187,8 +187,8 @@ class Settings:
         ):
             raise ValueError("VOICE_PUBLIC_ORIGIN must be a bare HTTPS origin")
         service_role = os.getenv("VOICE_SERVICE_ROLE", "all").strip().lower()
-        if service_role not in {"all", "api", "media"}:
-            raise ValueError("VOICE_SERVICE_ROLE must be all, api, or media")
+        if service_role not in {"all", "api", "media", "programmatic"}:
+            raise ValueError("VOICE_SERVICE_ROLE must be all, api, media, or programmatic")
         media_origin = os.getenv("VOICE_MEDIA_ORIGIN", origin).rstrip("/")
         media_parsed = urlsplit(media_origin)
         if media_parsed.scheme != "https" or not media_parsed.hostname or media_parsed.username or media_parsed.password or (
@@ -385,7 +385,11 @@ async def lifespan(app: FastAPI):
     app.state.number_settings_lock = asyncio.Lock()
     app.state.postcall = postcall
     app.state.postcall_tasks = (
-        CloudTasksDispatcher.from_environment() if settings.service_role in {"all", "api"} else None
+        CloudTasksDispatcher.from_environment() if settings.service_role in {"all", "api", "programmatic"} else None
+    )
+    app.state.programmatic_outbound_tasks = (
+        CloudTasksDispatcher.from_environment("VOICE_OUTBOUND_TASKS")
+        if settings.service_role == "programmatic" else None
     )
     app.state.agents = agents
     app.state.platform_models = platform_models
@@ -414,13 +418,18 @@ async def lifespan(app: FastAPI):
         if settings.capacity_redis_url else CallCapacity(settings.max_calls, {settings.runtime_provider: settings.runtime_max_calls})
     )
     app.state.admission_lock = asyncio.Lock()
+    callback_origin = os.getenv("VOICE_OUTBOUND_CALLBACK_ORIGIN", settings.public_origin).rstrip("/")
     dispatcher = OutboundService(
-        app.state, settings.public_origin, settings.runtime_provider, settings.max_call_seconds,
+        app.state, callback_origin, settings.runtime_provider, settings.max_call_seconds,
         OutboundDispatchModeRegistry.standard(scheduled_enabled=settings.scheduled_outbound_enabled),
     )
     app.state.outbound_dispatcher = dispatcher
     if settings.service_role in {"all", "api"}:
-        await dispatcher.restore()
+        await dispatcher.restore("api")
+    elif settings.service_role == "programmatic":
+        if app.state.programmatic_outbound_tasks is None:
+            raise ValueError("Programmatic service requires outbound Cloud Tasks configuration")
+        await dispatcher.restore("programmatic")
     for record in await asyncio.to_thread(store.open_carrier_calls):
         binding = directory.numbers.get(record.number_id)
         if binding is None or binding.account.scope != record.provider:
@@ -525,7 +534,10 @@ async def refresh_directory(state) -> Directory:
 @app.middleware("http")
 async def refresh_shared_provider_directory(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/customers/") or path.startswith("/vobiz/"):
+    if (path.startswith("/customers/") or path.startswith("/vobiz/")
+            or path.startswith("/programmatic/")
+            or path.startswith("/programmatic-callbacks/")
+            or path.startswith("/internal/tasks/programmatic-outbound/")):
         await refresh_directory(request.app.state)
     return await call_next(request)
 
@@ -541,6 +553,31 @@ class DeploymentRoleMiddleware:
         scope_type = scope.get("type")
         path = scope.get("path", "")
         if self.role == "api" and scope_type == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if self.role == "api" and scope_type == "http" and (
+            path.startswith("/programmatic/")
+            or path.startswith("/programmatic-callbacks/")
+            or path.startswith("/internal/tasks/programmatic-outbound/")
+        ):
+            body = b"Not found"
+            await send({"type": "http.response.start", "status": 404,
+                        "headers": [(b"content-type", b"text/plain; charset=utf-8"),
+                                    (b"content-length", str(len(body)).encode())]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        if self.role == "programmatic" and scope_type == "http" and path not in {"/health", "/readyz"} and not (
+            path.startswith("/programmatic/customers/")
+            or path.startswith("/programmatic-callbacks/vobiz/outbound/")
+            or path.startswith("/internal/tasks/programmatic-outbound/")
+        ):
+            body = b"Not found"
+            await send({"type": "http.response.start", "status": 404,
+                        "headers": [(b"content-type", b"text/plain; charset=utf-8"),
+                                    (b"content-length", str(len(body)).encode())]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        if self.role == "programmatic" and scope_type == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return
         if self.role == "media":
@@ -1054,6 +1091,7 @@ async def hangup(request: Request, account_ref: str | None = None) -> Response:
 
 
 @app.post("/vobiz/outbound/{job_id}/{event}")
+@app.post("/programmatic-callbacks/vobiz/outbound/{job_id}/{event}")
 async def outbound_callback(request: Request, job_id: UUID, event: str) -> Response:
     if event not in {"ring", "answer", "hangup"}:
         raise HTTPException(404)
@@ -2447,6 +2485,25 @@ class OutboundBody(BaseModel):
     recording_mode: str | None = None
 
 
+class ProgrammaticOutboundBody(BaseModel):
+    number_id: str
+    agent_id: str = Field(min_length=1, max_length=100)
+    destinations: list[str] = Field(min_length=1, max_length=MAX_BATCH_SIZE)
+    recording_mode: str | None = None
+
+
+def require_programmatic_api_key(customer_id: str, request: Request) -> None:
+    """The experimental function accepts only workspace API keys, never browser or operator auth."""
+    if customer_id not in request.app.state.directory.customers:
+        raise HTTPException(404, "Workspace unavailable")
+    scheme, _, bearer = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not bearer.strip():
+        raise HTTPException(401, "Use a workspace API key")
+    if not request.app.state.workspace_access.api_key_valid(customer_id, bearer.strip()):
+        raise HTTPException(401, "Invalid workspace API key")
+    request.state.workspace_role = "admin"
+
+
 @app.post("/customers/{customer_id}/outbound")
 async def create_outbound(customer_id: str, body: OutboundBody, request: Request) -> Response:
     require_customer(customer_id, request)
@@ -2509,6 +2566,82 @@ async def get_outbound(customer_id: str, batch_id: UUID, request: Request,
     batch_data.pop("tracestate", None)
     return {**batch_data, "status": batch.status, "recording_mode": recording_mode, "jobs": jobs,
             "pagination": page_metadata(len(batch.jobs), limit, offset)}
+
+
+@app.post("/programmatic/customers/{customer_id}/outbound", status_code=202)
+async def create_programmatic_outbound(
+    customer_id: str, body: ProgrammaticOutboundBody, request: Request,
+) -> Response:
+    """Experimental programmatic-only call trigger; the durable task places the call asynchronously."""
+    require_programmatic_api_key(customer_id, request)
+    require_feature(request, "outbound")
+    idempotency_key = request.headers.get("Idempotency-Key", "").strip()
+    if not idempotency_key:
+        raise HTTPException(400, "Idempotency-Key header is required")
+    try:
+        if body.recording_mode == "provider":
+            binding = request.app.state.outbound_dispatcher.binding(customer_id, body.number_id)
+            provider = get_telephony_provider(binding.account.capacity.provider)
+            if not provider or not provider.provider_recording:
+                raise ValueError("This provider does not support provider recording")
+        agent = await asyncio.to_thread(request.app.state.agents.get, customer_id, body.agent_id)
+        if (not agent or agent.get("connection_type") != "telephony"
+                or agent.get("outbound_number_id") != body.number_id):
+            raise ValueError("Choose an agent configured for outbound calls from this phone number")
+        intent = OutboundRequest(
+            customer_id, body.number_id, tuple(body.destinations), "immediate", None,
+            body.recording_mode, body.agent_id,
+        )
+        batch = await request.app.state.outbound_dispatcher.submit(
+            intent, idempotency_key, None, "programmatic",
+        )
+    except IdempotencyConflict as exc:
+        raise HTTPException(409, "Idempotency key already used for a different request") from exc
+    except OutboundRateLimited as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
+    except LookupError as exc:
+        raise HTTPException(404, "Workspace phone number unavailable") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if batch.status != "rejected":
+        try:
+            await asyncio.to_thread(request.app.state.programmatic_outbound_tasks.enqueue_outbound, batch.batch_id)
+        except Exception as exc:
+            # The batch is durable. Repeating the request with the same key safely re-enqueues its deterministic task.
+            log_event("programmatic_outbound_enqueue_failed")
+            raise HTTPException(503, "Call request was saved but could not be queued; retry with the same Idempotency-Key") from exc
+    data = asdict(batch)
+    data.pop("traceparent", None)
+    data.pop("tracestate", None)
+    data["jobs"] = [asdict(job) for job in batch.jobs[:MAX_PAGE_LIMIT]]
+    data["status"] = "queued" if batch.status != "rejected" else batch.status
+    data["dispatch"] = "programmatic"
+    return JSONResponse({**data, "pagination": page_metadata(len(batch.jobs), MAX_PAGE_LIMIT, 0)},
+                        status_code=409 if batch.status == "rejected" else 202)
+
+
+@app.get("/programmatic/customers/{customer_id}/outbound/{batch_id}")
+async def get_programmatic_outbound(customer_id: str, batch_id: UUID, request: Request) -> dict:
+    require_programmatic_api_key(customer_id, request)
+    require_feature(request, "outbound")
+    batch = await asyncio.to_thread(request.app.state.outbound.get_batch, str(batch_id))
+    if batch is None or batch.customer_id != customer_id or batch.dispatch_lane != "programmatic":
+        raise HTTPException(404)
+    return {"batch_id": batch.batch_id, "workspace_id": customer_id,
+            "status": batch.status, "jobs": [asdict(job) for job in batch.jobs]}
+
+
+@app.post("/internal/tasks/programmatic-outbound/{batch_id}")
+async def dispatch_programmatic_outbound_task(batch_id: UUID, request: Request) -> dict:
+    tasks: CloudTasksDispatcher | None = getattr(request.app.state, "programmatic_outbound_tasks", None)
+    if tasks is None or not tasks.verify_token(request.headers.get("authorization")):
+        raise HTTPException(401, "Task authentication required")
+    batch = await asyncio.to_thread(request.app.state.outbound.get_batch, str(batch_id))
+    if batch is None or batch.dispatch_lane != "programmatic":
+        # A deleted/stale task must not be retried forever.
+        return {"status": "missing"}
+    await request.app.state.outbound_dispatcher.dispatch_for_task(str(batch_id))
+    return {"batch_id": str(batch_id), "status": "dispatched"}
 
 
 @app.post("/customers/{customer_id}/outbound/jobs/{job_id}/hangup")
