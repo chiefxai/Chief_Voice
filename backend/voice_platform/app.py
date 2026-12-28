@@ -2269,6 +2269,24 @@ async def get_workspace_settings(customer_id: str, request: Request) -> dict:
             "default_test_mode": default_test_mode, "api_keys": api_keys}
 
 
+@app.get("/customers/{customer_id}/subscription-plan")
+async def get_workspace_subscription_plan(customer_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    state = request.app.state
+    plan = await asyncio.to_thread(state.platform_call_capacity.workspace_plan, customer_id)
+    route = state.directory.direct_route(customer_id, "web", state.settings.runtime_provider)
+    snapshot = await capacity_call(state.capacity, "status", route)
+    customer_scope = snapshot["scopes"]["customer"]
+    return {"plan_id": plan["plan_id"], "label": plan["label"],
+            "assignment_source": plan["assignment_source"],
+            "concurrent_calls": plan["concurrent_calls"],
+            "call_starts_per_minute": plan["call_starts_per_minute"],
+            "open_calls": customer_scope["used"],
+            "available_calls": max(0, customer_scope["limit"] - customer_scope["used"]),
+            "call_starts_this_minute": await asyncio.to_thread(
+                state.platform_call_capacity.call_starts_in_window, customer_id)}
+
+
 @app.put("/customers/{customer_id}/settings/recording")
 async def update_workspace_recording_setting(customer_id: str, body: WorkspaceRecordingSettingBody,
                                              request: Request) -> dict:

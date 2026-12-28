@@ -124,6 +124,11 @@ export type PlatformCallCapacityWorkspace = { workspace_id: string; label: strin
   assignment_source: 'default' | 'manual' | 'subscription'; open_calls: number; available_calls: number };
 export type PlatformCallCapacity = { default_plan_id: string; plans: PlatformCallCapacityPlan[];
   workspaces: PlatformCallCapacityWorkspace[]; service_ceilings: { platform_calls: number; runtime_calls: number } };
+export type WorkspaceSubscriptionPlan = { plan_id: string; label: string;
+  assignment_source: 'default' | 'manual' | 'subscription'; concurrent_calls: number;
+  call_starts_per_minute: number; open_calls: number; available_calls: number; call_starts_this_minute: number };
+export const getWorkspaceSubscriptionPlan = async () =>
+  (await api.get<WorkspaceSubscriptionPlan>(`${customerPath}/subscription-plan`)).data;
 const callCapacityPath = '/platform-admin/call-capacity';
 export const getPlatformCallCapacity = async () =>
   (await api.get<PlatformCallCapacity>(callCapacityPath)).data;

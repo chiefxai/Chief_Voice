@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, FormControlLabel, IconButton, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
-import { Check, Copy, KeyRound, Trash2 } from 'lucide-react';
-import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, revokeWorkspaceApiKey, setPlatformRecordingDefault, setRecordingNoticeEnabled, setWorkspaceDefaultTestMode, WorkspaceTestMode } from './api';
+import { Alert, Button, FormControlLabel, IconButton, LinearProgress, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Check, Copy, Gauge, KeyRound, Layers3, Trash2 } from 'lucide-react';
+import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, getWorkspaceSubscriptionPlan, revokeWorkspaceApiKey, setPlatformRecordingDefault, setRecordingNoticeEnabled, setWorkspaceDefaultTestMode, WorkspaceTestMode } from './api';
 import { LoadingState } from './LoadingState';
 
 export default function SettingsPage({ workspaceId, canManage }: { workspaceId: string; canManage: boolean }) {
@@ -12,6 +12,7 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
   const [copied, setCopied] = useState(false);
   const queryKey = ['workspace-settings', workspaceId];
   const settings = useQuery({ queryKey, queryFn: () => getWorkspaceSettings(workspaceId) });
+  const plan = useQuery({ queryKey: ['workspace-subscription-plan', workspaceId], queryFn: getWorkspaceSubscriptionPlan });
   const saveRecording = useMutation({
     mutationFn: (enabled: boolean) => setPlatformRecordingDefault(enabled, workspaceId),
     onSuccess: () => {
@@ -44,6 +45,27 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
     {settings.isPending ? <LoadingState label="Loading workspace settings…" variant="section" />
       : settings.isError ? <Alert severity="error">Could not load settings. {errorMessage(settings.error)}</Alert>
         : <Stack spacing={1.5}>
+          <Paper className="panel settings-card settings-subscription-card" elevation={0}>
+            <div className="settings-card-heading"><div className="settings-card-icon"><Layers3 size={19} /></div>
+              <div><Typography variant="h6">Subscription plan</Typography>
+                <Typography variant="body2" color="text.secondary">Your workspace call allowance.</Typography></div>
+            </div>
+            {plan.isPending ? <LoadingState label="Loading plan…" variant="inline" /> : plan.isError
+              ? <Alert severity="warning">Plan details are temporarily unavailable.</Alert>
+              : <>
+                <div className="settings-plan-summary"><strong>{plan.data.label}</strong>
+                  <span>{plan.data.assignment_source === 'subscription' ? 'Subscription entitlement'
+                    : plan.data.assignment_source === 'manual' ? 'Admin assigned' : 'Default workspace plan'}</span></div>
+                <div className="settings-plan-limits">
+                  <div><span><Gauge size={15} /> Concurrent calls</span><strong>{plan.data.open_calls} / {plan.data.concurrent_calls}</strong>
+                    <LinearProgress variant="determinate" value={plan.data.concurrent_calls > 0
+                      ? Math.min(100, plan.data.open_calls / plan.data.concurrent_calls * 100) : 0} /></div>
+                  <div><span><Gauge size={15} /> Call starts this minute</span><strong>{plan.data.call_starts_this_minute} / {plan.data.call_starts_per_minute}</strong>
+                    <LinearProgress variant="determinate" value={Math.min(100,
+                      plan.data.call_starts_this_minute / plan.data.call_starts_per_minute * 100)} /></div>
+                </div>
+              </>}
+          </Paper>
           <Paper className="panel settings-card" elevation={0}>
             <div className="settings-card-heading"><div className="settings-card-icon"><KeyRound size={19} /></div>
               <div><Typography variant="h6">API keys</Typography>

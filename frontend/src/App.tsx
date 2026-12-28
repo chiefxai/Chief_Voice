@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import {
   api, AgentProfile, Call, customer, customerPath, deleteWorkspace, errorMessage, getAgents, getCall, getCalls, getCallsPage, getCapacity, getWorkspaces, type PageInfo,
-  getFeatureFlags, getRecording, getWorkspaceCredits, Outbound, Route, WorkspaceCredits,
+  getFeatureFlags, getRecording, getWorkspaceCredits, getWorkspaceSubscriptionPlan, Outbound, Route, WorkspaceCredits,
+  WorkspaceSubscriptionPlan,
 } from './api';
 import { useLiveCalls } from './useLiveCalls';
 import PhoneNumbersPage from './PhoneNumbersPage';
@@ -325,7 +326,10 @@ function DurationChart({ calls, loading = false }: { calls: Call[]; loading?: bo
       : 'No completed calls to display'}>
       <div className="chart-grid" aria-hidden="true"><i /><i /><i /></div>
       {samples.length ? <div className="chart-bars" aria-hidden="true">{samples.map(c =>
-        <span key={c.session_id} title={duration(c.duration_seconds)} style={{ height: Math.max(3, (c.duration_seconds || 0) / max * 100) + '%' }} />)}</div>
+        <Tooltip key={c.session_id} title={`${c.provider || c.channel} · ${duration(c.duration_seconds)} · ${c.answered_observed_at ? new Date(c.answered_observed_at).toLocaleString() : 'Start time unavailable'}`} arrow>
+          <span tabIndex={0} aria-label={`${c.provider || c.channel} call, ${duration(c.duration_seconds)}`}
+            style={{ height: Math.max(3, (c.duration_seconds || 0) / max * 100) + '%' }} />
+        </Tooltip>)}</div>
         : <span className="chart-empty">No completed calls to display</span>}
     </div>}
     {!loading && samples.length > 0 && <div className="chart-axis"><span>Oldest</span><span>Latest</span></div>}
@@ -513,12 +517,43 @@ function OverviewLine({ calls }: { calls: Call[] }) {
       : 'No timestamped calls to chart'}>
       {[14, 57, 100].map(y => <line key={y} className="overview-line-grid" x1="20" x2="308" y1={y} y2={y} />)}
       {points.length > 1 && <polyline className="overview-line-path" points={points.map(point => `${point.x},${point.y}`).join(' ')} />}
-      {points.map((point, index) => <circle key={index} className="overview-line-point" cx={point.x} cy={point.y} r="3.5">
-        <title>{days[index].date.toLocaleDateString()}: {days[index].count} calls</title>
-      </circle>)}
+      {points.map((point, index) => <Tooltip key={index} title={`${days[index].date.toLocaleDateString()}: ${days[index].count} calls`} arrow>
+        <circle className="overview-line-point" cx={point.x} cy={point.y} r="4" tabIndex={0}
+          aria-label={`${days[index].date.toLocaleDateString()}: ${days[index].count} calls`} />
+      </Tooltip>)}
       {days.length > 0 && <>
         <text className="overview-line-label" x="20" y="120" textAnchor="start">{days[0].date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</text>
         <text className="overview-line-label" x="308" y="120" textAnchor="end">{days[6].date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</text>
+      </>}
+    </svg>
+  </Paper>;
+}
+function OverviewScatter({ calls }: { calls: Call[] }) {
+  const samples = calls.filter(call => call.duration_seconds != null && call.answered_observed_at)
+    .slice(0, 24).reverse();
+  const times = samples.map(call => Date.parse(call.answered_observed_at!));
+  const durations = samples.map(call => call.duration_seconds || 0);
+  const minTime = times.length ? Math.min(...times) : 0;
+  const maxTime = Math.max(...times, minTime + 1);
+  const maxDuration = Math.max(1, ...durations);
+  return <Paper className="panel overview-chart-card overview-scatter-card" elevation={0}>
+    <div className="overview-widget-heading"><div><div className="eyebrow">Call performance</div><h3>Duration by start time</h3></div>
+      <span className="overview-chart-caption">Recent calls</span></div>
+    <svg className="overview-scatter-chart" viewBox="0 0 340 126" role="img"
+      aria-label="Recent call duration by start time; hover or focus a point for call details">
+      {[14, 57, 100].map(y => <line key={y} className="overview-line-grid" x1="20" x2="308" y1={y} y2={y} />)}
+      {samples.map((call, index) => {
+        const x = 20 + (times[index] - minTime) / (maxTime - minTime) * 288;
+        const y = 100 - durations[index] / maxDuration * 86;
+        const label = `${call.provider || call.channel} · ${duration(call.duration_seconds)} · ${new Date(call.answered_observed_at!).toLocaleString()}`;
+        return <Tooltip key={call.session_id} title={label} arrow>
+          <circle className={`overview-scatter-point ${call.direction}`} cx={x} cy={y} r="4.2" tabIndex={0} aria-label={label} />
+        </Tooltip>;
+      })}
+      {!samples.length && <text className="overview-scatter-empty" x="164" y="66" textAnchor="middle">No completed calls to chart</text>}
+      {samples.length > 0 && <>
+        <text className="overview-line-label" x="20" y="120" textAnchor="start">Earlier</text>
+        <text className="overview-line-label" x="308" y="120" textAnchor="end">Later</text>
       </>}
     </svg>
   </Paper>;
@@ -528,14 +563,42 @@ function OverviewStackedBar({ total, segments }: { total: number; segments: Over
     <div className="overview-widget-heading"><div><div className="eyebrow">Latest {total} sessions</div><h3>Call outcomes</h3></div>
       <span className="overview-widget-total">{total}</span></div>
     <div className="overview-stacked-bar" role="img" aria-label={`Call outcomes: ${segments.map(segment => `${segment.label} ${segment.count}`).join(', ')}`}>
-      {segments.map(segment => segment.count > 0 && total > 0 ? <span key={segment.label} className={segment.tone}
-        style={{ width: `${segment.count / total * 100}%` }} title={`${segment.label}: ${segment.count}`} /> : null)}
+      {segments.map(segment => segment.count > 0 && total > 0 ? <Tooltip key={segment.label} title={`${segment.label}: ${segment.count} calls (${Math.round(segment.count / total * 100)}%)`} arrow>
+        <span className={segment.tone} tabIndex={0} style={{ width: `${segment.count / total * 100}%` }} />
+      </Tooltip> : null)}
     </div>
     <div className="overview-stacked-legend">
       {segments.map(segment => <div className="overview-legend-row" key={segment.label}>
         <span className={`overview-legend-dot ${segment.tone}`} /><span>{segment.label}</span><strong>{segment.count}</strong>
       </div>)}
     </div>
+  </Paper>;
+}
+function OverviewPlanCard({ plan, loading, onOpenSettings }: {
+  plan?: WorkspaceSubscriptionPlan; loading: boolean; onOpenSettings: () => void;
+}) {
+  const concurrencyPercent = plan?.concurrent_calls
+    ? Math.min(100, plan.open_calls / plan.concurrent_calls * 100) : 0;
+  const ratePercent = plan?.call_starts_per_minute
+    ? Math.min(100, plan.call_starts_this_minute / plan.call_starts_per_minute * 100) : 0;
+  return <Paper className="panel overview-plan-card" elevation={0}>
+    <div className="overview-widget-heading"><div><div className="eyebrow">Workspace plan</div><h3>Subscription & call limits</h3></div>
+      <Button size="small" onClick={onOpenSettings}>Plan details <ChevronRight size={15} /></Button></div>
+    {loading ? <div className="overview-plan-skeleton"><Skeleton width="32%" /><Skeleton variant="rounded" height={55} /></div>
+      : plan ? <>
+        <div className="overview-plan-title"><strong>{plan.label}</strong><span>{plan.assignment_source === 'subscription' ? 'Subscription entitlement'
+          : plan.assignment_source === 'manual' ? 'Assigned by your provider' : 'Default workspace plan'}</span></div>
+        <div className="overview-plan-limits">
+          <Tooltip title={`${plan.open_calls} active calls out of ${plan.concurrent_calls} concurrent calls allowed`} arrow>
+            <div tabIndex={0}><div><span>Concurrent calls</span><strong>{plan.open_calls} / {plan.concurrent_calls}</strong></div>
+              <LinearProgress variant="determinate" value={concurrencyPercent} /></div>
+          </Tooltip>
+          <Tooltip title={`${plan.call_starts_this_minute} new call starts in the rolling 60-second window; plan allows ${plan.call_starts_per_minute}`} arrow>
+            <div tabIndex={0}><div><span>Call starts / minute</span><strong>{plan.call_starts_this_minute} / {plan.call_starts_per_minute}</strong></div>
+              <LinearProgress variant="determinate" value={ratePercent} /></div>
+          </Tooltip>
+        </div>
+      </> : <Typography variant="body2" color="text.secondary">Plan details are unavailable.</Typography>}
   </Paper>;
 }
 function OverviewBillingCard({ credits, loading, visible, onOpenUsage }: {
@@ -596,9 +659,9 @@ function OverviewBillingCard({ credits, loading, visible, onOpenUsage }: {
       </> : <div className="overview-billing-unavailable">Billing information is unavailable right now.</div>}
   </Paper>;
 }
-function Overview({ calls, routes, connected, recording, runtimeEnabled, navigate, select, credits, showBilling, billingLoading = false, loading = false }: {
+function Overview({ calls, routes, connected, recording, runtimeEnabled, navigate, select, credits, showBilling, plan, planLoading, billingLoading = false, loading = false }: {
   calls: Call[]; routes: Route[]; connected: boolean; recording?: string; runtimeEnabled: boolean; loading?: boolean;
-  credits?: WorkspaceCredits; showBilling: boolean; billingLoading?: boolean;
+  credits?: WorkspaceCredits; showBilling: boolean; plan?: WorkspaceSubscriptionPlan; planLoading: boolean; billingLoading?: boolean;
   navigate: (p: Destination) => void; select: (c: Call) => void;
 }) {
   const finished = calls.filter(c => c.duration_seconds != null);
@@ -652,13 +715,15 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
         <div className="metric-top">{label}</div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></>}</Paper>)}</section>
     <OverviewBillingCard credits={credits} loading={billingLoading} visible={showBilling}
       onOpenUsage={() => navigate('Usage')} />
+    <OverviewPlanCard plan={plan} loading={planLoading} onOpenSettings={() => navigate('Settings')} />
     <section className="overview-widgets" aria-label="Call analytics">
-      {loading ? [0, 1, 2].map(index => <Paper className="panel overview-chart-card overview-loading-chart" key={index} elevation={0}>
+      {loading ? [0, 1, 2, 3].map(index => <Paper className="panel overview-chart-card overview-loading-chart" key={index} elevation={0}>
         <Skeleton width="35%" /><Skeleton width="48%" height={27} /><Skeleton variant="rounded" height={124} />
       </Paper>) : <>
         <OverviewDonut total={calls.length} segments={directions} />
         <OverviewLine calls={calls} />
         <OverviewStackedBar total={calls.length} segments={outcomes} />
+        <OverviewScatter calls={calls} />
       </>}
     </section>
     <div className="overview-grid"><Paper className="panel table-panel" elevation={0}>
@@ -857,7 +922,8 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
     <Button onClick={close}>Close</Button></div>
     <div className="detail-grid">{[
       ['Status', <Status value={call.outcome || call.state} />], ['Channel', call.channel],
-      ['Call duration', duration(call.duration_seconds)], ['Billable duration', duration(call.bill_duration_seconds)],
+      ['Call duration', duration(call.duration_seconds)],
+      ...(call.channel === 'telephony' ? [['Telephony billable duration', duration(call.platform_billable_seconds ?? call.bill_duration_seconds)] as [string, string]] : []),
       ['Recording', call.recording.mode + ' · ' + call.recording.status],
     ].map(([label, value], i) => <div key={i}><small>{label}</small><strong>{value}</strong></div>)}</div>
     <Divider sx={{ my: 2 }} />
@@ -980,6 +1046,9 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     enabled: ['overview', 'phone_numbers', 'agents', 'websocket', 'inbound', 'outbound'].some(featureEnabled) });
   const workspaceCredits = useQuery({ queryKey: ['workspace-credits'], queryFn: getWorkspaceCredits,
     enabled: page === 'Overview' && featureEnabled('usage') });
+  const workspacePlan = useQuery({ queryKey: ['workspace-subscription-plan', customer],
+    queryFn: getWorkspaceSubscriptionPlan, refetchInterval: 15000,
+    enabled: page === 'Overview' || page === 'Settings' });
   const recording = useQuery({ queryKey: ['recording'], queryFn: getRecording,
     enabled: ['phone_numbers', 'agents'].some(featureEnabled) });
   useEffect(() => {
@@ -1060,7 +1129,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     ].map(group => ({ ...group, items: group.items.filter(item => !featureForPage[item.name] || featureEnabled(featureForPage[item.name]!)) }))
       .filter(group => group.items.length > 0).map(group => <div className="nav-group" key={group.title}><div className="nav-title">{group.title}</div>
       {group.items.map(({ name, icon: Icon }) => <button className={'nav-item ' + (page === name ? 'active' : '')} key={name} title={name} aria-label={name} aria-current={page === name ? 'page' : undefined} onClick={() => navigate(name)}>
-        <Icon size={19} strokeWidth={1.8} /><span>{name}</span></button>)}</div>)}</nav>
+        <Icon size={19} strokeWidth={name === 'MCP servers' ? 16 : 1.8} /><span>{name}</span></button>)}</div>)}</nav>
     <div className="sidebar-footer">
       <button type="button" className="sidebar-profile" aria-label="Open profile menu"
         aria-haspopup="menu" aria-expanded={!!profileMenuAnchor}
@@ -1131,6 +1200,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       {page === 'Overview' && <Overview calls={calls.data || []} routes={capacity.data?.routes || []} connected={connected}
         recording={recording.data?.mode} runtimeEnabled={capacity.data?.live_runtime?.enabled ?? true}
         credits={workspaceCredits.data} showBilling={featureEnabled('usage')}
+        plan={workspacePlan.data} planLoading={workspacePlan.isPending}
         billingLoading={workspaceCredits.isPending && featureEnabled('usage')}
         navigate={navigate} select={select} loading={calls.isPending || capacity.isPending || recording.isPending} />}
       {page === 'Call history' && (

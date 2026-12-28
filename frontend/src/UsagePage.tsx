@@ -177,7 +177,7 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
             { id: 'channel', label: 'Channel', width: 130, minWidth: 90 },
             { id: 'started', label: 'Started', width: 160, minWidth: 125 },
             { id: 'call-duration', label: 'Call duration', width: 120, minWidth: 85 },
-            { id: 'billable-duration', label: 'Billable duration', width: 140, minWidth: 100 },
+            { id: 'billable-duration', label: 'Telephony billable duration', width: 190, minWidth: 150 },
             { id: 'telephony-cost', label: 'Est. telephony cost', width: 145, minWidth: 110 },
             { id: 'ai-cost', label: 'AI stage cost', width: 110, minWidth: 90 },
             { id: 'ai-customer-price', label: 'AI customer price', width: 135, minWidth: 105 },
@@ -191,9 +191,8 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
             <td>{startedAt(call.answered_observed_at)}</td>
             <td>{duration(call.duration_seconds ?? (call.observed_media_span_ms == null
               ? null : Math.round(call.observed_media_span_ms / 1000)))}</td>
-            <td>{duration(call.channel === 'telephony'
-              ? (call.carrier_chargeable === false ? null : call.platform_billable_seconds ?? call.bill_duration_seconds)
-              : (call.bill_duration_seconds ?? (call.observed_media_span_ms == null ? null : Math.round(call.observed_media_span_ms / 1000))))}</td>
+            <td>{duration(call.channel === 'telephony' && call.carrier_chargeable !== false
+              ? (call.platform_billable_seconds ?? call.bill_duration_seconds) : null)}</td>
             <td>{call.channel === 'telephony' && call.carrier_chargeable === false
               ? <span title="This carrier account is customer-owned. ChiefVoice credits only cover agent usage.">Not charged</span>
               : costLabel(cost)}</td>

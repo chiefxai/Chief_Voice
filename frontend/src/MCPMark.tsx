@@ -4,7 +4,7 @@ import type { LucideProps } from 'lucide-react';
 // Model Context Protocol mark paths from the official docs favicon.svg:
 // https://github.com/modelcontextprotocol/docs/blob/main/favicon.svg
 const MCPMark = forwardRef<SVGSVGElement, LucideProps>(function MCPMark(
-  { size = 24, color = 'currentColor', strokeWidth = 12, ...props }, ref,
+  { size = 24, color = 'currentColor', strokeWidth = 16, ...props }, ref,
 ) {
   return <svg ref={ref} width={size} height={size} viewBox="0 0 180 180" fill="none"
     xmlns="http://www.w3.org/2000/svg" aria-hidden="true" {...props}>

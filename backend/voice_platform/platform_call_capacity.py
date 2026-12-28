@@ -116,6 +116,18 @@ class PlatformCallCapacityStore:
             raise LookupError("Workspace call-capacity plan unavailable")
         return int(row[0])
 
+    def workspace_plan(self, workspace_id: str) -> dict:
+        with closing(self._connection()) as db:
+            row = db.execute("""SELECT p.plan_id, p.label, p.concurrent_calls, p.call_starts_per_minute,
+                    COALESCE(w.assignment_source, 'default') AS assignment_source
+                FROM platform_call_capacity_plans p
+                JOIN platform_call_capacity_meta m ON m.singleton = 1
+                LEFT JOIN workspace_call_capacity_plans w ON w.workspace_id = ?
+                WHERE p.plan_id = COALESCE(w.plan_id, m.default_plan_id)""", (workspace_id,)).fetchone()
+        if row is None:
+            raise LookupError("Workspace call-capacity plan unavailable")
+        return dict(row)
+
     def consume_call_starts(self, workspace_id: str, requested: int = 1) -> tuple[bool, int]:
         """Atomically apply a shared-database rolling 60-second call-start limit."""
         if requested < 1:
