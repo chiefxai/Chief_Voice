@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { BookOpen, ChevronRight, Code2, ExternalLink } from 'lucide-react';
 
 const outboundExample = `curl -X POST "https://voice.elvoryx.in/customers/WORKSPACE_ID/outbound" \\
@@ -20,53 +21,7 @@ const directExample = `curl -X POST "https://voice.elvoryx.in/customers/WORKSPAC
     "agent_id": "AGENT_ID"
   }'`;
 
-const sections = [
-  ['overview', 'Overview'], ['authentication', 'Authentication'], ['outbound', 'Outbound phone calls'],
-  ['direct', 'Direct WebSocket sessions'], ['tracking', 'Track a call'], ['errors', 'Errors and limits'],
-];
-
-function CodeBlock({ children }: { children: string }) {
-  return <pre className="api-doc-code"><code>{children}</code></pre>;
-}
-
-export default function DocumentationPage() {
-  return <div className="api-docs-shell">
-    <header className="api-docs-topbar">
-      <a className="api-docs-brand" href="/" aria-label="ChiefVoice workspace">
-        <img src="/chiefvoice-logo.png" alt="" /><span><strong>ChiefVoice</strong><small>API documentation</small></span>
-      </a>
-      <a className="api-docs-back-link" href="/">Open workspace <ExternalLink size={15} /></a>
-    </header>
-    <div className="api-docs-layout">
-      <aside className="api-docs-sidebar" aria-label="Documentation navigation">
-        <div className="api-docs-sidebar-label"><BookOpen size={16} /> API guide</div>
-        <nav>{sections.map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}</nav>
-      </aside>
-      <main className="api-docs-content">
-        <div className="api-docs-eyebrow"><Code2 size={15} /> DEVELOPER DOCUMENTATION</div>
-        <h1>Make voice calls with the ChiefVoice API</h1>
-        <p className="api-docs-lead">Use a workspace API key to start outbound phone calls or create a direct browser and mobile voice session.</p>
-
-        <section id="overview" className="api-doc-section">
-          <h2>Overview</h2>
-          <p>Call endpoints are scoped to a workspace. Use that workspace’s ID in the URL and a workspace API key in the Authorization header. Keep API keys on your server; do not put them in browser or mobile client code.</p>
-          <div className="api-doc-callout"><strong>Base URL</strong><code>https://voice.elvoryx.in</code></div>
-        </section>
-
-        <section id="authentication" className="api-doc-section">
-          <h2>Authentication</h2>
-          <p>Create a key in your workspace’s <strong>Settings → API keys</strong>. The key is shown once when created. Send it as a bearer token on each API request.</p>
-          <CodeBlock>{'Authorization: Bearer YOUR_WORKSPACE_API_KEY'}</CodeBlock>
-          <p className="api-doc-muted">A key only grants access to its workspace. Revoke it from Settings if it is exposed or no longer needed.</p>
-        </section>
-
-        <section id="outbound" className="api-doc-section">
-          <div className="api-doc-section-heading"><div><span className="api-doc-method">POST</span><code>/customers/{'{workspace_id}'}/outbound</code></div><ChevronRight size={18} /></div>
-          <h2>Start an outbound phone call</h2>
-          <p>Pass one destination to place one call. The same endpoint accepts multiple destinations for a batch.</p>
-          <CodeBlock>{outboundExample}</CodeBlock>
-          <h3>JavaScript example</h3>
-          <CodeBlock>{`const response = await fetch(
+const outboundJavascriptExample = `const response = await fetch(
   "https://voice.elvoryx.in/customers/WORKSPACE_ID/outbound",
   {
     method: "POST",
@@ -83,9 +38,9 @@ export default function DocumentationPage() {
     }),
   },
 );
-const batch = await response.json();`}</CodeBlock>
-          <h3>Python example</h3>
-          <CodeBlock>{`import json
+const batch = await response.json();`;
+
+const outboundPythonExample = `import json
 import os
 import urllib.request
 import uuid
@@ -106,7 +61,86 @@ request = urllib.request.Request(
     method="POST",
 )
 with urllib.request.urlopen(request) as response:
-    batch = json.load(response)`}</CodeBlock>
+    batch = json.load(response)`;
+
+const sections = [
+  ['overview', 'Overview'], ['authentication', 'Authentication'], ['outbound', 'Outbound phone calls'],
+  ['direct', 'Direct WebSocket sessions'], ['tracking', 'Track a call'], ['errors', 'Errors and limits'],
+];
+
+function CodeBlock({ children, language = 'text' }: { children: string; language?: string }) {
+  return <div className="api-doc-code-window">
+    <div className="api-doc-code-titlebar" aria-hidden="true"><span /><span /><span /><small>{language}</small></div>
+    <pre className="api-doc-code"><code>{children}</code></pre>
+  </div>;
+}
+
+function CodeExampleSwitcher({ examples }: { examples: { label: string; language: string; code: string }[] }) {
+  const [active, setActive] = useState(examples[0].label);
+  const selected = examples.find(example => example.label === active) || examples[0];
+  return <div className="api-doc-example-switcher">
+    <div className="api-doc-example-tabs" role="tablist" aria-label="Choose code example language">
+      {examples.map(example => <button key={example.label} type="button" role="tab"
+        aria-selected={selected.label === example.label} onClick={() => setActive(example.label)}>{example.label}</button>)}
+    </div>
+    <CodeBlock language={selected.language}>{selected.code}</CodeBlock>
+  </div>;
+}
+
+export default function DocumentationPage() {
+  const [activeSection, setActiveSection] = useState('overview');
+  useEffect(() => {
+    const observer = new IntersectionObserver(entries => {
+      const visible = entries.filter(entry => entry.isIntersecting)
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (visible[0]) setActiveSection(visible[0].target.id);
+    }, { rootMargin: '-96px 0px -70% 0px', threshold: 0 });
+    sections.forEach(([id]) => {
+      const section = document.getElementById(id);
+      if (section) observer.observe(section);
+    });
+    return () => observer.disconnect();
+  }, []);
+  return <div className="api-docs-shell">
+    <header className="api-docs-topbar">
+      <a className="api-docs-brand" href="/" aria-label="ChiefVoice workspace">
+        <img src="/chiefvoice-logo.png" alt="" /><span><strong>ChiefVoice</strong><small>API documentation</small></span>
+      </a>
+      <a className="api-docs-back-link" href="/">Open workspace <ExternalLink size={15} /></a>
+    </header>
+    <div className="api-docs-layout">
+      <aside className="api-docs-sidebar" aria-label="Documentation navigation">
+        <div className="api-docs-sidebar-label"><BookOpen size={16} /> API guide</div>
+        <nav>{sections.map(([id, label]) => <a key={id} href={`#${id}`} className={activeSection === id ? 'is-active' : ''}
+          aria-current={activeSection === id ? 'location' : undefined} onClick={() => setActiveSection(id)}>{label}</a>)}</nav>
+      </aside>
+      <main className="api-docs-content">
+        <div className="api-docs-eyebrow"><Code2 size={15} /> DEVELOPER DOCUMENTATION</div>
+        <h1>Make voice calls with the ChiefVoice API</h1>
+        <p className="api-docs-lead">Use a workspace API key to start outbound phone calls or create a direct browser and mobile voice session.</p>
+
+        <section id="overview" className="api-doc-section">
+          <h2>Overview</h2>
+          <p>Call endpoints are scoped to a workspace. Use that workspace’s ID in the URL and a workspace API key in the Authorization header. Keep API keys on your server; do not put them in browser or mobile client code.</p>
+          <div className="api-doc-callout"><strong>Base URL</strong><code>https://voice.elvoryx.in</code></div>
+        </section>
+
+        <section id="authentication" className="api-doc-section">
+          <h2>Authentication</h2>
+          <p>Create a key in your workspace’s <strong>Settings → API keys</strong>. The key is shown once when created. Send it as a bearer token on each API request.</p>
+          <CodeBlock language="http">{'Authorization: Bearer YOUR_WORKSPACE_API_KEY'}</CodeBlock>
+          <p className="api-doc-muted">A key only grants access to its workspace. Revoke it from Settings if it is exposed or no longer needed.</p>
+        </section>
+
+        <section id="outbound" className="api-doc-section">
+          <div className="api-doc-section-heading"><div><span className="api-doc-method">POST</span><code>/customers/{'{workspace_id}'}/outbound</code></div><ChevronRight size={18} /></div>
+          <h2>Start an outbound phone call</h2>
+          <p>Pass one destination to place one call. The same endpoint accepts multiple destinations for a batch.</p>
+          <CodeExampleSwitcher examples={[
+            { label: 'cURL', language: 'bash', code: outboundExample },
+            { label: 'JavaScript', language: 'javascript', code: outboundJavascriptExample },
+            { label: 'Python', language: 'python', code: outboundPythonExample },
+          ]} />
           <div className="api-doc-table-wrap"><table><thead><tr><th>Field</th><th>Required</th><th>Description</th></tr></thead><tbody>
             <tr><td><code>number_id</code></td><td>Yes</td><td>Workspace phone number used as the caller ID.</td></tr>
             <tr><td><code>agent_id</code></td><td>Yes</td><td>Agent configured for outbound calls from this phone number.</td></tr>
@@ -115,7 +149,7 @@ with urllib.request.urlopen(request) as response:
             <tr><td><code>recording_mode</code></td><td>No</td><td><code>off</code>, <code>platform</code>, or <code>provider</code>, when supported.</td></tr>
           </tbody></table></div>
           <p>Send between 1 and 1,000 destinations per request. A successful request returns <code>202 Accepted</code> with a <code>batch_id</code> and job details. Include a unique <code>Idempotency-Key</code> header so a retry does not create duplicate calls.</p>
-          <CodeBlock>{`{
+          <CodeBlock language="json">{`{
   "batch_id": "BATCH_ID",
   "status": "pending",
   "mode": "immediate",
@@ -133,7 +167,7 @@ with urllib.request.urlopen(request) as response:
           <div className="api-doc-section-heading"><div><span className="api-doc-method">POST</span><code>/customers/{'{workspace_id}'}/direct-sessions</code></div><ChevronRight size={18} /></div>
           <h2>Create a direct WebSocket session</h2>
           <p>Use this flow for a browser or mobile client. Create the session from your server, then have the client connect to the returned short-lived WebSocket URL.</p>
-          <CodeBlock>{directExample}</CodeBlock>
+          <CodeBlock language="bash">{directExample}</CodeBlock>
           <div className="api-doc-table-wrap"><table><thead><tr><th>Field</th><th>Required</th><th>Description</th></tr></thead><tbody>
             <tr><td><code>channel</code></td><td>Yes</td><td><code>web</code> or <code>mobile</code>.</td></tr>
             <tr><td><code>recording</code></td><td>No</td><td><code>platform</code> or <code>off</code>. Defaults to <code>platform</code>.</td></tr>
@@ -154,9 +188,9 @@ with urllib.request.urlopen(request) as response:
         <section id="tracking" className="api-doc-section">
           <h2>Track a call</h2>
           <p>Poll an outbound batch to read its status and job results:</p>
-          <CodeBlock>{'GET /customers/{workspace_id}/outbound/{batch_id}'}</CodeBlock>
+          <CodeBlock language="http">{'GET /customers/{workspace_id}/outbound/{batch_id}'}</CodeBlock>
           <p>For an individual session, use:</p>
-          <CodeBlock>{'GET /customers/{workspace_id}/calls/{session_id}'}</CodeBlock>
+          <CodeBlock language="http">{'GET /customers/{workspace_id}/calls/{session_id}'}</CodeBlock>
         </section>
 
         <section id="errors" className="api-doc-section">
