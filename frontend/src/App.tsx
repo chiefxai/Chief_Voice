@@ -97,12 +97,16 @@ function SidebarLogo({ collapsed, interactive, onToggle }: {
     </span>
   </button>;
 }
-function MobileBottomNav({ items, active, onSelect, onMore }: {
+function MobileBottomNav({ items, moreGroups, active, onSelect, onProfile }: {
   items: { name: string; label?: string; icon: typeof Activity }[];
+  moreGroups: { title: string; items: { name: string; icon: typeof Activity }[] }[];
   active: string;
   onSelect: (name: string) => void;
-  onMore: () => void;
+  onProfile: (anchor: HTMLElement) => void;
 }) {
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
+  const primaryNames = new Set(items.map(item => item.name));
+  const isMoreActive = moreGroups.some(group => group.items.some(item => item.name === active));
   return <nav className="mobile-bottom-nav" aria-label="Primary navigation">
     {items.map(({ name, label, icon: Icon }) => <button type="button" key={name}
       className={'mobile-bottom-nav-item' + (active === name ? ' is-active' : '')}
@@ -110,8 +114,39 @@ function MobileBottomNav({ items, active, onSelect, onMore }: {
       onClick={() => onSelect(name)}>
       <Icon size={19} strokeWidth={1.8} /><span>{label || name}</span>
     </button>)}
-    <button type="button" className="mobile-bottom-nav-item" aria-label="More navigation options"
-      aria-haspopup="dialog" onClick={onMore}><MoreVertical size={19} strokeWidth={1.8} /><span>More</span></button>
+    <button type="button" className={'mobile-bottom-nav-item' + (isMoreActive ? ' is-active' : '')}
+      aria-label="More navigation options" aria-haspopup="menu" aria-expanded={Boolean(moreAnchor)}
+      aria-current={isMoreActive ? 'page' : undefined} onClick={event => setMoreAnchor(event.currentTarget)}>
+      <MoreVertical size={19} strokeWidth={1.8} /><span>More</span>
+    </button>
+    <MuiMenu
+      anchorEl={moreAnchor}
+      open={Boolean(moreAnchor)}
+      onClose={() => setMoreAnchor(null)}
+      anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+      transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      slotProps={{ paper: { className: 'mobile-more-menu-paper' } }}
+    >
+      {moreGroups.flatMap(group => {
+        const remaining = group.items.filter(item => !primaryNames.has(item.name));
+        if (!remaining.length) return [];
+        return [
+          ...(group.title ? [<MenuItem key={`heading-${group.title}`} disabled className="mobile-more-menu-heading">{group.title}</MenuItem>] : []),
+          ...remaining.map(({ name, icon: Icon }) => <MenuItem key={name} selected={active === name}
+            onClick={() => { setMoreAnchor(null); onSelect(name); }}>
+            <Icon size={17} strokeWidth={1.8} /><span>{name}</span>
+          </MenuItem>),
+        ];
+      })}
+      <Divider />
+      <MenuItem onClick={() => {
+        const anchor = moreAnchor;
+        setMoreAnchor(null);
+        if (anchor) onProfile(anchor);
+      }}>
+        <UserRound size={17} /><span>Account and preferences</span>
+      </MenuItem>
+    </MuiMenu>
   </nav>;
 }
 function WorkspaceSwitcher({ compact = false, sidebar = false }: { compact?: boolean; sidebar?: boolean }) {
@@ -1127,6 +1162,14 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   }
   const incoming = (calls.data || []).filter(c => c.direction === 'inbound' && ['answered', 'active'].includes(c.state));
   const incomingCall = incoming.find(c => c.session_id === live.incomingId) || incoming[0];
+  const visibleSidebarGroups = [
+    ...groups,
+    ...(session.is_super_admin ? [{ title: 'Platform administration', items: [
+      { name: 'Platform pricing' as Page, icon: CircleDollarSign },
+      { name: 'Feature flags' as Page, icon: SlidersHorizontal },
+    ] }] : []),
+  ].map(group => ({ ...group, items: group.items.filter(item => !featureForPage[item.name] || featureEnabled(featureForPage[item.name]!)) }))
+    .filter(group => group.items.length > 0);
   const sidebarContent = (interactiveLogo: boolean) => <>
     <div className="sidebar-brand-row">
       <SidebarLogo collapsed={sidebarCollapsed} interactive={interactiveLogo}
@@ -1137,14 +1180,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       </div>
     </div>
     <IconButton className="drawer-close" aria-label="Close navigation" onClick={() => setMenuOpen(false)}><X size={20} /></IconButton>
-    <nav aria-label="Main navigation">{[
-      ...groups,
-      ...(session.is_super_admin ? [{ title: 'Platform administration', items: [
-        { name: 'Platform pricing' as Page, icon: CircleDollarSign },
-        { name: 'Feature flags' as Page, icon: SlidersHorizontal },
-      ] }] : []),
-    ].map(group => ({ ...group, items: group.items.filter(item => !featureForPage[item.name] || featureEnabled(featureForPage[item.name]!)) }))
-      .filter(group => group.items.length > 0).map(group => <div className="nav-group" key={group.title}><div className="nav-title">{group.title}</div>
+    <nav aria-label="Main navigation">{visibleSidebarGroups.map(group => <div className="nav-group" key={group.title}><div className="nav-title">{group.title}</div>
       {group.items.map(({ name, icon: Icon }) => <button className={'nav-item ' + (page === name ? 'active' : '')} key={name} title={name} aria-label={name} aria-current={page === name ? 'page' : undefined} onClick={() => navigate(name)}>
         <Icon size={19} strokeWidth={name === 'MCP servers' ? 16 : 1.8} /><span>{name}</span></button>)}</div>)}</nav>
     <div className="sidebar-footer">
@@ -1283,7 +1319,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       {page === 'Platform pricing' && session.is_super_admin && <PlatformPricingPage />}
       {page === 'Feature flags' && session.is_super_admin && <FeatureFlagsPage />}
     </div></main>
-    <MobileBottomNav active={page} onSelect={name => navigate(name as Page)} onMore={() => setMenuOpen(true)}
+    <MobileBottomNav active={page} onSelect={name => navigate(name as Page)} moreGroups={visibleSidebarGroups}
+      onProfile={anchor => setProfileMenuAnchor(anchor)}
       items={[{ name: 'Overview', icon: LayoutDashboard }, { name: 'Call history', label: 'Calls', icon: List },
         { name: 'Agents', icon: AudioLines }, { name: 'Usage', icon: Activity }]} />
     <Drawer anchor="right" open={Boolean(selectedCallId)} onClose={closeCallDetail}
@@ -1420,7 +1457,8 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
         <RouterRoute path="*" element={<Navigate to={platformAdminPaths.Analytics} replace />} />
       </Routes>
     </div></main>
-    <MobileBottomNav active={page} onSelect={name => navigate(name as PlatformAdminPage)} onMore={() => setMenuOpen(true)}
+    <MobileBottomNav active={page} onSelect={name => navigate(name as PlatformAdminPage)} moreGroups={groups}
+      onProfile={anchor => setProfileMenuAnchor(anchor)}
       items={[{ name: 'Analytics', icon: Activity }, { name: 'Credits', icon: CircleDollarSign },
         { name: 'Call capacity', label: 'Capacity', icon: Gauge }, { name: 'LLM', icon: Sparkles }]} />
   </div>;
