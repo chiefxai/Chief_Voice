@@ -652,11 +652,11 @@ def run_one_job(store: PostCallStore, evaluator: Evaluator, lease_seconds: int =
         if usage_meter is not None and platform_pricing is not None and usage_events:
             try:
                 snapshot = platform_pricing.get()
-                rates = {(entry["category"], entry["provider_id"], entry["metric"]): entry
+                rates = {(entry["category"], entry["provider_id"], entry.get("model_id"), entry["metric"]): entry
                          for entry in snapshot["rates"]}
                 rows = []
                 for usage in usage_events:
-                    rate = rates.get((usage["category"], usage["provider_id"], usage["metric"]), {})
+                    rate = rates.get((usage["category"], usage["provider_id"], usage.get("model_id"), usage["metric"]), {})
                     rows.append({**usage, "event_id": f"postcall:{job.job_id}:{usage['metric']}",
                                  "provider_rate": rate.get("provider_cost"),
                                  "customer_rate": rate.get("customer_price"),

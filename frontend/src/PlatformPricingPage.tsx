@@ -22,6 +22,8 @@ export default function PlatformPricingPage() {
   const [page, setPage] = useState(0);
   const [limit, setLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
   const [selectedCategory, setSelectedCategory] = useState<PlatformPricingRate['category'] | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [headerTarget, setHeaderTarget] = useState<HTMLElement | null>(null);
   useEffect(() => { setHeaderTarget(document.getElementById('platform-admin-header-actions')); }, []);
   useEffect(() => {
@@ -35,7 +37,12 @@ export default function PlatformPricingPage() {
   }, [pricing.data]);
 
   const allRows = pricing.data?.rates || [];
-  const rows = selectedCategory ? allRows.filter(rate => rate.category === selectedCategory) : [];
+  const categoryRows = selectedCategory ? allRows.filter(rate => rate.category === selectedCategory) : [];
+  const providers = [...new Map(categoryRows.map(rate => [rate.provider_id, rate])).values()];
+  const providerRows = selectedProvider ? categoryRows.filter(rate => rate.provider_id === selectedProvider) : [];
+  const models = [...new Set(providerRows.flatMap(rate => rate.model_id ? [rate.model_id] : []))];
+  const rows = selectedCategory === 'telephony' || selectedModel
+    ? providerRows.filter(rate => selectedCategory === 'telephony' || rate.model_id === selectedModel) : [];
   const pages = Math.max(0, Math.ceil(rows.length / limit) - 1);
   const visiblePage = Math.min(page, pages);
   const visibleRows = rows.slice(visiblePage * limit, visiblePage * limit + limit);
@@ -85,7 +92,7 @@ export default function PlatformPricingPage() {
       {(['telephony', 'stt', 'tts', 'llm'] as const).map(category => {
         const categoryRates = allRows.filter(rate => rate.category === category);
         const configured = categoryRates.filter(rate => rate.provider_cost || rate.customer_price).length;
-        return <button className="platform-pricing-category" key={category} onClick={() => { setSelectedCategory(category); setPage(0); }}>
+        return <button className="platform-pricing-category" key={category} onClick={() => { setSelectedCategory(category); setSelectedProvider(null); setSelectedModel(null); setPage(0); }}>
           <span className="platform-pricing-category-icon">{category === 'telephony' ? '☎' : category.toUpperCase()}</span>
           <span className="platform-pricing-category-copy"><strong>{serviceName(category)}</strong><small>{categoryRates.length} provider rates · {configured} configured</small></span>
           <span className="platform-pricing-category-arrow" aria-hidden="true">→</span>
@@ -94,11 +101,15 @@ export default function PlatformPricingPage() {
     </section>}
     {selectedCategory && <Paper className="platform-pricing-panel" elevation={0}>
       <div className="platform-pricing-panel-heading">
-        <div className="platform-pricing-category-title"><Button size="small" startIcon={<ArrowLeft size={15} />} onClick={() => setSelectedCategory(null)}>All services</Button>
-          <div><Typography component="h2">{serviceName(selectedCategory)} rates</Typography>
-          <Typography variant="body2" color="text.secondary">Provider costs and customer prices by usage unit. Carrier pulse rounding applies only to ChiefVoice-managed numbers.</Typography></div></div>
+        <div className="platform-pricing-category-title"><Button size="small" startIcon={<ArrowLeft size={15} />} onClick={() => { setSelectedCategory(null); setSelectedProvider(null); setSelectedModel(null); }}>All services</Button>
+          <div><Typography component="h2">{serviceName(selectedCategory)} rates{selectedProvider ? ` · ${providerRows[0]?.provider_label || selectedProvider}` : ''}{selectedModel ? ` · ${selectedModel}` : ''}</Typography>
+          <Typography variant="body2" color="text.secondary">Select a provider{selectedCategory !== 'telephony' ? ', then a model,' : ''} to set provider costs and customer prices.</Typography></div></div>
         <span>{configuredCount} / {rows.length} configured</span>
       </div>
+      {!selectedProvider && <section className="platform-pricing-categories" aria-label="Providers">{providers.map(provider => <button className="platform-pricing-category" key={provider.provider_id} onClick={() => { setSelectedProvider(provider.provider_id); setSelectedModel(null); }}><span className="platform-pricing-category-copy"><strong>{provider.provider_label}</strong><small>{categoryRows.filter(rate => rate.provider_id === provider.provider_id && (rate.provider_cost || rate.customer_price)).length} configured rates</small></span><span className="platform-pricing-category-arrow">→</span></button>)}</section>}
+      {selectedProvider && selectedCategory !== 'telephony' && !selectedModel && <><section className="platform-pricing-categories" aria-label="Models">{models.map(model => <button className="platform-pricing-category" key={model} onClick={() => setSelectedModel(model)}><span className="platform-pricing-category-copy"><strong>{model}</strong><small>{providerRows.filter(rate => rate.model_id === model && (rate.provider_cost || rate.customer_price)).length} configured rates</small></span><span className="platform-pricing-category-arrow">→</span></button>)}</section><Button size="small" onClick={() => { window.location.href = `/platform/${selectedCategory}`; }}>Manage {serviceName(selectedCategory).toLowerCase()} models</Button></>}
+      {selectedProvider && (selectedCategory === 'telephony' || selectedModel) && <Button size="small" startIcon={<ArrowLeft size={15} />} onClick={() => selectedCategory === 'telephony' ? setSelectedProvider(null) : setSelectedModel(null)}>{selectedCategory === 'telephony' ? 'Providers' : 'Models'}</Button>}
+      {selectedProvider && (selectedCategory === 'telephony' || selectedModel) && <>
       {pricing.isPending ? <TableLoadingSkeleton columns={6} rows={7} label="Loading provider rates" /> : <>
         <div className="platform-pricing-table-wrap">
           <ResizableTable id="platform-pricing" className="platform-pricing-table" minWidth={900} columns={[
@@ -138,13 +149,14 @@ export default function PlatformPricingPage() {
           onRowsPerPageChange={event => { setLimit(Number(event.target.value)); setPage(0); }} />
       </>}
       {selectedCategory === 'telephony' && <div className="platform-pricing-note">Set the first and next pulse in seconds (for example 60 / 60 or 60 / 6). Customer-owned carrier accounts are never charged carrier credits.</div>}
+      </>}
     </Paper>}
     </div>
   </>;
 }
 
-function rateKey(rate: Pick<PlatformPricingRate, 'category' | 'provider_id' | 'metric'>) {
-  return `${rate.category}:${rate.provider_id}:${rate.metric}`;
+function rateKey(rate: Pick<PlatformPricingRate, 'category' | 'provider_id' | 'model_id' | 'metric'>) {
+  return `${rate.category}:${rate.provider_id}:${rate.model_id || ''}:${rate.metric}`;
 }
 
 function serviceName(category: PlatformPricingRate['category']) {

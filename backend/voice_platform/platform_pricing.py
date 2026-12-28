@@ -10,6 +10,7 @@ from .database import connect as db_connect, database_location, ensure_database_
 from typing import Iterator
 
 from .stage_providers import stage_catalog
+from .platform_models import PlatformModelCatalogStore
 from .telephony_providers import TELEPHONY_PROVIDERS
 
 
@@ -45,6 +46,7 @@ def _amount(value: object) -> str | None:
 class PlatformPricingStore:
     def __init__(self, path: str | Path) -> None:
         self.path = database_location(path)
+        self.models = PlatformModelCatalogStore(path)
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
@@ -68,6 +70,11 @@ class PlatformPricingStore:
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY(category, provider_id, metric)
                 );
+                CREATE TABLE IF NOT EXISTS platform_model_rates (
+                    category TEXT NOT NULL, provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
+                    metric TEXT NOT NULL, provider_cost TEXT, customer_price TEXT, updated_at TEXT NOT NULL,
+                    PRIMARY KEY(category, provider_id, model_id, metric)
+                );
                 INSERT INTO platform_pricing_meta (singleton, currency) VALUES (1, 'USD')
                 ON CONFLICT (singleton) DO NOTHING;
             """)
@@ -82,12 +89,26 @@ class PlatformPricingStore:
             meta = db.execute("SELECT currency FROM platform_pricing_meta WHERE singleton = 1").fetchone()
             saved = {(row["category"], row["provider_id"], row["metric"]): dict(row)
                      for row in db.execute("SELECT * FROM platform_provider_rates")}
+            model_saved = {(row["category"], row["provider_id"], row["model_id"], row["metric"]): dict(row)
+                           for row in db.execute("SELECT * FROM platform_model_rates")}
         entries = []
+        models = self.models.catalog()
         for provider in provider_catalog():
             category = provider["category"]
+            if category != "telephony":
+                detail = next((item for item in models.get(category, []) if item["id"] == provider["provider_id"]), {})
+                for model_id in detail.get("models", []):
+                    for metric, metric_label in METRICS[category]:
+                        row = model_saved.get((category, provider["provider_id"], model_id, metric),
+                                              saved.get((category, provider["provider_id"], metric), {}))
+                        entries.append({**provider, "model_id": model_id, "metric": metric,
+                            "metric_label": metric_label, "provider_cost": row.get("provider_cost"),
+                            "customer_price": row.get("customer_price"), "first_pulse_seconds": None,
+                            "incremental_pulse_seconds": None, "updated_at": row.get("updated_at")})
+                continue
             for metric, metric_label in METRICS[category]:
                 row = saved.get((category, provider["provider_id"], metric), {})
-                entries.append({**provider, "metric": metric, "metric_label": metric_label,
+                entries.append({**provider, "model_id": None, "metric": metric, "metric_label": metric_label,
                                 "provider_cost": row.get("provider_cost"),
                                 "customer_price": row.get("customer_price"),
                                 "first_pulse_seconds": (row.get("first_pulse_seconds") or 60)
@@ -101,14 +122,19 @@ class PlatformPricingStore:
         currency = currency.strip().upper()
         if not re.fullmatch(r"[A-Z]{3}", currency):
             raise ValueError("Currency must be a three-letter ISO code")
-        allowed = {(provider["category"], provider["provider_id"], metric)
-                   for provider in provider_catalog() for metric, _ in METRICS[provider["category"]]}
+        model_catalog = self.models.catalog()
+        allowed = {(provider["category"], provider["provider_id"], None, metric)
+                   for provider in provider_catalog() if provider["category"] == "telephony"
+                   for metric, _ in METRICS[provider["category"]]}
+        allowed.update((stage, provider["id"], model_id, metric)
+                       for stage in ("stt", "tts", "llm") for provider in model_catalog.get(stage, [])
+                       for model_id in provider.get("models", []) for metric, _ in METRICS[stage])
         if len(rates) > len(allowed):
             raise ValueError("Too many provider rate entries")
         normalized: list[tuple[str, str, str, str | None, str | None, int | None, int | None]] = []
-        seen: set[tuple[str, str, str]] = set()
+        seen: set[tuple[str, str, str | None, str]] = set()
         for entry in rates:
-            key = (entry.get("category"), entry.get("provider_id"), entry.get("metric"))
+            key = (entry.get("category"), entry.get("provider_id"), entry.get("model_id"), entry.get("metric"))
             if key not in allowed or key in seen:
                 raise ValueError("Provider rate entries must match unique catalog items")
             cost = _amount(entry.get("provider_cost"))
@@ -123,15 +149,23 @@ class PlatformPricingStore:
                     raise ValueError("Telephony first and incremental pulses must be integers from 1 to 3600 seconds")
             else:
                 first = incremental = None
-            normalized.append((*key, cost, price, first, incremental))
+            if key[0] == "telephony":
+                normalized.append((key[0], key[1], key[3], cost, price, first, incremental))
+            else:
+                normalized.append((key[0], key[1], key[2], key[3], cost, price))
             seen.add(key)
         updated_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         with self._connection() as db:
             db.execute("UPDATE platform_pricing_meta SET currency = ? WHERE singleton = 1", (currency,))
             db.execute("DELETE FROM platform_provider_rates")
+            db.execute("DELETE FROM platform_model_rates")
             db.executemany("""INSERT INTO platform_provider_rates
                 (category, provider_id, metric, provider_cost, customer_price,
                  first_pulse_seconds, incremental_pulse_seconds, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                [(*entry, updated_at) for entry in normalized])
+                [(*entry, updated_at) for entry in normalized if entry[0] == "telephony"])
+            db.executemany("""INSERT INTO platform_model_rates
+                (category, provider_id, model_id, metric, provider_cost, customer_price, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [(*entry, updated_at) for entry in normalized if entry[0] != "telephony"])
         return self.get()

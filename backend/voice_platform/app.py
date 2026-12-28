@@ -2598,6 +2598,7 @@ class UsagePricingBody(BaseModel):
 class PlatformProviderRateBody(BaseModel):
     category: str = Field(min_length=1, max_length=32)
     provider_id: str = Field(min_length=1, max_length=80)
+    model_id: str | None = Field(default=None, max_length=120)
     metric: str = Field(min_length=1, max_length=80)
     provider_cost: str | None = Field(default=None, max_length=50)
     customer_price: str | None = Field(default=None, max_length=50)
@@ -3955,7 +3956,7 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
     recording = await asyncio.to_thread(store.get_recording, sid)
     platform_pricing_snapshot = await asyncio.to_thread(state.platform_pricing.get)
     platform_rates = {
-        (entry["category"], entry["provider_id"], entry["metric"]): entry
+        (entry["category"], entry["provider_id"], entry.get("model_id"), entry["metric"]): entry
         for entry in platform_pricing_snapshot["rates"]
     }
     capacity: CallCapacity = state.capacity
@@ -3998,7 +3999,7 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                         and isinstance(model_id, str) and isinstance(metric, str)
                         and isinstance(quantity, (int, float)) and not isinstance(quantity, bool)
                         and quantity >= 0 and (quantity > 0 or event == "runtime_usage_unavailable")):
-                    price = platform_rates.get((category, provider_id, metric), {})
+                    price = platform_rates.get((category, provider_id, model_id, metric), {})
                     meter_event_index += 1
                     meter_rows.append({
                         "event_id": f"runtime:{sid}:{meter_event_index}",

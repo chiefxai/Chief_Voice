@@ -94,7 +94,7 @@ export const removeWorkspaceMember = async (workspaceId: string, userId: string)
   (await api.delete(`/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`)).data;
 
 export type PlatformPricingRate = { category: 'telephony' | 'stt' | 'tts' | 'llm'; provider_id: string;
-  provider_label: string; metric: string; metric_label: string; provider_cost: string | null;
+  provider_label: string; model_id: string | null; metric: string; metric_label: string; provider_cost: string | null;
   first_pulse_seconds: number | null; incremental_pulse_seconds: number | null;
   customer_price: string | null; updated_at: string | null };
 export type PlatformPricing = { currency: string; rates: PlatformPricingRate[] };
