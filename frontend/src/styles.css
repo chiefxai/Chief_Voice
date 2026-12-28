@@ -4106,3 +4106,39 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
 @media (max-width: 520px) {
   .platform-provider-default-row { align-items: flex-start; flex-direction: column; }
 }
+.agent-wizard-connection-config { display: grid; gap: 13px; padding: 16px; border: 1px solid var(--cv-border); border-radius: 14px; background: color-mix(in srgb, var(--cv-surface) 75%, transparent); }
+.agent-wizard-config-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.agent-wizard-config-heading > div { display: grid; gap: 3px; }
+.agent-wizard-config-heading > svg { flex: 0 0 auto; color: var(--cv-violet); }
+.agent-wizard-phone-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.agent-wizard-phone-settings > .MuiTextField-root:first-child { grid-column: 1 / -1; }
+.agent-editor-advanced .agent-stage-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.agent-editor-advanced .agent-stage-config-card { grid-template-columns: minmax(170px, .8fr) repeat(2, minmax(0, 1fr)); align-items: center; gap: 12px; padding: 12px 0; border: 0; border-bottom: 1px solid var(--cv-border); border-radius: 0; background: transparent; }
+.agent-editor-advanced .agent-stage-card-heading { min-width: 0; }
+.agent-editor-advanced .agent-editor-field-panel { padding: 13px 0 0; border: 0; background: transparent; }
+.agent-editor-advanced .agent-editor-panel-heading { display: none; }
+.agent-wizard-live-behavior { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, .8fr); gap: 14px; }
+.agent-editor-post-call-section { padding-top: 6px; border-top: 1px solid var(--cv-border); }
+.agent-aftercall-enable { background: color-mix(in srgb, var(--cv-violet) 5%, var(--cv-surface)); }
+.agent-aftercall-model-row { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(160px, .65fr) minmax(220px, 1fr); align-items: center; gap: 12px; padding: 13px 15px; border: 1px solid var(--cv-border); border-radius: 12px; background: var(--cv-surface); }
+.agent-aftercall-model-row > div { display: grid; gap: 3px; }
+.agent-aftercall-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 13px; }
+.agent-aftercall-grid > .agent-editor-field-panel { height: 100%; }
+.agent-aftercall-prompt { grid-column: 1 / -1; }
+.agent-aftercall-grid .agent-mcp-editor { gap: 13px; padding-top: 0; }
+.agent-aftercall-grid .agent-mcp-heading { align-items: flex-start; }
+.agent-aftercall-grid .agent-mcp-heading > div { display: grid; gap: 3px; }
+.agent-json-schema-field textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; }
+.agent-wizard-stepper { flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .agent-wizard-stepper { gap: 6px; }
+  .agent-wizard-step { padding: 7px 10px; gap: 6px; font-size: .82rem; }
+  .agent-wizard-choice-grid, .agent-wizard-voice-grid { grid-template-columns: 1fr; }
+  .agent-wizard-choice { min-height: 106px; }
+  .agent-wizard-voice-heading { align-items: stretch; flex-direction: column; }
+  .agent-wizard-voice-heading .MuiTextField-root { min-width: 0; }
+  .agent-wizard-phone-settings, .agent-wizard-live-behavior, .agent-aftercall-grid { grid-template-columns: minmax(0, 1fr); }
+  .agent-wizard-phone-settings > .MuiTextField-root:first-child, .agent-aftercall-prompt { grid-column: auto; }
+  .agent-aftercall-model-row { grid-template-columns: minmax(0, 1fr); }
+  .agent-editor-advanced .agent-stage-config-card { grid-template-columns: minmax(0, 1fr); }
+}

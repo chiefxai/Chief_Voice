@@ -1020,10 +1020,10 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
           </div>
           <Stack className="agent-editor-section agent-editor-connection-section" spacing={1.5}>
             <div className="agent-editor-panel-heading"><div><span>CONNECTION</span>
-              <Typography variant="h6">How will people talk to this agent?</Typography>
-              <Typography variant="body2" color="text.secondary">You can change this later.</Typography></div></div>
+              <Typography variant="h6">Choose how people connect</Typography>
+              <Typography variant="body2" color="text.secondary">Choose where this agent will be used. You can change it later.</Typography></div></div>
             <div className="agent-wizard-choice-grid">
-              {[{ id: 'websocket', title: 'Web and mobile', description: 'Use the agent in your website or app.', icon: <Wifi size={21} /> },
+              {[{ id: 'websocket', title: 'Web & mobile', description: 'Connect this agent to your website or mobile app.', icon: <Wifi size={21} /> },
                 { id: 'telephony', title: 'Phone calls', description: 'Connect a phone number for inbound or outbound calls.', icon: <Phone size={21} /> }].map(option =>
                 <button type="button" key={option.id} className={`agent-wizard-choice${form.connection_type === option.id ? ' is-selected' : ''}`}
                   onClick={() => updateConnectionType(option.id as 'telephony' | 'websocket')}>
@@ -1031,10 +1031,11 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                   <small>{option.description}</small>{form.connection_type === option.id && <span className="agent-wizard-choice-check">✓</span>}
                 </button>)}
             </div>
+            <div className="agent-wizard-connection-config">
             {form.connection_type === 'websocket' ? <>
-              <Typography variant="body2" color="text.secondary">
-                Direct WebSocket sessions connect web and mobile clients to this agent. No telephone number is required.
-              </Typography>
+              <div className="agent-wizard-config-heading"><div><Typography variant="subtitle1" fontWeight={700}>Web & mobile connection</Typography>
+                <Typography variant="body2" color="text.secondary">Website and app clients connect directly to this agent.</Typography></div>
+                <Wifi size={18} /></div>
               <TextField select label="WebSocket connection" value={form.websocket_connection_id || ''}
                 onChange={event => setForm({ ...form, websocket_connection_id: event.target.value || null })}>
                 <MenuItem value="">Direct WebSocket (default)</MenuItem>
@@ -1042,13 +1043,17 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                   <MenuItem key={profile.id} value={profile.id}>{profile.label}</MenuItem>)}
               </TextField>
             </> : <>
+              <div className="agent-wizard-config-heading"><div><Typography variant="subtitle1" fontWeight={700}>Phone settings</Typography>
+                <Typography variant="body2" color="text.secondary">Choose which calls this agent should handle.</Typography></div>
+                <Phone size={18} /></div>
+              <div className="agent-wizard-phone-settings">
               <TextField select label="Call direction" value={form.call_direction}
                 onChange={event => updateCallDirection(event.target.value as 'inbound' | 'outbound' | 'both')}>
                 <MenuItem value="inbound">Inbound only</MenuItem>
                 <MenuItem value="outbound">Outbound only</MenuItem>
                 <MenuItem value="both">Inbound and outbound</MenuItem>
               </TextField>
-              {form.call_direction !== 'outbound' && <TextField select label="Inbound phone number"
+              {form.call_direction !== 'outbound' && <TextField select label="Inbound number"
                 value={form.inbound_number_id || ''} onChange={event => setForm({ ...form, inbound_number_id: event.target.value || null })}
                 helperText="Each phone number can route inbound calls to one agent only." disabled={telephony.isPending}>
                 <MenuItem value="" disabled>Select an inbound phone number</MenuItem>
@@ -1056,7 +1061,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                   {number.provider_label} · {number.number || 'Unassigned number'}
                 </MenuItem>)}
               </TextField>}
-              {form.call_direction !== 'inbound' && <TextField select label="Outbound phone number"
+              {form.call_direction !== 'inbound' && <TextField select label="Outbound number"
                 value={form.outbound_number_id || ''} onChange={event => setForm({ ...form, outbound_number_id: event.target.value || null })}
                 helperText="Outbound phone numbers can be shared by multiple agents." disabled={telephony.isPending}>
                 <MenuItem value="" disabled>Select an outbound phone number</MenuItem>
@@ -1064,6 +1069,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                   {number.provider_label} · {number.number || 'Unassigned number'}
                 </MenuItem>)}
               </TextField>}
+              </div>
               {(telephony.isError || (!telephony.isPending && !inboundOptions.length && form.call_direction !== 'outbound') ||
                 (!telephony.isPending && !outboundOptions.length && form.call_direction !== 'inbound') || form.call_direction === 'both') &&
                 <div className="agent-editor-notices">
@@ -1077,6 +1083,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                   </Typography>}
                 </div>}
             </>}
+            </div>
           </Stack>
         </>}
         {editorStep === 1 && <>
@@ -1120,7 +1127,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 {showAllTtsVoices ? 'Show fewer voices' : `Show all ${ttsVoicesForPurpose.length} voices`}</Button>}
               {customTtsVoiceNeedsPreview && <Typography variant="caption" color="warning.main">Preview this custom voice ID successfully before saving.</Typography>}
             </div>
-            <details className="agent-editor-advanced"><summary>Advanced voice settings</summary>
+            <details className="agent-editor-advanced" open><summary>Advanced model settings</summary>
             <div className="agent-stage-grid">{(['stt', 'tts', 'llm'] as const).map(stage => {
               if (stage === 'tts') return null;
               const providerField = `${stage}_provider` as 'stt_provider' | 'tts_provider' | 'llm_provider';
@@ -1232,131 +1239,130 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
           </Stack>
         </>}
         {editorStep === 2 && <>
-            <div className="agent-editor-context-grid">
-              <div className="agent-editor-field-panel">
-                <div className="agent-editor-panel-heading"><div><span>KNOWLEDGE</span>
-                  <Typography variant="subtitle1" fontWeight={700}>Live knowledge bases</Typography></div></div>
-                <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
-                  loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
-                  getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
-                  value={(knowledgeBases.data || []).filter(base => form.knowledge_base_ids.includes(base.id))}
-                  onChange={(_, bases) => setForm(current => ({ ...current, knowledge_base_ids: bases.map(base => base.id) }))}
-                  renderInput={params => <TextField {...params} label="Knowledge bases" helperText={knowledgeBases.data?.length
-                    ? 'Attach collections to this agent. Runtime retrieval is not connected yet.'
-                    : 'Create a knowledge base first from the sidebar.'} />} />
-              </div>
-            </div>
+          <div className="agent-wizard-live-behavior">
             <div className="agent-editor-field-panel">
-              <div className="agent-editor-panel-heading"><div><span>INSTRUCTIONS</span>
-                <Typography variant="subtitle1" fontWeight={700}>Live prompt</Typography>
-                <Typography variant="body2" color="text.secondary">Define the agent’s role, tone, and response rules.</Typography></div></div>
-              <TextField label="Instructions for the live agent" multiline minRows={7} value={form.live_prompt}
+              <div className="agent-editor-panel-heading"><div><span>LIVE AGENT</span>
+                <Typography variant="subtitle1" fontWeight={700}>Instructions for your agent</Typography>
+                <Typography variant="body2" color="text.secondary">Set its role, tone, and how it should respond during a call.</Typography></div></div>
+              <TextField label="Live agent instructions" multiline minRows={4} value={form.live_prompt}
                 onChange={e => setForm({ ...form, live_prompt: e.target.value })} />
             </div>
+            <div className="agent-editor-field-panel">
+              <div className="agent-editor-panel-heading"><div><span>KNOWLEDGE</span>
+                <Typography variant="subtitle1" fontWeight={700}>Live knowledge bases</Typography>
+                <Typography variant="body2" color="text.secondary">Information your agent can refer to during the conversation.</Typography></div></div>
+              <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
+                loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
+                getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+                value={(knowledgeBases.data || []).filter(base => form.knowledge_base_ids.includes(base.id))}
+                onChange={(_, bases) => setForm(current => ({ ...current, knowledge_base_ids: bases.map(base => base.id) }))}
+                renderInput={params => <TextField {...params} label="Knowledge bases" helperText={knowledgeBases.data?.length
+                  ? 'Attach collections for live call context.' : 'Create a knowledge base first from the sidebar.'} />} />
+            </div>
+          </div>
           <Stack className="agent-editor-section agent-editor-post-call-section" spacing={1.5}>
-            <div className="agent-editor-panel-heading"><div><span>POST-CALL</span>
-              <Typography variant="h6">Post-call analysis</Typography>
-              <Typography variant="body2" color="text.secondary">Configure an evaluation that runs after the call ends.</Typography></div></div>
-            <div className="agent-editor-enable-panel">
-              <div><Typography variant="subtitle1" fontWeight={700}>Post-call analysis</Typography>
+            <div className="agent-editor-panel-heading"><div><span>AFTER THE CALL</span>
+              <Typography variant="h6">After-call summary & tools</Typography>
+              <Typography variant="body2" color="text.secondary">Summarize completed calls, score outcomes, and send structured results to your systems.</Typography></div></div>
+            <div className="agent-editor-enable-panel agent-aftercall-enable">
+              <div><Typography variant="subtitle1" fontWeight={700}>Run after each call</Typography>
                 <Typography variant="body2" color="text.secondary">{form.post_call_enabled
-                  ? 'Run an evaluation after a call completes.'
-                  : 'Turn this on to configure its model, evaluation, and tools.'}</Typography></div>
+                  ? 'After-call settings are active for new completed calls.'
+                  : 'You can configure the prompt and tools now. They will run after you enable this.'}</Typography></div>
               <FormControlLabel control={<Switch checked={form.post_call_enabled}
                 onChange={e => setForm({ ...form, post_call_enabled: e.target.checked })} />}
                 label={form.post_call_enabled ? 'Enabled' : 'Disabled'} />
             </div>
-            <Alert severity="info" className="agent-wizard-mcp-note">
-              MCP tools are available for after-call analysis. Turn it on to attach workspace servers or add a custom server.
-            </Alert>
-            {form.post_call_enabled && <>
-            <div className="agent-editor-form-grid">
-              <TextField fullWidth select label="Post-call provider" value={form.post_call_provider}
+            <div className="agent-aftercall-model-row">
+              <div><Typography variant="subtitle2" fontWeight={700}>Summary model</Typography>
+                <Typography variant="caption" color="text.secondary">Choose which model prepares the after-call result.</Typography></div>
+              <TextField size="small" select label="Provider" value={form.post_call_provider}
                 onChange={event => updatePostCallProvider(event.target.value)}>
                 {(query.data?.stage_providers.llm || []).map(provider => <MenuItem key={provider.id} value={provider.id}>{provider.label}</MenuItem>)}
               </TextField>
-              <Autocomplete fullWidth options={query.data?.post_call_models_by_provider[form.post_call_provider] || []} value={form.post_call_model || ''}
-                onChange={(_, value) => setForm(current => ({ ...current, post_call_model: value || '' }))}
-                renderInput={params => <TextField {...params} label="Post-call model"
-                  helperText="Managed in the platform model catalog." />} />
+              <Autocomplete fullWidth options={query.data?.post_call_models_by_provider[form.post_call_provider] || []}
+                value={form.post_call_model || ''} onChange={(_, value) => setForm(current => ({ ...current, post_call_model: value || '' }))}
+                renderInput={params => <TextField {...params} size="small" label="Model" helperText="Managed in the platform model catalog." />} />
             </div>
-            <div className="agent-editor-field-panel">
-              <div className="agent-editor-panel-heading"><div><span>KNOWLEDGE</span>
-                <Typography variant="subtitle1" fontWeight={700}>Post-call knowledge bases</Typography></div></div>
-              <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
-                loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
-                getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={(knowledgeBases.data || []).filter(base => form.post_call_knowledge_base_ids.includes(base.id))}
-                onChange={(_, bases) => setForm(current => ({ ...current, post_call_knowledge_base_ids: bases.map(base => base.id) }))}
-                renderInput={params => <TextField {...params} label="Knowledge bases" helperText={knowledgeBases.data?.length
-                  ? 'Text files in these collections are supplied during evaluation.'
-                  : 'Create a knowledge base first from the sidebar.'} />} />
-            </div>
-            <div className="agent-editor-field-panel">
-              <div className="agent-editor-panel-heading"><div><span>INSTRUCTIONS</span>
-                <Typography variant="subtitle1" fontWeight={700}>Evaluation prompt</Typography></div></div>
-              <TextField label="Post-call prompt" multiline minRows={4} value={form.post_call_prompt}
-                onChange={e => setForm({ ...form, post_call_prompt: e.target.value })} />
-            </div>
-            <div className="agent-editor-context-grid">
-              <div className="agent-editor-field-panel">
-                <div className="agent-editor-panel-heading"><div><span>SCORING</span>
-                  <Typography variant="subtitle1" fontWeight={700}>Evaluation criteria</Typography></div></div>
-                <TextField label="One criterion per line" multiline minRows={4}
-                  value={criteriaText} onChange={e => setCriteriaText(e.target.value)} />
-              </div>
-              <div className="agent-editor-field-panel">
-                <div className="agent-editor-panel-heading"><div><span>OUTPUT</span>
-                  <Typography variant="subtitle1" fontWeight={700}>Response schema</Typography></div></div>
-                <TextField label="Output JSON schema" multiline minRows={4} value={schemaText}
-                  onChange={e => setSchemaText(e.target.value)} />
-              </div>
-            </div>
-            <div className="agent-editor-field-panel">
-              <div className="agent-editor-panel-heading"><div><span>INTEGRATIONS</span>
-                <Typography variant="subtitle1" fontWeight={700}>Webhook and MCP tools</Typography>
-                <Typography variant="body2" color="text.secondary">Store credentials in backend environment variables.</Typography></div></div>
-              <TextField label="Completion webhook URL" placeholder="https://your-server.example/webhooks/chiefvoice"
-                value={form.post_call_webhook_url} onChange={e => setForm({ ...form, post_call_webhook_url: e.target.value })}
-                helperText={form.post_call_enabled ? 'Sent after a successful evaluation. HTTPS is required outside local development.' : 'This webhook will not run while post-call analysis is disabled.'} />
-              <TextField label="Webhook bearer token environment variable" placeholder="CHIEFVOICE_WEBHOOK_TOKEN"
-                value={form.post_call_webhook_token_env} onChange={e => setForm({ ...form, post_call_webhook_token_env: e.target.value })}
-                helperText="Optional. The token itself stays in the backend environment." />
-              <Autocomplete multiple options={mcpServers.data || []} loading={mcpServers.isPending}
-                loadingText={<LoadingState label="Loading MCP servers…" variant="compact" />}
-                getOptionLabel={(server: MCPServer) => server.name} isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={(mcpServers.data || []).filter(server => form.post_call_mcp_server_ids.includes(server.id))}
-                onChange={(_, selected) => setForm(current => ({ ...current, post_call_mcp_server_ids: selected.map(server => server.id) }))}
-                renderInput={params => <TextField {...params} label="Reusable MCP servers" helperText={mcpServers.data?.length
-                  ? 'Select workspace servers for LangChain post-call tools.' : 'Create reusable servers from the MCP servers page.'} />} />
-            <div className="agent-mcp-editor">
-              <div className="agent-mcp-heading"><div><Typography variant="subtitle1" fontWeight={650}>Custom MCP servers</Typography>
-                <Typography variant="caption" color="text.secondary">LangChain can call these tools during evaluation. Put bearer tokens in backend environment variables.</Typography></div>
-                <Button size="small" startIcon={<Plus size={15} />} onClick={() => setForm(current => ({
-                  ...current, post_call_mcp_servers: [...current.post_call_mcp_servers,
-                    { name: '', transport: 'http', url: '', token_env: '' }],
-                }))}>Add server</Button></div>
-              {form.post_call_mcp_servers.map((server, index) => <div className="agent-mcp-server" key={index}>
-                <div className="agent-mcp-server-heading"><Typography fontWeight={600}>MCP server {index + 1}</Typography>
-                  <Button size="small" color="error" onClick={() => setForm(current => ({
-                    ...current, post_call_mcp_servers: current.post_call_mcp_servers.filter((_, i) => i !== index),
-                  }))}>Remove</Button></div>
-                <div className="agent-mcp-fields">
-                  <TextField label="Server name" placeholder="crm" value={server.name}
-                    onChange={e => updateMcpServer(index, { name: e.target.value })} />
-                  <TextField select label="Transport" value={server.transport}
-                    onChange={e => updateMcpServer(index, { transport: e.target.value as 'http' | 'sse' })}>
-                    <MenuItem value="http">Streamable HTTP</MenuItem><MenuItem value="sse">SSE</MenuItem>
-                  </TextField>
-                  <TextField className="agent-mcp-url" label="MCP server URL" placeholder="https://mcp.example.com/mcp" value={server.url}
-                    onChange={e => updateMcpServer(index, { url: e.target.value })} />
-                  <TextField className="agent-mcp-token" label="Bearer token environment variable" placeholder="CRM_MCP_TOKEN"
-                    value={server.token_env || ''} onChange={e => updateMcpServer(index, { token_env: e.target.value })} />
+            <div className="agent-aftercall-grid">
+              <section className="agent-editor-field-panel agent-aftercall-prompt">
+                <div className="agent-editor-panel-heading"><div><span>INSTRUCTIONS</span>
+                  <Typography variant="subtitle1" fontWeight={700}>After-call system prompt</Typography>
+                  <Typography variant="body2" color="text.secondary">Tell the after-call agent what to extract and how to summarize it.</Typography></div></div>
+                <TextField label="Instructions for the after-call agent" multiline minRows={5} value={form.post_call_prompt}
+                  onChange={e => setForm({ ...form, post_call_prompt: e.target.value })} />
+              </section>
+              <section className="agent-editor-field-panel">
+                <div className="agent-editor-panel-heading"><div><span>KNOWLEDGE</span>
+                  <Typography variant="subtitle1" fontWeight={700}>After-call knowledge bases</Typography>
+                  <Typography variant="body2" color="text.secondary">Add reference material for summaries and evaluation.</Typography></div></div>
+                <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
+                  loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
+                  getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+                  value={(knowledgeBases.data || []).filter(base => form.post_call_knowledge_base_ids.includes(base.id))}
+                  onChange={(_, bases) => setForm(current => ({ ...current, post_call_knowledge_base_ids: bases.map(base => base.id) }))}
+                  renderInput={params => <TextField {...params} label="Knowledge bases" helperText={knowledgeBases.data?.length
+                    ? 'Selected text sources are included during evaluation.' : 'Create a knowledge base first from the sidebar.'} />} />
+              </section>
+              <section className="agent-editor-field-panel agent-aftercall-mcp">
+                <div className="agent-editor-panel-heading"><div><span>TOOLS</span>
+                  <Typography variant="subtitle1" fontWeight={700}>MCP tools</Typography>
+                  <Typography variant="body2" color="text.secondary">Connect workspace tools the after-call agent can use.</Typography></div></div>
+                <Autocomplete multiple options={mcpServers.data || []} loading={mcpServers.isPending}
+                  loadingText={<LoadingState label="Loading MCP servers…" variant="compact" />}
+                  getOptionLabel={(server: MCPServer) => server.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+                  value={(mcpServers.data || []).filter(server => form.post_call_mcp_server_ids.includes(server.id))}
+                  onChange={(_, selected) => setForm(current => ({ ...current, post_call_mcp_server_ids: selected.map(server => server.id) }))}
+                  renderInput={params => <TextField {...params} label="Workspace MCP servers" helperText={mcpServers.data?.length
+                    ? 'Select reusable servers for post-call tools.' : 'Create reusable servers from the MCP servers page.'} />} />
+                <div className="agent-mcp-editor">
+                  <div className="agent-mcp-heading"><div><Typography variant="subtitle2" fontWeight={650}>Custom MCP servers</Typography>
+                    <Typography variant="caption" color="text.secondary">Use a server URL and store any bearer token in a backend environment variable.</Typography></div>
+                    <Button size="small" startIcon={<Plus size={15} />} onClick={() => setForm(current => ({
+                      ...current, post_call_mcp_servers: [...current.post_call_mcp_servers,
+                        { name: '', transport: 'http', url: '', token_env: '' }],
+                    }))}>Add custom server</Button></div>
+                  {form.post_call_mcp_servers.map((server, index) => <div className="agent-mcp-server" key={index}>
+                    <div className="agent-mcp-server-heading"><Typography fontWeight={600}>Server {index + 1}</Typography>
+                      <Button size="small" color="error" onClick={() => setForm(current => ({
+                        ...current, post_call_mcp_servers: current.post_call_mcp_servers.filter((_, i) => i !== index),
+                      }))}>Remove</Button></div>
+                    <div className="agent-mcp-fields">
+                      <TextField label="Server name" placeholder="crm" value={server.name}
+                        onChange={e => updateMcpServer(index, { name: e.target.value })} />
+                      <TextField select label="Transport" value={server.transport}
+                        onChange={e => updateMcpServer(index, { transport: e.target.value as 'http' | 'sse' })}>
+                        <MenuItem value="http">Streamable HTTP</MenuItem><MenuItem value="sse">SSE</MenuItem>
+                      </TextField>
+                      <TextField className="agent-mcp-url" label="MCP server URL" placeholder="https://mcp.example.com/mcp" value={server.url}
+                        onChange={e => updateMcpServer(index, { url: e.target.value })} />
+                      <TextField className="agent-mcp-token" label="Bearer token environment variable" placeholder="CRM_MCP_TOKEN"
+                        value={server.token_env || ''} onChange={e => updateMcpServer(index, { token_env: e.target.value })} />
+                    </div>
+                  </div>)}
                 </div>
-              </div>)}
+              </section>
+              <section className="agent-editor-field-panel agent-aftercall-structured">
+                <div className="agent-editor-panel-heading"><div><span>STRUCTURED OUTPUT</span>
+                  <Typography variant="subtitle1" fontWeight={700}>Evaluation and response format</Typography>
+                  <Typography variant="body2" color="text.secondary">Choose what the after-call result should contain.</Typography></div></div>
+                <TextField label="Evaluation criteria · one per line" multiline minRows={3}
+                  value={criteriaText} onChange={e => setCriteriaText(e.target.value)} />
+                <TextField className="agent-json-schema-field" label="Response JSON schema" multiline minRows={5}
+                  value={schemaText} onChange={e => setSchemaText(e.target.value)} />
+              </section>
+              <section className="agent-editor-field-panel agent-aftercall-webhook">
+                <div className="agent-editor-panel-heading"><div><span>DELIVERY</span>
+                  <Typography variant="subtitle1" fontWeight={700}>Webhook delivery</Typography>
+                  <Typography variant="body2" color="text.secondary">Send the finished after-call result to your system.</Typography></div></div>
+                <TextField label="Webhook URL" placeholder="https://your-server.example/webhooks/chiefvoice"
+                  value={form.post_call_webhook_url} onChange={e => setForm({ ...form, post_call_webhook_url: e.target.value })}
+                  helperText="Called after a successful evaluation. HTTPS is required outside local development." />
+                <TextField label="Webhook credential environment variable" placeholder="CHIEFVOICE_WEBHOOK_TOKEN"
+                  value={form.post_call_webhook_token_env} onChange={e => setForm({ ...form, post_call_webhook_token_env: e.target.value })}
+                  helperText="Enter the environment variable name. Keep the secret value in the backend environment." />
+              </section>
             </div>
-            </div>
-            </>}
             {schemaError && <Alert severity="error">{schemaError}</Alert>}
           </Stack>
         </>}
