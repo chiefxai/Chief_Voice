@@ -9,6 +9,7 @@ import { api, customerPath, errorMessage, getKnowledgeBases, KnowledgeBaseDetail
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
+import { ResourceGridSkeleton } from './ResourceGridSkeleton';
 
 function encodeFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -79,7 +80,7 @@ export default function KnowledgeBasePage({ createRequest, onCreateHandled }: {
 
   return <div className="resource-page knowledge-page">
     {query.isError && <Alert severity="error">{errorMessage(query.error)}</Alert>}
-    {query.isPending ? <LoadingState label="Loading knowledge bases…" variant="page" />
+    {query.isPending ? <ResourceGridSkeleton className="knowledge-grid" label="Loading knowledge bases" />
       : query.data?.length ? <div className="resource-card-grid knowledge-grid">{query.data.map(base => <Paper key={base.id} className="resource-card knowledge-card" elevation={0}>
         <div className="knowledge-card-heading">
           <span className="knowledge-card-icon"><BookOpen size={20} /></span>

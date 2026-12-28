@@ -6,6 +6,7 @@ import { api, customerPath, errorMessage, getProviderProfiles, ProviderProfile }
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
+import { ResourceGridSkeleton } from './ResourceGridSkeleton';
 import { useNavigate } from 'react-router-dom';
 
 export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list' | 'create' }) {
@@ -72,7 +73,7 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
     saveSecurity.reset();
   }
 
-  if (query.isPending) return <LoadingState label="Loading WebSocket connections…" variant="page" />;
+  if (query.isPending) return <ResourceGridSkeleton className="provider-card-grid" label="Loading WebSocket connections" />;
   if (query.isError) return <Alert severity="error">{errorMessage(query.error)}</Alert>;
   const profiles = query.data.profiles.filter(profile => profile.kind === 'web');
   const providerName = (profile: ProviderProfile) => query.data.catalog.find(option =>
@@ -85,12 +86,13 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
     return <>
       <Dialog open fullWidth maxWidth="md" className="form-overlay-dialog websocket-create-dialog"
         onClose={() => navigate('/websocket')}>
+      <DialogTitle className="form-overlay-title websocket-create-dialog-title">
+        <div><Typography component="h2" variant="subtitle1">Add WebSocket connection</Typography>
+          <Typography variant="body2">Create a secure connection for browser and mobile clients.</Typography></div>
+        <IconButton aria-label="Close WebSocket form" onClick={() => navigate('/websocket')}><X size={18} /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers className="websocket-create-dialog-content">
       <div className="websocket-create-page">
-      <div className="websocket-create-page-heading">
-        <div className="eyebrow">Connection setup</div>
-        <Typography component="h2" variant="h4">Add WebSocket connection</Typography>
-        <Typography variant="body2" color="text.secondary">Create a secure connection for browser and mobile clients.</Typography>
-      </div>
       <Paper className="websocket-create-form-card" elevation={0}>
         <section className="websocket-create-details-section">
           <div className="websocket-form-section-heading"><span className="websocket-form-section-icon"><Wifi size={18} /></span>
@@ -113,15 +115,17 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
           </div>
         </section>
         {create.isError && <Alert severity="error">{errorMessage(create.error)}</Alert>}
-        <div className="websocket-create-footer"><div className="websocket-create-rule-note"><Info size={17} />
-          <span>Requests must match every rule you configure.</span></div>
-          <div className="websocket-create-actions"><Button variant="outlined" onClick={() => navigate('/websocket')}>Cancel</Button>
-            <Button variant="contained" disabled={!label.trim() || create.isPending} onClick={() => create.mutate()}>
-              {create.isPending ? <LoadingState label="Adding…" variant="compact" className="app-loading-button" /> : 'Create connection'}
-            </Button></div>
-        </div>
       </Paper>
       </div>
+      </DialogContent>
+      <DialogActions className="websocket-create-dialog-actions">
+        <div className="websocket-create-rule-note"><Info size={17} />
+          <span>Requests must match every rule you configure.</span></div>
+        <div className="websocket-create-actions"><Button variant="outlined" onClick={() => navigate('/websocket')}>Cancel</Button>
+          <Button variant="contained" disabled={!label.trim() || create.isPending} onClick={() => create.mutate()}>
+            {create.isPending ? <LoadingState label="Adding…" variant="compact" className="app-loading-button" /> : 'Create connection'}
+          </Button></div>
+      </DialogActions>
       </Dialog>
     </>;
   }

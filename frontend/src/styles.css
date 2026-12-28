@@ -4941,3 +4941,72 @@ body .MuiDialog-root .MuiDialogActions-root {
     line-height: 1.25;
   }
 }
+
+/* Shared resource-grid loading state. */
+.resource-grid-skeleton { align-content: start; }
+.resource-grid-skeleton-card.MuiPaper-root {
+  display: grid;
+  min-height: 190px;
+  align-content: start;
+  gap: 15px;
+  padding: 16px;
+  border: 1px solid var(--cv-border);
+  border-radius: 14px;
+  background: transparent !important;
+  box-shadow: none;
+}
+.resource-grid-skeleton-heading { display: flex; min-width: 0; align-items: center; gap: 11px; }
+.resource-grid-skeleton-heading > div { display: grid; min-width: 0; gap: 3px; }
+.resource-grid-skeleton-status { flex: 0 0 auto; margin-left: auto; }
+.resource-grid-skeleton-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.resource-grid-skeleton-footer { display: flex; align-items: center; gap: 10px; margin-top: auto; }
+.resource-grid-skeleton-footer > :first-child { flex: 1; }
+
+/* Settings panels and their nested summaries share the page surface. */
+.workspace-settings-page .settings-card.MuiPaper-root,
+.workspace-settings-page .settings-plan-summary,
+.workspace-settings-page .settings-plan-limits > div,
+.workspace-settings-page .settings-api-key-list-scroll {
+  background: var(--cv-canvas) !important;
+  background-image: none !important;
+}
+
+/* Give the profile control a visible light-theme hover and open state. */
+html[data-theme="light"] .sidebar-profile:hover,
+html[data-theme="light"] .sidebar-profile[aria-expanded="true"] {
+  border-color: #d7d7df !important;
+  background: #e9e9ee !important;
+  box-shadow: 0 0 0 1px rgba(28, 25, 38, .04) !important;
+}
+
+/* WebSocket creation uses the same dialog header, scrollable body, and actions row as other forms. */
+.form-overlay-dialog.websocket-create-dialog .websocket-create-dialog-title.MuiDialogTitle-root {
+  align-items: center;
+  padding: 17px 22px 14px;
+}
+.websocket-create-dialog-title > div { display: grid; min-width: 0; gap: 3px; }
+.websocket-create-dialog-title h2.MuiTypography-root { color: var(--cv-text); font-size: 16px; font-weight: 650; }
+.websocket-create-dialog-title .MuiTypography-body2 { color: var(--cv-muted); font-size: 12px; }
+.form-overlay-dialog.websocket-create-dialog .websocket-create-dialog-content.MuiDialogContent-root { padding: 19px 22px; }
+.form-overlay-dialog.websocket-create-dialog .websocket-create-page { width: 100%; margin: 0; padding: 0; }
+.form-overlay-dialog.websocket-create-dialog .websocket-create-form-card.MuiPaper-root {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none;
+}
+.form-overlay-dialog.websocket-create-dialog .websocket-create-dialog-actions.MuiDialogActions-root {
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 22px 17px;
+}
+@media (max-width: 600px) {
+  .form-overlay-dialog.websocket-create-dialog .websocket-create-dialog-content.MuiDialogContent-root { padding: 15px; }
+  .form-overlay-dialog.websocket-create-dialog .websocket-create-dialog-actions.MuiDialogActions-root { align-items: stretch; flex-direction: column; }
+  .form-overlay-dialog.websocket-create-dialog .websocket-create-dialog-actions .websocket-create-actions { justify-content: flex-end; }
+  .resource-grid-skeleton-card.MuiPaper-root { min-height: 170px; }
+}

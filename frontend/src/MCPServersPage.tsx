@@ -10,6 +10,7 @@ import MCPMark from './MCPMark';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
+import { ResourceGridSkeleton } from './ResourceGridSkeleton';
 
 type Draft = { name: string; transport: 'http' | 'sse'; url: string; token_env: string };
 const emptyDraft = (): Draft => ({ name: '', transport: 'http', url: '', token_env: '' });
@@ -45,7 +46,7 @@ export default function MCPServersPage({ createRequest, onCreateHandled }: {
 
   return <div className="resource-page mcp-page">
     {query.isError && <Alert severity="error">{errorMessage(query.error)}</Alert>}
-    {query.isPending ? <LoadingState label="Loading MCP servers…" variant="page" />
+    {query.isPending ? <ResourceGridSkeleton className="mcp-server-grid" label="Loading MCP servers" />
       : query.data?.length ? <div className="resource-card-grid mcp-server-grid">{query.data.map(server => <Paper className="resource-card mcp-server-card" key={server.id} elevation={0}>
           <div className="mcp-server-heading">
             <span className="mcp-server-icon"><MCPMark size={25} /></span>

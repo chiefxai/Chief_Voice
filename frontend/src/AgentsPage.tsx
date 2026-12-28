@@ -10,6 +10,7 @@ import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
+import { ResourceGridSkeleton } from './ResourceGridSkeleton';
 import { stageModelLabel } from './stageModelLabel';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
@@ -817,7 +818,9 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
 
   return <>
     {agentHeaderActions && agentHeaderSlot && createPortal(agentHeaderActions, agentHeaderSlot)}
-    {query.isPending ? <LoadingState label="Loading agents…" variant="page" />
+    {query.isPending ? isEditorPage
+      ? <LoadingState label="Preparing agent editor…" variant="page" />
+      : <ResourceGridSkeleton className="agent-grid" label="Loading agents" />
       : query.isError ? <Alert severity="error">{errorMessage(query.error)}</Alert>
         : isEditorPage ? null
         : agentId ? selectedAgent ? <Paper className="panel agent-detail-page" elevation={0}>
