@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronRight, Code2, ExternalLink, Moon, Sun } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, Code2, ExternalLink, Moon, Sun } from 'lucide-react';
 import { useColorMode } from './ColorModeProvider';
 
 const outboundExample = `curl -X POST "https://voice.elvoryx.in/customers/WORKSPACE_ID/outbound" \\
@@ -70,90 +70,111 @@ type DocumentationGuide = {
   summary: string;
   steps: string[];
   note?: string;
-  screenshot?: string;
 };
 
 const workspaceGuides: DocumentationGuide[] = [
-  { id: 'workspace-overview', title: 'Overview', summary: 'A workspace-wide snapshot of call activity, shared capacity, plan status, and credit balance.', screenshot: '/docs/screenshots/workspace-overview.svg', steps: [
-    'Choose the date range you want to review.', 'Review active sessions, recent call duration, capacity, and billing summary.',
-    'Open Call history or Usage to inspect the underlying records.',
-  ] },
-  { id: 'call-history', title: 'Call history', summary: 'Find a past or active call and inspect the session details available to your role.', steps: [
-    'Choose a date range and use the table search or filters to narrow the results.', 'Select a session to open its details.',
-    'Review status, direction, duration, transcript, recording, or post-call analysis when each is available.',
-  ], note: 'A recording or analysis may not be available for every call.' },
-  { id: 'inbound-calls', title: 'Inbound calls', summary: 'Review calls received through the workspace’s configured phone numbers.', steps: [
-    'Open Inbound to review the inbound call list and its date range.', 'Select a call to inspect its session details.',
-    'To receive new calls, connect a telephony provider, add a number, and assign an inbound-ready agent.',
-  ] },
-  { id: 'outbound-calls', title: 'Outbound calls', summary: 'Start one or more outbound calls through an assigned workspace phone number.', steps: [
-    'Choose an outbound-capable number and an agent assigned to that number.',
-    'Enter one destination for a single call, or multiple destinations for a batch.',
-    'Choose immediate dispatch or queue mode, review the request, and start it.',
-    'Follow the batch and individual call statuses in the resulting activity or Call history.',
-  ], note: 'The request is subject to workspace call limits, shared service capacity, credits, and provider restrictions.' },
-  { id: 'agents', title: 'Agents', summary: 'Create and configure the voice agent that handles live conversations and optional post-call work.', screenshot: '/docs/screenshots/agent-setup.svg', steps: [
-    'Choose Create agent and enter a recognizable name and connection type.',
-    'Select supported languages, speech models, voice, and style.',
-    'Set the live conversation behavior and any post-call analysis, knowledge, MCP, or webhook options offered in the wizard.',
-    'Save the agent, then use its details page to review configuration or run a test.',
-  ] },
-  { id: 'knowledge-bases', title: 'Knowledge base', summary: 'Create a collection of source material that agents can use when responding.', steps: [
-    'Create a knowledge base with a name and optional description.', 'Open Manage sources for that collection.',
-    'Add supported files or URLs, then wait for processing to finish.', 'Attach the ready knowledge base to an agent’s post-call or knowledge configuration as needed.',
-  ] },
-  { id: 'mcp-servers', title: 'MCP servers', summary: 'Register reusable Model Context Protocol servers for agent post-call integrations.', steps: [
-    'Choose Add MCP server and provide a unique name.', 'Select Streamable HTTP or SSE and enter the server endpoint.',
-    'If authentication is needed, store the secret in the backend environment and enter only its environment variable name.',
-    'Save the server and select it in the relevant agent configuration.',
-  ], note: 'Do not put bearer-token values in the server name or environment-variable-name field.' },
-  { id: 'phone-numbers', title: 'Phone numbers', summary: 'Connect telephony accounts, import provider numbers, and set their call direction and agent assignment.', steps: [
-    'Connect a supported telephony provider account.', 'Fetch or add a number from that connected account.',
-    'Configure whether the number handles inbound calls, outbound calls, or both.',
-    'Assign compatible agents and review the number’s status before using it.',
-  ] },
-  { id: 'websocket-connections', title: 'WebSocket connections', summary: 'Create a direct audio connection for browser or mobile clients and optionally restrict where it can be used.', screenshot: '/docs/screenshots/websocket-connection.svg', steps: [
-    'Choose Add connection and give it a name.', 'Enter allowed domains and IP addresses as separate entries; leave a list empty to allow any value for that rule.',
-    'Create the connection, then select it in an agent that uses a direct WebSocket connection.',
-  ], note: 'When both allowlists contain rules, requests must satisfy both the domain and IP rules.' },
-  { id: 'usage', title: 'Usage', summary: 'Review call records, provider usage, customer-facing charges, and available account credits.', steps: [
-    'Choose a date range and select the provider connection when reviewing provider usage.',
-    'Review call duration and recorded AI usage by STT, TTS, and LLM where reported.',
-    'Use the rate controls available to your role to review or update telephony usage rates.',
-    'Open credit details to review available, allocated, and used balance.',
-  ], note: 'Provider costs use provider-reported units. Customer prices follow the customer usage units configured by the platform.' },
-  { id: 'settings', title: 'Settings', summary: 'Review the shared account call plan, manage workspace API keys, and configure default call behavior.', steps: [
-    'Review the plan and its shared concurrency and call-start limits across the account’s workspaces.',
-    'Create a named API key for server-side integrations and copy it when it is shown; it cannot be displayed again.',
-    'Set platform recording, default live-test mode, and recording notice behavior.',
-    'Revoke API keys that should no longer be used.',
-  ], note: 'Treat API keys as credentials and keep them out of browser code, source control, and screenshots.' },
+  { id: 'workspace-overview', title: 'Overview', summary: 'Start here for a date-scoped summary of call activity, account-wide shared capacity, credit balance, and recent usage.', steps: [
+    'Use the date range control in the top right. Choose a preset or set From and To dates, then apply the range.',
+    'Read Session monitor for the number of active sessions and the recent call-duration chart. This section reflects the selected period.',
+    'Use the summary tiles to see session count, current capacity in use, average duration, and the recording mode.',
+    'Review Credit overview for available, allocated, and used balance. Open View usage for the detailed ledger.',
+    'Scroll to Call analytics and Recent calls to compare call mix, outcomes, duration, and individual sessions.',
+  ], note: 'The overview is a summary. Use Call history and Usage for record-level details.' },
+  { id: 'call-history', title: 'Call history', summary: 'Search the session log across WebSocket, inbound, and outbound channels and open a session for its available details.', steps: [
+    'Set the date range to narrow the time period.', 'Search by session ID, channel, or status; use Filter call history for additional filters.',
+    'Select a row to open session details. Check channel, start time, duration, and outcome first.',
+    'When present, inspect the transcript, recording, and post-call analysis from the detail view.',
+  ], note: 'Recordings and post-call analysis depend on the call configuration and may not exist for every session.' },
+  { id: 'inbound-calls', title: 'Inbound calls', summary: 'Review incoming phone calls and connect each workspace number to an agent that can handle inbound conversations.', steps: [
+    'Open Inbound and set a date range to focus the call list.', 'Open a row to see the session details, result, transcript, or recording when available.',
+    'For new inbound traffic, connect a provider under Phone numbers and add or import a number.',
+    'Enable inbound use for the number and assign an agent with a compatible connection. Confirm the number is active before sharing it.',
+  ], note: 'If calls do not reach an agent, check the number assignment, provider status, and the agent’s inbound connection settings.' },
+  { id: 'outbound-calls', title: 'Outbound calls', summary: 'Start one call or a batch of calls from a configured phone number and agent.', steps: [
+    'Choose a number enabled for outbound calling and an agent assigned to that number.',
+    'Add a destination in international format. Add more destinations to create a batch.',
+    'Choose immediate dispatch or queue mode. Immediate dispatch starts eligible jobs now; queue mode waits for capacity.',
+    'Review the number, agent, destinations, and mode before starting the batch.',
+    'Track batch progress and open individual sessions from Outbound or Call history.',
+  ], note: 'Dispatch is subject to account call limits, shared platform/runtime capacity, available credits, and telephony-provider restrictions.' },
+  { id: 'agents', title: 'Agents', summary: 'Build a voice agent, configure its call behavior and voice, then test it before assigning it to live traffic.', steps: [
+    'On Agents, select Create agent. Enter a clear name and choose Web & mobile, Phone calls, or both as the connection type.',
+    'On Voice, choose languages supported by the selected STT and TTS models. Pick a voice and style, then preview the voice if preview controls are available.',
+    'On Behavior, configure the system instructions and conversation settings. Expand Advanced model settings only when you need to tune model-specific values.',
+    'Review post-call options, knowledge sources, MCP integrations, and webhook settings that are relevant to this agent.',
+    'Save the agent. From its card or details page, use the play/test control to open a browser test. Grant microphone access when prompted and speak to the agent.',
+    'For phone testing, choose the phone-call test option and use a configured number. Confirm the test destination before starting.',
+  ], note: 'Test calls use real configured services and may consume account credits or provider usage.' },
+  { id: 'knowledge-bases', title: 'Knowledge base', summary: 'Organize files and links in collections, then connect a ready collection to an agent so it can use that material.', steps: [
+    'Select Create knowledge base and enter a short name and optional description.', 'Open Manage sources on the new collection.',
+    'Add supported files or URLs. Check the processing state and wait until the source is ready.',
+    'Return to Agents and attach the collection in the agent’s knowledge settings.',
+    'Run a browser test and ask a question covered by the source to check that retrieval works.',
+  ], note: 'Keep source content current. A source still processing or marked failed may not be available to an agent.' },
+  { id: 'mcp-servers', title: 'MCP servers', summary: 'Register reusable Model Context Protocol connections and make approved tools available to agent configurations.', steps: [
+    'Select Add MCP server and enter a recognizable name.', 'Choose Streamable HTTP or SSE, then enter the server endpoint.',
+    'Set allowed domains and IP ranges when the connection should be restricted.',
+    'For authenticated servers, configure the secret in the protected backend environment and reference its environment variable in the app.',
+    'Save the server, open its details to confirm the connection settings, then select it in the appropriate agent configuration.',
+  ], note: 'Never paste a bearer token or other secret into documentation, a server name, a screenshot, or a normal text field.' },
+  { id: 'phone-numbers', title: 'Phone numbers', summary: 'Connect telephony providers and manage the numbers, call directions, and agents used by the workspace.', steps: [
+    'Connect the supported telephony provider and complete its account setup.', 'Import or add a number through the connected provider.',
+    'Set the number’s inbound and outbound capabilities, then assign the agent used for each direction.',
+    'Check the provider and number status before using the number for a live call.',
+    'If a number should not receive or place calls, turn off the relevant direction or remove the assignment.',
+  ], note: 'Provider availability, number inventory, and call charges are controlled partly by the telephony provider.' },
+  { id: 'websocket-connections', title: 'WebSocket connections', summary: 'Create a reusable direct-audio connection for browser and mobile clients and restrict which origins and networks may use it.', steps: [
+    'Select Add connection and provide a name that identifies the client or application.',
+    'Add allowed domains one per entry. Press Enter after each hostname; wildcards can cover subdomains.',
+    'Add allowed IPv4/IPv6 addresses or CIDR ranges one per entry. Press Enter after each value.',
+    'Leave either list empty to allow any value for that rule. When both lists have entries, requests must match both the domain and IP rules.',
+    'Create the connection, then choose it in an agent configured for Web & mobile.',
+  ], note: 'Allowlist changes affect which clients can connect. Use narrow domain and IP rules when access should be restricted.' },
+  { id: 'usage', title: 'Usage', summary: 'Inspect activity and charges for calls, AI model usage, telephony, and credits over a selected period.', steps: [
+    'Choose a date range to scope the tables and summary values.', 'Review the credit summary before drilling into usage entries.',
+    'Open AI usage to review STT, TTS, and LLM components. Provider units and cost show your provider expense; customer units and cost show the amount billed to the account.',
+    'Review telephony usage separately because carrier pricing is distinct from AI service pricing.',
+    'Use table search, filters, and pagination to find a specific call or usage entry. Open a linked session for call context.',
+  ], note: 'AI customer charges use the customer pricing units configured by platform administration. Provider expense uses the provider’s actual metered units.' },
+  { id: 'settings', title: 'Settings', summary: 'Review the account-wide call allowance, manage workspace API keys, and choose default recording and test behavior.', steps: [
+    'Review Subscription plan. The concurrency and calls-per-minute allowance is shared across workspaces in the same account.',
+    'In API keys, enter a descriptive name and choose Generate API key. Copy the secret from the one-time result and store it in your server’s secret manager.',
+    'Check Call defaults to set platform recording and the default browser or phone-call test mode.',
+    'Use Recording notice to enable or disable the announcement used for phone calls.',
+    'Revoke an API key if it is no longer needed or may have been exposed.',
+  ], note: 'The API key is shown once. Do not add a key value to browser code, screenshots, tickets, or source control.' },
 ];
 
 const adminGuides: DocumentationGuide[] = [
-  { id: 'admin-analytics', title: 'Analytics', summary: 'Review platform-wide call, usage, and service activity over a selected date range.', steps: [
-    'Choose a date range in the analytics header.', 'Review summary metrics and charts for that period.',
-    'Use the available tables or filters to narrow the platform-wide results.',
-  ] },
-  { id: 'admin-pricing', title: 'Pricing', summary: 'Configure provider cost and customer-facing rates for AI models and telephony.', screenshot: '/docs/screenshots/admin-pricing.svg', steps: [
-    'Choose a service category, then a provider, then a model for STT, TTS, or LLM.',
-    'Set provider usage units and costs separately from customer usage units and charges.',
-    'For customer AI rates, choose the unit that matches your pricing plan, including active call seconds or minutes where offered.',
-    'Configure telephony rates separately, review the values, and save changes.',
-  ], note: 'Provider-metered expense and customer-billed usage are separate values. Never enter provider credentials in pricing fields.' },
-  { id: 'admin-credits', title: 'Credits', summary: 'Inspect shared owner balances and allocate account credits.', steps: [
-    'Find the account owner in the balances table.', 'Review allocated, used, and available balance.',
-    'Choose Allocate, enter an amount and reason, and confirm the grant.',
-  ] },
-  { id: 'admin-call-capacity', title: 'Call capacity', summary: 'Set account-level concurrency and call-start limits, plus platform-wide service safeguards.', steps: [
-    'Create or edit a reusable plan with concurrent-call and call-start-per-minute limits.',
-    'Set the default plan for new accounts or assign a plan to an account.',
-    'Review the service safeguards and ensure they are at least as high as the capacity you intend to offer.',
-  ], note: 'Account plans are shared across all workspaces belonging to that account. Platform/runtime safeguards can still be the tighter limit.' },
-  { id: 'admin-provider-catalog', title: 'Provider catalog', summary: 'Manage provider integrations and model options for Agents, LLM, STT, TTS, and Telephony.', steps: [
-    'Choose a catalog category and provider.', 'Review available models or capabilities and select the default where supported.',
-    'Configure provider credentials through the credential controls; secret values remain in the protected credential flow.',
-    'Save model, voice, language, or provider settings and check the active/default indicators.',
+  { id: 'admin-analytics', title: 'Analytics', summary: 'Review platform-wide call, service, and usage activity for a custom date range.', steps: [
+    'Open the date filter in the header. Set From and To dates or choose a preset, then apply.',
+    'Use summary cards to get platform totals for the selected period.',
+    'Read charts to spot changes in call volume, outcomes, and service activity.',
+    'Use tables and filters to investigate workspaces or records. Open a row for its details when available.',
+  ], note: 'The date filter scopes supported dashboard tables as well as summary charts.' },
+  { id: 'admin-pricing', title: 'Pricing', summary: 'Set actual provider expense and customer-facing rates independently for each model and service.', steps: [
+    'Choose LLM, STT, or TTS, then choose a provider and model. Configure telephony rates separately under Telephony.',
+    'For each input and output row, enter Provider usage unit and Provider cost using the provider’s actual metering unit.',
+    'Choose a separate Customer usage unit. AI customer units can include tokens, characters, seconds, or active call minutes.',
+    'Enter Customer usage cost. Set input and output charges separately; both may use overall active call time when time-based pricing is selected.',
+    'Review the values and currency, then save. Customer call charges combine the configured AI and telephony components.',
+  ], note: 'Provider costs are your expense. Customer rates determine the amount billed to the account; telephony charges remain separate from AI pricing.' },
+  { id: 'admin-credits', title: 'Credits', summary: 'Inspect shared account balances and add a credit allocation with an audit reason.', steps: [
+    'Choose a date range to review the relevant ledger period.', 'Find the account in the balances table and compare allocated, used, and available amounts.',
+    'Select Allocate, enter the amount and a clear reason, and submit the allocation.',
+    'Confirm the updated balance and review the corresponding ledger entry.',
+  ], note: 'Credit balances are shared by the account owner across that account’s workspaces.' },
+  { id: 'admin-call-capacity', title: 'Call capacity', summary: 'Configure shared account plans and platform-wide call admission safeguards.', steps: [
+    'Create or edit a plan. Set concurrent calls and call starts allowed in the rolling minute.',
+    'Set the default plan for new accounts. Assign a different plan to an account when needed.',
+    'Check that platform and runtime safeguards are high enough for the capacity you intend to offer.',
+    'Review account assignments and active use to see which plan is in effect.',
+  ], note: 'A plan allowance is shared across all workspaces under an account. Global platform or runtime limits may still block a call first.' },
+  { id: 'admin-provider-catalog', title: 'Provider catalog', summary: 'Manage which voice, LLM, STT, TTS, and telephony providers and models are available to the platform.', steps: [
+    'Open a catalog category and select a provider card to inspect its setup.', 'Review available models, languages, voices, and capabilities before changing defaults.',
+    'Configure credentials through protected controls. Keep secret values out of notes and ordinary text fields.',
+    'Set the default model or provider when supported, save, and verify active/default labels.',
+    'Check Pricing separately when changing provider expense or customer rates.',
   ] },
 ];
 
@@ -162,8 +183,8 @@ const apiSections = [
   ['api-direct', 'Direct WebSocket sessions'], ['api-tracking', 'Track a call'], ['api-errors', 'Errors and limits'],
 ];
 const documentationGroups = [
-  { title: 'Platform documentation', sections: [...workspaceGuides, ...adminGuides].map(({ id, title }) => [id, title]) },
-  { title: 'API documentation', sections: apiSections },
+  { id: 'platform', title: 'Platform documentation', sections: [...workspaceGuides, ...adminGuides].map(({ id, title }) => [id, title]) },
+  { id: 'api', title: 'API documentation', sections: apiSections },
 ];
 const allDocumentationSections = documentationGroups.flatMap(group => group.sections);
 
@@ -175,10 +196,6 @@ function PlatformGuideSection({ guide, category = 'PLATFORM DOCUMENTATION' }: {
     <div className="api-doc-section-type">{category}</div>
     <h2>{guide.title}</h2>
     <div className="api-doc-use-case"><small>USE CASE</small><p>{guide.summary}</p></div>
-    {guide.screenshot && <figure className="api-doc-guide-figure">
-      <img src={guide.screenshot} alt={`${guide.title} screen reference with example data`} loading="lazy" />
-      <figcaption>Screen reference · example data shown</figcaption>
-    </figure>}
     <h3>Steps</h3>
     <ol className="api-doc-steps">{guide.steps.map(step => <li key={step}>{step}</li>)}</ol>
     {guide.note && <p className="api-doc-guide-note">{guide.note}</p>}
@@ -207,6 +224,7 @@ function CodeExampleSwitcher({ examples }: { examples: { label: string; language
 export default function DocumentationPage() {
   const { mode, toggleMode } = useColorMode();
   const [activeSection, setActiveSection] = useState('workspace-overview');
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set(['platform', 'api']));
   const activeNavLink = useRef<HTMLAnchorElement | null>(null);
   useEffect(() => {
     const observer = new IntersectionObserver(entries => {
@@ -241,12 +259,20 @@ export default function DocumentationPage() {
     <div className="api-docs-layout">
       <aside className="api-docs-sidebar" aria-label="Documentation navigation">
         <div className="api-docs-sidebar-label"><BookOpen size={16} /> Documentation navigation</div>
-        <div className="api-docs-nav-groups">{documentationGroups.map(group => <div className="api-docs-nav-group" key={group.title}>
-          <div className="api-docs-nav-group-label">{group.title}</div>
-          <nav>{group.sections.map(([id, label]) => <a key={id} href={`#${id}`} className={activeSection === id ? 'is-active' : ''}
-            ref={activeSection === id ? activeNavLink : undefined} aria-current={activeSection === id ? 'location' : undefined}
-            onClick={() => setActiveSection(id)}>{label}</a>)}</nav>
-        </div>)}</div>
+        <div className="api-docs-nav-groups">{documentationGroups.map(group => {
+          const expanded = expandedGroups.has(group.id);
+          return <div className="api-doc-nav-group" key={group.title}>
+            <button type="button" className="api-docs-nav-group-toggle" aria-expanded={expanded}
+              aria-controls={`api-doc-nav-${group.id}`} onClick={() => setExpandedGroups(current => {
+                const next = new Set(current);
+                if (next.has(group.id)) next.delete(group.id); else next.add(group.id);
+                return next;
+              })}><span>{group.title}</span><ChevronDown size={15} className={expanded ? 'is-expanded' : ''} /></button>
+            {expanded && <nav id={`api-doc-nav-${group.id}`}>{group.sections.map(([id, label]) => <a key={id} href={`#${id}`} className={activeSection === id ? 'is-active' : ''}
+              ref={activeSection === id ? activeNavLink : undefined} aria-current={activeSection === id ? 'location' : undefined}
+              onClick={() => setActiveSection(id)}>{label}</a>)}</nav>}
+          </div>;
+        })}</div>
       </aside>
       <main className="api-docs-content">
         <div className="api-docs-eyebrow"><Code2 size={15} /> DEVELOPER DOCUMENTATION</div>
