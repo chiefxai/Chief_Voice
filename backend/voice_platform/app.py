@@ -2601,6 +2601,7 @@ class PlatformProviderRateBody(BaseModel):
     model_id: str | None = Field(default=None, max_length=120)
     metric: str = Field(min_length=1, max_length=80)
     provider_cost: str | None = Field(default=None, max_length=50)
+    customer_unit: str | None = Field(default=None, max_length=32)
     customer_price: str | None = Field(default=None, max_length=50)
     first_pulse_seconds: int | None = Field(default=None, ge=1, le=3600)
     incremental_pulse_seconds: int | None = Field(default=None, ge=1, le=3600)
@@ -4006,6 +4007,7 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                         "category": category, "provider_id": provider_id, "model_id": model_id,
                         "metric": metric, "quantity": quantity,
                         "provider_rate": price.get("provider_cost"),
+                        "customer_unit": price.get("customer_unit"),
                         "customer_rate": price.get("customer_price"),
                         "currency": platform_pricing_snapshot["currency"],
                     })

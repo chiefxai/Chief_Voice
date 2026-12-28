@@ -9,21 +9,25 @@ import sqlite3
 from uuid import uuid4
 
 from .database import connect as db_connect, database_location, ensure_database_parent
+from .pricing_units import customer_units_per_provider_unit
 
 
 def _timestamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
-def _cost(quantity: float, metric: str, rate: str | None) -> float | None:
+def _cost(quantity: float, metric: str, rate: str | None, customer_unit: str | None = None) -> float | None:
     if rate is None:
         return None
     try:
         amount = float(rate)
     except (TypeError, ValueError):
         return None
-    divisor = 1_000_000 if metric.endswith("_tokens_1m") else 1
-    return quantity * amount / divisor
+    try:
+        scale = float(customer_units_per_provider_unit(metric, customer_unit))
+    except ValueError:
+        return None
+    return quantity * amount * scale
 
 
 class UsageMeterStore:
@@ -56,6 +60,7 @@ class UsageMeterStore:
                     metric TEXT NOT NULL,
                     quantity REAL NOT NULL CHECK(quantity >= 0),
                     provider_rate TEXT,
+                    customer_unit TEXT,
                     customer_rate TEXT,
                     currency TEXT NOT NULL,
                     occurred_at TEXT NOT NULL
@@ -63,6 +68,9 @@ class UsageMeterStore:
                 CREATE INDEX IF NOT EXISTS ai_usage_events_session
                     ON ai_usage_events(customer_id, session_id, occurred_at);
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(ai_usage_events)")}
+            if "customer_unit" not in columns:
+                db.execute("ALTER TABLE ai_usage_events ADD COLUMN customer_unit TEXT")
 
     def record_many(self, customer_id: str, session_id: str, entries: list[dict]) -> None:
         if not entries:
@@ -83,7 +91,8 @@ class UsageMeterStore:
                 continue
             event_id = str(entry.get("event_id") or uuid4())
             rows.append((event_id, customer_id, session_id, category, provider_id, model_id,
-                         metric, float(quantity), entry.get("provider_rate"), entry.get("customer_rate"),
+                         metric, float(quantity), entry.get("provider_rate"), entry.get("customer_unit"),
+                         entry.get("customer_rate"),
                          currency, _timestamp()))
             credit_rows.append({**entry, "event_id": event_id})
         if not rows:
@@ -92,8 +101,8 @@ class UsageMeterStore:
             db.executemany("""
                 INSERT INTO ai_usage_events
                     (event_id, customer_id, session_id, category, provider_id, model_id, metric,
-                     quantity, provider_rate, customer_rate, currency, occurred_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     quantity, provider_rate, customer_unit, customer_rate, currency, occurred_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (event_id) DO NOTHING
             """, rows)
         if self.credit_ledger is not None:
@@ -104,7 +113,7 @@ class UsageMeterStore:
         with self._connection() as db:
             rows = db.execute("""
                 SELECT category, provider_id, model_id, metric, quantity, provider_rate,
-                       customer_rate, currency
+                       customer_unit, customer_rate, currency
                 FROM ai_usage_events
                 WHERE customer_id = ? AND session_id = ?
                 ORDER BY occurred_at, event_id
@@ -123,11 +132,12 @@ class UsageMeterStore:
         currency = str(rows[0]["currency"] or "USD")
         for row in rows:
             key = (row["category"], row["provider_id"], row["model_id"], row["metric"],
-                   row["provider_rate"], row["customer_rate"], row["currency"])
+                   row["provider_rate"], row["customer_unit"], row["customer_rate"], row["currency"])
             group = grouped.setdefault(key, {
                 "category": row["category"], "provider_id": row["provider_id"],
                 "model_id": row["model_id"], "metric": row["metric"], "quantity": 0.0,
                 "provider_rate": row["provider_rate"], "customer_rate": row["customer_rate"],
+                "customer_unit": row["customer_unit"],
                 "currency": row["currency"],
             })
             group["quantity"] += float(row["quantity"])
@@ -141,7 +151,8 @@ class UsageMeterStore:
                 "model_id": group["model_id"], "metric": metric, "quantity": quantity,
                 "currency": group["currency"],
                 "provider_cost": _cost(quantity, metric, group["provider_rate"]),
-                "customer_price": _cost(quantity, metric, group["customer_rate"]),
+                "customer_unit": group["customer_unit"],
+                "customer_price": _cost(quantity, metric, group["customer_rate"], group["customer_unit"]),
             })
 
         def stage_summary(category: str) -> dict:

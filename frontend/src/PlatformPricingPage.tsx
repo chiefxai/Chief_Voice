@@ -11,7 +11,8 @@ import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
 const currencies = ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'JPY'];
-type Draft = { provider_cost: string; customer_price: string; first_pulse_seconds: string; incremental_pulse_seconds: string };
+type Draft = { provider_cost: string; customer_unit: string; customer_price: string;
+  first_pulse_seconds: string; incremental_pulse_seconds: string };
 
 export default function PlatformPricingPage() {
   const notify = useToast();
@@ -30,7 +31,8 @@ export default function PlatformPricingPage() {
     if (!pricing.data) return;
     setCurrency(pricing.data.currency);
     setDrafts(Object.fromEntries(pricing.data.rates.map(rate => [rateKey(rate), {
-      provider_cost: rate.provider_cost || '', customer_price: rate.customer_price || '',
+      provider_cost: rate.provider_cost || '', customer_unit: rate.customer_unit || '',
+      customer_price: rate.customer_price || '',
       first_pulse_seconds: String(rate.first_pulse_seconds ?? 60),
       incremental_pulse_seconds: String(rate.incremental_pulse_seconds ?? 60),
     }])));
@@ -53,6 +55,7 @@ export default function PlatformPricingPage() {
   const hasUnsavedChanges = useMemo(() => currency !== (pricing.data?.currency || 'USD') || allRows.some(rate => {
     const draft = drafts[rateKey(rate)];
     return draft && (draft.provider_cost !== (rate.provider_cost || '') || draft.customer_price !== (rate.customer_price || '')
+      || draft.customer_unit !== (rate.customer_unit || '')
       || draft.first_pulse_seconds !== String(rate.first_pulse_seconds ?? 60)
       || draft.incremental_pulse_seconds !== String(rate.incremental_pulse_seconds ?? 60));
   }), [allRows, drafts, currency, pricing.data?.currency]);
@@ -60,6 +63,7 @@ export default function PlatformPricingPage() {
     rates: allRows.map(rate => {
       const draft = drafts[rateKey(rate)];
       return { ...rate, provider_cost: draft.provider_cost, customer_price: draft.customer_price,
+        customer_unit: rate.category === 'telephony' ? null : draft.customer_unit,
         first_pulse_seconds: rate.category === 'telephony' ? Number(draft.first_pulse_seconds) : null,
         incremental_pulse_seconds: rate.category === 'telephony' ? Number(draft.incremental_pulse_seconds) : null };
     }) }),
@@ -69,7 +73,8 @@ export default function PlatformPricingPage() {
   function update(rate: PlatformPricingRate, field: keyof Draft, value: string) {
     const key = rateKey(rate);
     setDrafts(current => {
-      const draft = current[key] || { provider_cost: '', customer_price: '', first_pulse_seconds: '60', incremental_pulse_seconds: '60' };
+      const draft = current[key] || { provider_cost: '', customer_unit: rate.customer_unit || '', customer_price: '',
+        first_pulse_seconds: '60', incremental_pulse_seconds: '60' };
       return { ...current, [key]: { ...draft, [field]: value } };
     });
   }
@@ -110,27 +115,31 @@ export default function PlatformPricingPage() {
       <div className="platform-pricing-panel-heading">
         <div className="platform-pricing-category-title"><Button size="small" startIcon={<ArrowLeft size={15} />} onClick={() => { setSelectedCategory(null); setSelectedProvider(null); setSelectedModel(null); }}>All services</Button>
           <div><Typography component="h2">{serviceName(selectedCategory)} rates{selectedProvider ? ` · ${providerRows[0]?.provider_label || selectedProvider}` : ''}{selectedModel ? ` · ${selectedModel}` : ''}</Typography>
-          <Typography variant="body2" color="text.secondary">Select a provider{selectedCategory !== 'telephony' ? ', then a model,' : ''} to set provider costs and customer prices.</Typography></div></div>
+          <Typography variant="body2" color="text.secondary">Select a provider{selectedCategory !== 'telephony' ? ', then a model,' : ''} to set provider usage and cost separately from customer usage and cost.</Typography></div></div>
         <span>{configuredCount} / {rows.length} configured</span>
       </div>
       {!selectedProvider && <section className="platform-pricing-categories" aria-label="Providers">{providers.map(provider => <button className="platform-pricing-category" key={provider.provider_id} onClick={() => { setSelectedProvider(provider.provider_id); setSelectedModel(null); }}><span className="platform-pricing-category-copy"><strong>{provider.provider_label}</strong><small>{categoryRows.filter(rate => rate.provider_id === provider.provider_id && (rate.provider_cost || rate.customer_price)).length} configured rates</small></span><span className="platform-pricing-category-arrow">→</span></button>)}</section>}
       {selectedProvider && selectedCategory !== 'telephony' && !selectedModel && <><section className="platform-pricing-categories" aria-label="Models">{models.map(model => <button className="platform-pricing-category" key={model} onClick={() => setSelectedModel(model)}><span className="platform-pricing-category-copy"><strong>{model}</strong><small>{providerRows.filter(rate => rate.model_id === model && (rate.provider_cost || rate.customer_price)).length} configured rates</small></span><span className="platform-pricing-category-arrow">→</span></button>)}</section><Button size="small" onClick={() => { window.location.href = `/platform/${selectedCategory}`; }}>Manage {serviceName(selectedCategory).toLowerCase()} models</Button></>}
       {selectedProvider && (selectedCategory === 'telephony' || selectedModel) && <Button size="small" startIcon={<ArrowLeft size={15} />} onClick={() => selectedCategory === 'telephony' ? setSelectedProvider(null) : setSelectedModel(null)}>{selectedCategory === 'telephony' ? 'Providers' : 'Models'}</Button>}
       {selectedProvider && (selectedCategory === 'telephony' || selectedModel) && <>
-      {pricing.isPending ? <TableLoadingSkeleton columns={6} rows={7} label="Loading provider rates" /> : <>
+      {pricing.isPending ? <TableLoadingSkeleton columns={7} rows={7} label="Loading provider rates" /> : <>
         <div className="platform-pricing-table-wrap">
-          <ResizableTable id="platform-pricing" className="platform-pricing-table" minWidth={900} columns={[
+          <ResizableTable id="platform-pricing" className="platform-pricing-table" minWidth={1120} columns={[
             { id: 'service', label: 'Service', width: 130, minWidth: 95 },
             { id: 'provider', label: 'Provider', width: 130, minWidth: 100 },
-            { id: 'usage-unit', label: 'Usage unit', width: 130, minWidth: 100 },
-            { id: 'provider-cost', label: `Provider cost / unit (${currency})`, width: 190, minWidth: 145 },
-            { id: 'customer-price', label: `Customer price / unit (${currency})`, width: 210, minWidth: 155 },
-            { id: 'price-difference', label: 'Price difference', width: 150, minWidth: 110 },
+            { id: 'provider-usage-unit', label: 'Provider usage unit', width: 160, minWidth: 125 },
+            { id: 'provider-cost', label: `Provider cost (${currency})`, width: 170, minWidth: 135 },
+            { id: 'customer-usage-unit', label: 'Customer usage unit', width: 170, minWidth: 135 },
+            { id: 'customer-price', label: `Customer usage cost (${currency})`, width: 210, minWidth: 165 },
+            { id: 'price-difference', label: `Margin per provider unit (${currency})`, width: 220, minWidth: 175 },
           ]}><tbody>{visibleRows.map(rate => {
-              const draft = drafts[rateKey(rate)] || { provider_cost: '', customer_price: '', first_pulse_seconds: '60', incremental_pulse_seconds: '60' };
+              const draft = drafts[rateKey(rate)] || { provider_cost: '', customer_unit: rate.customer_unit || '',
+                customer_price: '', first_pulse_seconds: '60', incremental_pulse_seconds: '60' };
               const cost = Number(draft.provider_cost); const price = Number(draft.customer_price);
+              const customerPricePerProviderUnit = price * rate.customer_units_per_provider_unit;
               const spread = draft.provider_cost !== '' && draft.customer_price !== '' && Number.isFinite(cost) && Number.isFinite(price)
-                ? `${(price - cost >= 0 ? '+' : '')}${(price - cost).toFixed(4)} ${currency}` : '—';
+                ? `${(customerPricePerProviderUnit - cost >= 0 ? '+' : '')}${(customerPricePerProviderUnit - cost).toFixed(6)} ${currency}` : '—';
+              const selectedCustomerUnit = rate.customer_unit_options.find(unit => unit.value === draft.customer_unit);
               return <tr key={rateKey(rate)}>
                 <td><span className="platform-service-label">{serviceName(rate.category)}</span></td>
                 <td><strong>{rate.provider_label}</strong></td>
@@ -144,8 +153,15 @@ export default function PlatformPricingPage() {
                 </div>}</td>
                 <td><TextField className="platform-price-input" size="small" type="number" inputProps={{ min: 0, step: 'any', 'aria-label': `${rate.provider_label} provider cost per ${rate.metric_label}` }}
                   value={draft.provider_cost} onChange={event => update(rate, 'provider_cost', event.target.value)} placeholder="Not set" /></td>
-                <td><TextField className="platform-price-input" size="small" type="number" inputProps={{ min: 0, step: 'any', 'aria-label': `${rate.provider_label} customer price per ${rate.metric_label}` }}
-                  value={draft.customer_price} onChange={event => update(rate, 'customer_price', event.target.value)} placeholder="Not set" /></td>
+                <td>{rate.category === 'telephony' ? <span>Same as provider unit</span> :
+                  <TextField className="platform-price-input" select size="small" label="Customer usage unit"
+                    value={draft.customer_unit || rate.customer_unit || ''}
+                    onChange={event => update(rate, 'customer_unit', event.target.value)}>
+                    {rate.customer_unit_options.map(unit => <MenuItem key={unit.value} value={unit.value}>{unit.label}</MenuItem>)}
+                  </TextField>}</td>
+                <td><TextField className="platform-price-input" size="small" type="number" inputProps={{ min: 0, step: 'any', 'aria-label': `${rate.provider_label} customer price per ${selectedCustomerUnit?.label || rate.metric_label}` }}
+                  value={draft.customer_price} onChange={event => update(rate, 'customer_price', event.target.value)} placeholder="Not set" />
+                  {rate.category !== 'telephony' && <div className="platform-customer-unit-caption">per {selectedCustomerUnit?.label.toLowerCase() || rate.customer_unit}</div>}</td>
                 <td>{spread}</td>
               </tr>;
             })}</tbody></ResizableTable>

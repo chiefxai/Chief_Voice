@@ -659,6 +659,7 @@ def run_one_job(store: PostCallStore, evaluator: Evaluator, lease_seconds: int =
                     rate = rates.get((usage["category"], usage["provider_id"], usage.get("model_id"), usage["metric"]), {})
                     rows.append({**usage, "event_id": f"postcall:{job.job_id}:{usage['metric']}",
                                  "provider_rate": rate.get("provider_cost"),
+                                 "customer_unit": rate.get("customer_unit"),
                                  "customer_rate": rate.get("customer_price"),
                                  "currency": snapshot["currency"]})
                 usage_meter.record_many(job.customer_id, job.session_id, rows)

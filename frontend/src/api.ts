@@ -96,7 +96,8 @@ export const removeWorkspaceMember = async (workspaceId: string, userId: string)
 export type PlatformPricingRate = { category: 'telephony' | 'stt' | 'tts' | 'llm'; provider_id: string;
   provider_label: string; model_id: string | null; metric: string; metric_label: string; provider_cost: string | null;
   first_pulse_seconds: number | null; incremental_pulse_seconds: number | null;
-  customer_price: string | null; updated_at: string | null };
+  customer_unit: string | null; customer_unit_options: { value: string; label: string }[];
+  customer_units_per_provider_unit: number; customer_price: string | null; updated_at: string | null };
 export type PlatformPricing = { currency: string; rates: PlatformPricingRate[] };
 export const getPlatformPricing = async () => (await api.get<PlatformPricing>('/platform-admin/pricing')).data;
 export const savePlatformPricing = async (pricing: PlatformPricing) =>
@@ -261,7 +262,8 @@ export type AiUsage = {
   provider_cost: number | null; customer_price: number | null; currency: string;
   provider_cost_complete: boolean; customer_price_complete: boolean; usage_missing?: boolean;
   breakdown: { category: 'stt' | 'tts' | 'llm'; provider_id: string; model_id: string; metric: string;
-    quantity: number; currency?: string; provider_cost: number | null; customer_price: number | null }[];
+    quantity: number; currency?: string; provider_cost: number | null; customer_unit?: string | null;
+    customer_price: number | null }[];
 };
 export type Call = {
   session_id: string; channel: string; provider: string | null; number_id: string | null;

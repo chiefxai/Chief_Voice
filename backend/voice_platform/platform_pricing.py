@@ -11,6 +11,9 @@ from typing import Iterator
 
 from .stage_providers import stage_catalog
 from .platform_models import PlatformModelCatalogStore
+from .pricing_units import (
+    customer_unit_options, customer_units_per_provider_unit, default_customer_unit, normalize_customer_unit,
+)
 from .telephony_providers import TELEPHONY_PROVIDERS
 
 
@@ -73,7 +76,8 @@ class PlatformPricingStore:
                 );
                 CREATE TABLE IF NOT EXISTS platform_model_rates (
                     category TEXT NOT NULL, provider_id TEXT NOT NULL, model_id TEXT NOT NULL,
-                    metric TEXT NOT NULL, provider_cost TEXT, customer_price TEXT, updated_at TEXT NOT NULL,
+                    metric TEXT NOT NULL, provider_cost TEXT, customer_unit TEXT, customer_price TEXT,
+                    updated_at TEXT NOT NULL,
                     PRIMARY KEY(category, provider_id, model_id, metric)
                 );
                 INSERT INTO platform_pricing_meta (singleton, currency) VALUES (1, 'USD')
@@ -87,6 +91,9 @@ class PlatformPricingStore:
             meta_columns = {row["name"] for row in db.execute("PRAGMA table_info(platform_pricing_meta)")}
             if "ai_customer_price_per_minute" not in meta_columns:
                 db.execute("ALTER TABLE platform_pricing_meta ADD COLUMN ai_customer_price_per_minute TEXT")
+            model_rate_columns = {row["name"] for row in db.execute("PRAGMA table_info(platform_model_rates)")}
+            if "customer_unit" not in model_rate_columns:
+                db.execute("ALTER TABLE platform_model_rates ADD COLUMN customer_unit TEXT")
 
     def get(self) -> dict:
         with self._connection() as db:
@@ -105,8 +112,13 @@ class PlatformPricingStore:
                     for metric, metric_label in METRICS[category]:
                         row = model_saved.get((category, provider["provider_id"], model_id, metric),
                                               saved.get((category, provider["provider_id"], metric), {}))
+                        unit = row.get("customer_unit") or default_customer_unit(metric)
                         entries.append({**provider, "model_id": model_id, "metric": metric,
                             "metric_label": metric_label, "provider_cost": row.get("provider_cost"),
+                            "customer_unit": unit,
+                            "customer_unit_options": customer_unit_options(metric),
+                            "customer_units_per_provider_unit": float(
+                                customer_units_per_provider_unit(metric, unit)),
                             "customer_price": row.get("customer_price"), "first_pulse_seconds": None,
                             "incremental_pulse_seconds": None, "updated_at": row.get("updated_at")})
                 continue
@@ -114,6 +126,8 @@ class PlatformPricingStore:
                 row = saved.get((category, provider["provider_id"], metric), {})
                 entries.append({**provider, "model_id": None, "metric": metric, "metric_label": metric_label,
                                 "provider_cost": row.get("provider_cost"),
+                                "customer_unit": None, "customer_unit_options": [],
+                                "customer_units_per_provider_unit": 1,
                                 "customer_price": row.get("customer_price"),
                                 "first_pulse_seconds": (row.get("first_pulse_seconds") or 60)
                                 if category == "telephony" else None,
@@ -135,7 +149,8 @@ class PlatformPricingStore:
                        for model_id in provider.get("models", []) for metric, _ in METRICS[stage])
         if len(rates) > len(allowed):
             raise ValueError("Too many provider rate entries")
-        normalized: list[tuple[str, str, str, str | None, str | None, int | None, int | None]] = []
+        normalized_provider: list[tuple[str, str, str, str | None, str | None, int | None, int | None]] = []
+        normalized_models: list[tuple[str, str, str, str, str | None, str | None, str]] = []
         seen: set[tuple[str, str, str | None, str]] = set()
         for entry in rates:
             key = (entry.get("category"), entry.get("provider_id"), entry.get("model_id"), entry.get("metric"))
@@ -154,9 +169,12 @@ class PlatformPricingStore:
             else:
                 first = incremental = None
             if key[0] == "telephony":
-                normalized.append((key[0], key[1], key[3], cost, price, first, incremental))
+                if entry.get("customer_unit") not in (None, ""):
+                    raise ValueError("Customer usage units can only be configured for AI model rates")
+                normalized_provider.append((key[0], key[1], key[3], cost, price, first, incremental))
             else:
-                normalized.append((key[0], key[1], key[2], key[3], cost, price))
+                unit = normalize_customer_unit(key[3], entry.get("customer_unit"))
+                normalized_models.append((key[0], key[1], key[2], key[3], cost, price, unit))
             seen.add(key)
         updated_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         with self._connection() as db:
@@ -167,9 +185,10 @@ class PlatformPricingStore:
                 (category, provider_id, metric, provider_cost, customer_price,
                  first_pulse_seconds, incremental_pulse_seconds, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                [(*entry, updated_at) for entry in normalized if entry[0] == "telephony"])
+                [(*entry, updated_at) for entry in normalized_provider])
             db.executemany("""INSERT INTO platform_model_rates
-                (category, provider_id, model_id, metric, provider_cost, customer_price, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                [(*entry, updated_at) for entry in normalized if entry[0] != "telephony"])
+                (category, provider_id, model_id, metric, provider_cost, customer_price, customer_unit, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                [(category, provider, model, metric, cost, price, unit, updated_at)
+                 for category, provider, model, metric, cost, price, unit in normalized_models])
         return self.get()

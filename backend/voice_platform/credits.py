@@ -15,6 +15,7 @@ from typing import Iterator
 from uuid import uuid4
 
 from .database import connect as db_connect, database_location, ensure_database_parent
+from .pricing_units import customer_units_per_provider_unit
 
 _CENT = Decimal("0.00000001")
 
@@ -45,9 +46,11 @@ def _usage_amount(row: dict) -> Decimal:
     if not quantity.is_finite() or not rate.is_finite() or quantity <= 0 or rate < 0:
         return Decimal(0)
     metric = str(row.get("metric", ""))
-    divisor = Decimal(60) if metric == "ai_call_seconds" else (
-        Decimal(1_000_000) if metric.endswith("_tokens_1m") else Decimal(1))
-    return (quantity * rate / divisor).quantize(_CENT, rounding=ROUND_HALF_UP)
+    try:
+        scale = customer_units_per_provider_unit(metric, row.get("customer_unit"))
+    except ValueError:
+        return Decimal(0)
+    return (quantity * rate * scale).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 def _summarize_amounts(rows) -> dict[str, dict]:
@@ -221,7 +224,7 @@ class CreditLedgerStore:
         account_id = account_id or (self.account_resolver(customer_id) if self.account_resolver else None) or customer_id
         with self._connection() as db:
             rows = db.execute("""SELECT event_id, category, provider_id, model_id, metric, quantity,
-                customer_rate, currency FROM ai_usage_events WHERE customer_id = ?
+                customer_unit, customer_rate, currency FROM ai_usage_events WHERE customer_id = ?
                 AND customer_rate IS NOT NULL AND quantity > 0 AND NOT EXISTS (
                     SELECT 1 FROM workspace_credit_ledger ledger
                     WHERE ledger.customer_id = ?
