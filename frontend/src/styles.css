@@ -4598,3 +4598,45 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .form-overlay-dialog.agent-editor-dialog .MuiDialogContent-root { padding: 0 15px; }
   .form-overlay-dialog.websocket-create-dialog .websocket-create-page { padding-right: 15px; padding-left: 15px; }
 }
+
+/* Every application dialog uses the same canvas, header, body, and footer. */
+body .MuiDialog-root .MuiDialog-paper {
+  overflow: hidden;
+  border: 1px solid var(--cv-border-strong) !important;
+  border-radius: 16px !important;
+  color: var(--cv-text) !important;
+  background: var(--cv-canvas) !important;
+  background-image: none !important;
+  box-shadow: 0 26px 76px rgba(0, 0, 0, .48) !important;
+}
+body .MuiDialog-root .MuiDialogTitle-root {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 22px !important;
+  border-bottom: 1px solid var(--cv-border) !important;
+  color: var(--cv-text) !important;
+  font: 650 16px/1.35 "Space Grotesk", sans-serif;
+}
+body .MuiDialog-root .MuiDialogContent-root {
+  min-height: 0;
+  padding: 18px 22px !important;
+  overflow-y: auto;
+  border: 0 !important;
+  color: var(--cv-text) !important;
+}
+body .MuiDialog-root .MuiDialogActions-root {
+  min-height: 60px;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 11px 22px 15px !important;
+  border-top: 1px solid var(--cv-border) !important;
+}
+@media (max-width: 600px) {
+  body .MuiDialog-root .MuiDialog-paper { max-height: 96vh; border-radius: 14px !important; }
+  body .MuiDialog-root .MuiDialogTitle-root { min-height: 52px; padding: 13px 16px !important; }
+  body .MuiDialog-root .MuiDialogContent-root { padding: 15px 16px !important; }
+  body .MuiDialog-root .MuiDialogActions-root { padding: 10px 16px 13px !important; }
+}
