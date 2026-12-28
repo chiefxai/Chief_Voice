@@ -1444,6 +1444,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
     </header>
     <div className="content platform-admin-content">
       <Routes>
+        <RouterRoute path="/platform" element={<Navigate to={platformAdminPaths.Analytics} replace />} />
         <RouterRoute path="/platform/analytics" element={<PlatformAnalyticsPage />} />
         <RouterRoute path="/platform/pricing" element={<PlatformPricingPage />} />
         <RouterRoute path="/platform/credits" element={<PlatformCreditsPage />} />
@@ -1488,7 +1489,7 @@ export default function App() {
   const firstAvailableRoute = dashboardRoutes.find(([page]) => page !== 'Platform pricing' && page !== 'Feature flags')?.[1];
   const fallbackPath = firstAvailableRoute || (session.is_super_admin ? pagePaths['Feature flags'] : '/features-disabled');
   return <PermissionsProvider role={(workspace.role || 'viewer') as WorkspaceRole}><Routes>
-    <RouterRoute path="/" element={<Navigate to={fallbackPath} replace />} />
+    <RouterRoute path="/" element={<Navigate to={featureEnabled('overview') ? pagePaths.Overview : fallbackPath} replace />} />
     {dashboardRoutes.map(([page, path]) => <RouterRoute key={page} path={path} element={<Dashboard session={session} featureEnabled={featureEnabled} />} />)}
     {featureEnabled('call_history') && <RouterRoute path={`${pagePaths['Call history']}/:sessionId`} element={<Dashboard session={session} featureEnabled={featureEnabled} />} />}
     {featureEnabled('agents') && <RouterRoute path={`${pagePaths.Agents}/new`} element={<Dashboard session={session} featureEnabled={featureEnabled} />} />}
