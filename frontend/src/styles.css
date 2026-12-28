@@ -4223,3 +4223,71 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .phone-connect-stepper { grid-template-columns: 1fr; gap: 8px; }
   .phone-connect-stepper > i { display: none; }
 }
+
+/* Provider detail dialogs share a compact settings-first layout. */
+.platform-provider-details-dialog .MuiDialog-paper { width: min(1120px, calc(100vw - 32px)); max-height: min(92vh, 980px); border: 1px solid var(--cv-border); border-radius: 18px; background: var(--cv-bg); }
+.platform-provider-details-dialog .MuiDialogTitle-root { padding: 22px 26px 17px; border-bottom: 1px solid var(--cv-border); }
+.platform-provider-dialog-title-copy { display: flex !important; align-items: center; gap: 13px; }
+.platform-provider-dialog-title-copy > div { display: grid; gap: 2px; }
+.platform-provider-dialog-title-copy h2.MuiTypography-root { margin: 0; color: var(--cv-text); font: 600 23px/1.22 "Space Grotesk", sans-serif; }
+.platform-provider-dialog-title-copy .MuiTypography-body2 { color: var(--cv-muted); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.platform-provider-dialog-title-copy .MuiTypography-overline { color: var(--cv-violet); font-size: 10px; font-weight: 700; letter-spacing: .1em; }
+.platform-provider-details-dialog .MuiDialogContent-root { padding: 18px 26px 25px; }
+.platform-catalog-detail-card.MuiPaper-root { display: grid; gap: 15px; padding: 0; border: 0; background: transparent; }
+.platform-provider-settings-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, .85fr); align-items: stretch; gap: 13px; }
+.platform-provider-settings-panel { display: grid; min-width: 0; align-content: start; gap: 13px; padding: 16px; border: 1px solid var(--cv-border); border-radius: 14px; background: var(--cv-surface); }
+.platform-provider-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.platform-provider-settings-heading > div { display: grid; gap: 3px; }
+.platform-provider-settings-heading strong { color: var(--cv-text); font-size: 13px; font-weight: 650; }
+.platform-provider-settings-heading small { color: var(--cv-muted); font-size: 10px; }
+.platform-provider-status-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #a59caf; }
+.platform-provider-status-dot.is-configured { background: #69d5ad; box-shadow: 0 0 0 4px rgba(105, 213, 173, .1); }
+.platform-provider-settings-panel .platform-provider-default-row { margin: 0; padding: 11px 12px; background: var(--cv-surface-raised); }
+.platform-provider-settings-panel .platform-provider-default-row > div { gap: 3px; }
+.platform-provider-settings-panel .platform-provider-default-row strong { font-size: 11px; }
+.platform-provider-settings-panel .platform-provider-default-row small { max-width: 340px; line-height: 1.4; }
+.platform-provider-settings-panel > .MuiTextField-root .MuiInputLabel-root { font-size: 12px; }
+.platform-provider-credentials-panel .platform-provider-credentials { min-height: 68px; padding: 11px 12px; background: var(--cv-surface-raised); }
+.platform-provider-credentials-panel .platform-provider-credentials-copy strong { font-size: 12px; }
+.platform-provider-credentials-panel .platform-provider-credentials-copy small { font-size: 10px; }
+.platform-provider-credentials-panel .platform-provider-credentials-actions .MuiButton-root { font-size: 11px; }
+.platform-provider-no-credentials { display: flex; min-height: 68px; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--cv-border); border-radius: 11px; color: var(--cv-muted); background: var(--cv-surface-raised); font-size: 11px; }
+.platform-provider-no-credentials > svg { flex: 0 0 auto; color: var(--cv-violet); }
+.platform-model-admin { display: grid; gap: 12px; margin: 0; }
+.platform-model-catalog-panel { display: grid; gap: 11px; padding: 16px; border: 1px solid var(--cv-border); border-radius: 14px; background: var(--cv-surface); }
+.platform-model-admin-heading { align-items: center; }
+.platform-model-admin-heading > div { display: grid; gap: 3px; }
+.platform-model-admin-heading > div > strong { color: var(--cv-text); font-size: 13px; font-weight: 650; }
+.platform-model-admin-heading > div > small { color: var(--cv-muted); font-size: 10px; }
+.platform-model-admin-heading > .MuiChip-root { color: var(--cv-muted); background: var(--cv-surface-raised); }
+.platform-model-admin-list { border-top: 0; }
+.platform-model-row { min-height: 52px; gap: 14px; padding: 8px 0; }
+.platform-model-name { gap: 4px; }
+.platform-model-name strong { font-size: 12px; }
+.platform-model-name span { font-size: 10px; }
+.platform-model-not-default { min-width: 70px; color: var(--cv-muted); text-align: center; }
+.platform-model-actions .MuiButton-root { font-size: 11px; }
+.platform-model-add-row { padding-top: 2px; }
+.platform-model-note { padding-top: 3px; font-size: 10px; }
+.platform-telephony-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, .85fr); gap: 13px; }
+.platform-telephony-capability-list { display: flex; flex-wrap: wrap; gap: 7px; }
+.platform-telephony-capability-list .MuiChip-root { color: var(--cv-text); background: var(--cv-surface-raised); }
+.platform-provider-details-dialog .platform-tts-registry { gap: 10px; margin: 0; padding: 16px; border: 1px solid var(--cv-border); border-radius: 14px; background: var(--cv-surface); }
+.platform-provider-details-dialog .platform-tts-registry-heading { align-items: center; }
+.platform-provider-details-dialog .platform-tts-registry-heading > strong { color: var(--cv-text); font-size: 13px; }
+.platform-provider-details-dialog .platform-tts-registry-heading > span { font-size: 10px; text-align: right; }
+.platform-provider-details-dialog .platform-tts-model-registry { border-radius: 11px; background: var(--cv-surface-raised); }
+.platform-provider-details-dialog .platform-tts-model-registry > summary { min-height: 42px; padding: 9px 12px; font-size: 11px; }
+.platform-provider-details-dialog .platform-tts-capability-section { gap: 8px; padding: 12px; }
+.platform-provider-details-dialog .platform-tts-capability-row,
+.platform-provider-details-dialog .platform-tts-voice-row { border-radius: 10px; }
+.platform-provider-details-dialog .platform-tts-capability-add { padding-top: 4px; }
+.platform-provider-details-dialog .platform-tts-registry-languages { padding: 4px 12px 12px; }
+@media (max-width: 760px) {
+  .platform-provider-details-dialog .MuiDialogTitle-root { padding: 17px 18px 13px; }
+  .platform-provider-details-dialog .MuiDialogContent-root { padding: 14px 18px 18px; }
+  .platform-provider-settings-grid, .platform-telephony-detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .platform-model-catalog-panel, .platform-provider-settings-panel, .platform-provider-details-dialog .platform-tts-registry { padding: 13px; }
+  .platform-model-row { align-items: flex-start; flex-direction: column; }
+  .platform-model-actions { width: 100%; justify-content: flex-end; }
+}
