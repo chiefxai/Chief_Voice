@@ -185,12 +185,12 @@ variable "runtime_provider" {
 
 variable "runtime_max_calls" {
   type    = number
-  default = 1
+  default = 2
 }
 
 variable "max_calls" {
   type    = number
-  default = 1
+  default = 30
 }
 
 variable "super_admin_emails" {
