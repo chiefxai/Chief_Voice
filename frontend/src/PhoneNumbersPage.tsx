@@ -442,11 +442,11 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
               : 'Select a telephony provider and an account available in this workspace.'}
         </Typography>
         {connectionStep === 'choice' ? <div className="phone-connect-options">
-          <button type="button" className="phone-connect-option" onClick={() => startConnection('platform')}>
+          <button type="button" className="phone-connect-option" disabled aria-disabled="true">
             <span className="phone-connect-icon managed"><ShieldCheck size={24} /></span>
             <strong>Use a platform account</strong>
-            <span>Connect a provider account managed by ChiefVoice. The account’s available numbers and concurrency plan are shown after connection.</span>
-            <small><Check size={15} /> Uses platform-configured credentials</small>
+            <span>Connect a provider account managed by ChiefVoice. The account’s available numbers and concurrency plan will be shown after connection.</span>
+            <small className="phone-connect-coming-soon">Coming soon</small>
           </button>
           <button type="button" className="phone-connect-option" onClick={() => startConnection('customer')}>
             <span className="phone-connect-icon custom"><Workflow size={24} /></span>
