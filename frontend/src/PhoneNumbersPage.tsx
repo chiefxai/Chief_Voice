@@ -169,7 +169,7 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
     queryKey: ['provider-numbers', profile.id],
     queryFn: () => getProviderNumbers(profile.id),
     enabled: Boolean(profile.account_id),
-    staleTime: 30_000,
+    staleTime: 2 * 60_000,
     retry: false,
     refetchOnWindowFocus: false,
   })) });

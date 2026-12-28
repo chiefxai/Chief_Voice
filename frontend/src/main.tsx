@@ -7,7 +7,7 @@ import { ColorModeProvider } from './ColorModeProvider';
 import { BrowserRouter } from 'react-router-dom';
 import './styles.css';
 
-const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15000, retry: 1, refetchOnWindowFocus: false } } });
+const client = new QueryClient({ defaultOptions: { queries: { staleTime: 2 * 60_000, retry: 1, refetchOnWindowFocus: false, refetchOnMount: false } } });
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode><BrowserRouter><ColorModeProvider><QueryClientProvider client={client}>
     <ToastProvider><App /></ToastProvider>

@@ -16,7 +16,6 @@ import {
   getFeatureFlags, getRecording, getWorkspaceCredits, getWorkspaceSubscriptionPlan, Outbound, Route, WorkspaceCredits,
   WorkspaceSubscriptionPlan,
 } from './api';
-import { useLiveCalls } from './useLiveCalls';
 import PhoneNumbersPage from './PhoneNumbersPage';
 import WebSocketPage from './WebSocketPage';
 import UsagePage from './UsagePage';
@@ -48,6 +47,20 @@ import { Navigate, Route as RouterRoute, Routes, useLocation, useNavigate } from
 
 type Page = 'Overview' | 'Call history' | 'Usage' | 'Inbound' | 'Outbound' | 'WebSocket' | 'Agents' | 'Workflows' | 'Phone numbers' | 'Knowledge base' | 'MCP servers' | 'Settings' | 'Platform pricing' | 'Feature flags';
 type Destination = Page | 'Voice studio';
+const PAGE_REFRESH_WINDOW_MS = 2 * 60_000;
+const PAGE_QUERY_KEY_PREFIXES: Partial<Record<Page, ReadonlyArray<readonly unknown[]>>> = {
+  Overview: [['calls-summary'], ['capacity'], ['workspace-credits'], ['workspace-subscription-plan'], ['recording']],
+  'Call history': [['call-history-page'], ['call-detail'], ['transcript'], ['analysis']],
+  Usage: [['usage-calls-page'], ['workspace-credits'], ['usage-pricing'], ['telephony-config'], ['provider-profiles']],
+  Inbound: [['inbound-call-history-page'], ['calls-summary'], ['capacity']],
+  Outbound: [['calls-summary'], ['capacity'], ['agents']],
+  Agents: [['agents'], ['knowledge-bases'], ['mcp-servers'], ['telephony-config'], ['recording'], ['workspace-settings'], ['provider-profiles'], ['capacity'], ['phone-test-status']],
+  'Knowledge base': [['knowledge-bases'], ['knowledge-base']],
+  'MCP servers': [['mcp-servers']],
+  'Phone numbers': [['telephony-config'], ['provider-profiles'], ['provider-numbers'], ['capacity'], ['agents']],
+  WebSocket: [['provider-profiles']],
+  Settings: [['workspace-settings'], ['workspace-subscription-plan'], ['recording']],
+};
 const pagePaths: Record<Page, string> = {
   Overview: '/', 'Call history': '/calls', Usage: '/usage', Inbound: '/inbound', Outbound: '/outbound',
   WebSocket: '/websocket', Agents: '/agents', Workflows: '/workflows', 'Phone numbers': '/phone-numbers',
@@ -969,7 +982,7 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
     ? transcriptEntries
     : transcriptEntries.slice(0, transcriptPreviewLimit);
   const analysis = useQuery({ queryKey: ['analysis', call.session_id], queryFn: async () => (await api.get(path + '/postcall')).data,
-    refetchInterval: query => ['waiting', 'queued', 'running'].includes(query.state.data?.status) ? 5000 : false });
+    staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
   return <Paper className="panel form-panel call-detail-panel" elevation={0}><div className="panel-heading"><div><div className="eyebrow">SESSION DETAIL</div><h3>{call.session_id.slice(0, 12)}</h3></div>
     <Button onClick={close}>Close</Button></div>
     <div className="detail-grid">{[
@@ -1055,6 +1068,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [profileMenuAnchor, setProfileMenuAnchor] = useState<HTMLElement | null>(null);
   const [openedCallId, setOpenedCallId] = useState<string | null>(null);
+  const pageRefreshCheckpoints = useRef(new Map<Page, number>());
   const [callDetailWidth, setCallDetailWidth] = useState(720);
   const callDetailResizing = useRef(false);
   const [callChannelFilter, setCallChannelFilter] = useState('all');
@@ -1078,33 +1092,48 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     void queryClient.clear();
     window.location.reload();
   }, onError: e => notify(errorMessage(e), 'error') });
-  const live = useLiveCalls();
   const calls = useQuery({ queryKey: ['calls-summary'], queryFn: () => getCalls(),
     enabled: (page === 'Overview' && featureEnabled('overview')) ||
-      (page === 'Inbound' && featureEnabled('inbound')) || (page === 'Outbound' && featureEnabled('outbound')) });
+      (page === 'Inbound' && featureEnabled('inbound')) || (page === 'Outbound' && featureEnabled('outbound')),
+    staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
   const usageCalls = useQuery({ queryKey: ['usage-calls-page', usageLimit, usageOffset],
     queryFn: () => getCallsPage(usageLimit, usageOffset, undefined, true),
-    refetchInterval: 30000, enabled: page === 'Usage' && featureEnabled('usage') });
+    staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false, enabled: page === 'Usage' && featureEnabled('usage') });
   const historyCalls = useQuery({ queryKey: ['call-history-page', historyLimit, historyOffset],
-    queryFn: () => getCallsPage(historyLimit, historyOffset), refetchInterval: 30000,
+    queryFn: () => getCallsPage(historyLimit, historyOffset), staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false,
     enabled: page === 'Call history' });
   const inboundHistoryCalls = useQuery({ queryKey: ['inbound-call-history-page', inboundLimit, inboundOffset],
-    queryFn: () => getCallsPage(inboundLimit, inboundOffset, 'inbound'), refetchInterval: 30000,
-    enabled: page === 'Inbound' && featureEnabled('inbound') });
+    queryFn: () => getCallsPage(inboundLimit, inboundOffset, 'inbound'), staleTime: PAGE_REFRESH_WINDOW_MS,
+    refetchOnMount: false, enabled: page === 'Inbound' && featureEnabled('inbound') });
   const routeCallId = location.pathname.startsWith(`${pagePaths['Call history']}/`)
     ? decodeURIComponent(location.pathname.slice(pagePaths['Call history'].length + 1)) : null;
   const selectedCallId = openedCallId || routeCallId;
   const selectedCallQuery = useQuery({ queryKey: ['call-detail', selectedCallId],
-    queryFn: () => getCall(selectedCallId!), enabled: Boolean(selectedCallId), staleTime: 15_000 });
+    queryFn: () => getCall(selectedCallId!), enabled: Boolean(selectedCallId), staleTime: PAGE_REFRESH_WINDOW_MS,
+    refetchOnMount: false });
   const capacity = useQuery({ queryKey: ['capacity'], queryFn: getCapacity,
-    enabled: ['overview', 'phone_numbers', 'agents', 'websocket', 'inbound', 'outbound'].some(featureEnabled) });
+    enabled: ['overview', 'phone_numbers', 'agents', 'websocket', 'inbound', 'outbound'].some(featureEnabled),
+    staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
   const workspaceCredits = useQuery({ queryKey: ['workspace-credits'], queryFn: getWorkspaceCredits,
-    enabled: page === 'Overview' && featureEnabled('usage') });
+    enabled: page === 'Overview' && featureEnabled('usage'), staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
   const workspacePlan = useQuery({ queryKey: ['workspace-subscription-plan', customer],
-    queryFn: getWorkspaceSubscriptionPlan, refetchInterval: 15000,
-    enabled: page === 'Overview' || page === 'Settings' });
+    queryFn: getWorkspaceSubscriptionPlan, enabled: page === 'Overview' || page === 'Settings',
+    staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
   const recording = useQuery({ queryKey: ['recording'], queryFn: getRecording,
-    enabled: ['phone_numbers', 'agents'].some(featureEnabled) });
+    enabled: ['phone_numbers', 'agents'].some(featureEnabled), staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
+  useEffect(() => {
+    const now = Date.now();
+    const lastCheckpoint = pageRefreshCheckpoints.current.get(page);
+    if (lastCheckpoint === undefined) {
+      pageRefreshCheckpoints.current.set(page, now);
+      return;
+    }
+    if (now - lastCheckpoint < PAGE_REFRESH_WINDOW_MS) return;
+    pageRefreshCheckpoints.current.set(page, now);
+    for (const queryKey of PAGE_QUERY_KEY_PREFIXES[page] || []) {
+      void queryClient.invalidateQueries({ queryKey, type: 'active' });
+    }
+  }, [page, queryClient]);
   useEffect(() => {
     try { localStorage.setItem('chiefvoice.sidebarCollapsed', String(sidebarCollapsed)); }
     catch { /* Sidebar state remains available for this session. */ }
@@ -1163,7 +1192,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     });
   }
   const incoming = (calls.data || []).filter(c => c.direction === 'inbound' && ['answered', 'active'].includes(c.state));
-  const incomingCall = incoming.find(c => c.session_id === live.incomingId) || incoming[0];
+  const incomingCall = incoming[0];
   const visibleSidebarGroups = [
     ...groups,
     ...(session.is_super_admin ? [{ title: 'Platform administration', items: [
@@ -1195,7 +1224,13 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       </button>
     </div>
   </>;
-  const refreshData = () => { recordUiAction('app', 'refresh'); void queryClient.invalidateQueries(); };
+  const refreshData = () => {
+    pageRefreshCheckpoints.current.set(page, Date.now());
+    recordUiAction('app', 'refresh');
+    for (const queryKey of PAGE_QUERY_KEY_PREFIXES[page] || []) {
+      void queryClient.invalidateQueries({ queryKey, type: 'active' });
+    }
+  };
   return <div className={'app-shell ' + (sidebarCollapsed ? 'sidebar-collapsed' : '')}>
   <aside className={'sidebar desktop-sidebar ' + (sidebarCollapsed ? 'collapsed' : '')}>{sidebarContent(true)}</aside>
   <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} slotProps={{ paper: { className: 'mobile-drawer-paper' } }}>

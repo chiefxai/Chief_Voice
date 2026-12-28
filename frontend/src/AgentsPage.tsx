@@ -4,7 +4,7 @@ import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { ArrowLeft, AudioLines, BookOpen, Check, CircleDot, Mic, MicOff, Pencil, Play, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
+import { ArrowLeft, AudioLines, BookOpen, Check, CircleDot, Mic, MicOff, Pencil, Play, Plus, RefreshCw, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
 import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
@@ -110,6 +110,12 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   const startGeneration = useRef(0);
   const liveSession = useRef<VoiceSession | null>(null);
   const phoneBatchRef = useRef<Outbound | null>(null);
+  const phoneStatus = useQuery({
+    queryKey: ['phone-test-status', phoneBatch?.batch_id],
+    queryFn: async () => (await api.get<Outbound>(customerPath + '/outbound/' + encodeURIComponent(phoneBatch!.batch_id))).data,
+    enabled: mode === 'phone' && phase === 'live' && Boolean(phoneBatch?.batch_id),
+    staleTime: 2 * 60_000,
+  });
   const outboundNumber = telephony.data?.numbers.find(number => number.id === agent.outbound_number_id);
   const validDestination = normalizeTestPhoneNumber(destination);
   const selectedContact = savedContacts.find(contact => contact.phone === validDestination) || null;
@@ -140,21 +146,14 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
     setPhoneBatch(batch);
   }
 
-  async function endPhoneJobWhenReady(batchId: string, jobId: string) {
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      try {
-        const response = await api.get<Outbound>(`${customerPath}/outbound/${encodeURIComponent(batchId)}`);
-        const job = response.data.jobs.find(item => item.job_id === jobId);
-        if (!job || ['ended', 'failed', 'rejected'].includes(job.status)) return;
-        if (job.provider_call_id) {
-          await api.post(`${customerPath}/outbound/jobs/${encodeURIComponent(jobId)}/hangup`);
-          return;
-        }
-      } catch {
-        // Keep checking briefly while the carrier assigns the call ID.
+  async function endPhoneJob(batchId: string, jobId: string) {
+    try {
+      const response = await api.get<Outbound>(customerPath + '/outbound/' + encodeURIComponent(batchId));
+      const job = response.data.jobs.find(item => item.job_id === jobId);
+      if (job?.provider_call_id && !['ended', 'failed', 'rejected'].includes(job.status)) {
+        await api.post(customerPath + '/outbound/jobs/' + encodeURIComponent(jobId) + '/hangup');
       }
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
+    } catch { /* Best-effort one-shot cleanup when leaving an active test call. */ }
   }
 
   useEffect(() => () => {
@@ -163,47 +162,28 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
     const batch = phoneBatchRef.current;
     const job = batch?.jobs[0];
     if (batch && job && !['ended', 'failed', 'rejected'].includes(job.status)) {
-      void endPhoneJobWhenReady(batch.batch_id, job.job_id);
+      void endPhoneJob(batch.batch_id, job.job_id);
     }
   }, []);
 
   useEffect(() => {
-    if (mode !== 'phone' || phase !== 'live' || !phoneBatch?.batch_id) return;
-    let current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const response = await api.get<Outbound>(`${customerPath}/outbound/${encodeURIComponent(phoneBatch.batch_id)}`);
-        if (!current) return;
-        updatePhoneBatch(response.data);
-        const job = response.data.jobs[0];
-        if (!job) {
-          setPhase('idle'); setEndingCall(false); setMessage('Call status is unavailable.');
-          return;
-        }
-        if (job.status === 'ended') {
-          setPhase('idle'); setEndingCall(false); setMessage('Call ended.');
-          return;
-        } else if (job.status === 'failed' || job.status === 'rejected') {
-          setPhase('idle'); setEndingCall(false); setMessage('The call could not connect.');
-          return;
-        } else if (endingCall) {
-          setMessage('Ending call…');
-        } else if (job.status === 'answered') {
-          setMessage('Call connected.');
-        } else if (job.status === 'ringing') {
-          setMessage('Your phone is ringing…');
-        } else {
-          setMessage(endingCall ? 'Ending call…' : 'Calling your phone…');
-        }
-      } catch {
-        if (current) setMessage(endingCall ? 'Ending call…' : 'Checking call status…');
-      }
-      if (current) timer = setTimeout(poll, 1200);
-    };
-    void poll();
-    return () => { current = false; if (timer) clearTimeout(timer); };
-  }, [mode, phase, phoneBatch?.batch_id, endingCall]);
+    const batch = phoneStatus.data;
+    if (!batch) return;
+    updatePhoneBatch(batch);
+    const job = batch.jobs[0];
+    if (!job) {
+      setPhase('idle'); setEndingCall(false); setMessage('Call status is unavailable.');
+    } else if (job.status === 'ended') {
+      setPhase('idle'); setEndingCall(false); setMessage('Call ended.');
+    } else if (job.status === 'failed' || job.status === 'rejected') {
+      setPhase('idle'); setEndingCall(false); setMessage('The call could not connect.');
+    } else if (endingCall) setMessage('Ending call…');
+    else if (job.status === 'answered') setMessage('Call connected.');
+    else if (job.status === 'ringing') setMessage('Your phone is ringing…');
+    else setMessage('Calling your phone…');
+  }, [phoneStatus.data, endingCall]);
+
+  async function refreshPhoneStatus() { await phoneStatus.refetch(); }
 
   async function start() {
     if (mode === 'phone') {
@@ -221,7 +201,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
         }, { headers: { 'Idempotency-Key': crypto.randomUUID() } });
         if (generation !== startGeneration.current) {
           const job = result.data.jobs[0];
-          if (job) void endPhoneJobWhenReady(result.data.batch_id, job.job_id);
+          if (job) void endPhoneJob(result.data.batch_id, job.job_id);
           return;
         }
         updatePhoneBatch(result.data);
@@ -391,7 +371,10 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
               disabled={readOnly || workspaceSettings.isPending || recordingSettings.isPending && recordingChoice === 'default'
                 || !canPhoneTest || !validDestination}>Start call</Button>
           </div>}
-          {phoneBatch && <Typography className="studio-progress-note" variant="body2">{message}</Typography>}
+          {phoneBatch && <div className="studio-progress-note"><Typography variant="body2">{message}</Typography>
+            {phase === 'live' && <Button size="small" startIcon={<RefreshCw size={14} />}
+              disabled={phoneStatus.isFetching} onClick={() => void refreshPhoneStatus()}>Refresh status</Button>}
+          </div>}
         </div>
       </> : <>
         {phase === 'connecting' && <Typography className="studio-progress-note" variant="body2">

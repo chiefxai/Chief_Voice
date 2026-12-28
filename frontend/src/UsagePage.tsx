@@ -47,7 +47,7 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
   const client = useQueryClient();
   const pricing = useQuery({ queryKey: ['usage-pricing'], queryFn: getUsagePricing });
   const credits = useQuery({ queryKey: ['workspace-credits'], queryFn: getWorkspaceCredits,
-    staleTime: 15_000, refetchInterval: 30_000 });
+    staleTime: 2 * 60_000 });
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
   const providerProfiles = useQuery({ queryKey: ['provider-profiles'], queryFn: getProviderProfiles });
   const [ratesOpen, setRatesOpen] = useState(false);
