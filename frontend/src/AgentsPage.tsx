@@ -428,6 +428,8 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
   const providerProfiles = useQuery({ queryKey: ['provider-profiles'], queryFn: getProviderProfiles });
   const [editing, setEditing] = useState<AgentProfile | null | false>(false);
+  const [editorStep, setEditorStep] = useState(0);
+  const [showAllTtsVoices, setShowAllTtsVoices] = useState(false);
   const [agentHeaderSlot, setAgentHeaderSlot] = useState<HTMLElement | null>(null);
   const [form, setForm] = useState<AgentDraft>(blankAgent());
   const [criteriaText, setCriteriaText] = useState('');
@@ -524,6 +526,8 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   }
 
   function openEditor(agent?: AgentProfile) {
+    setEditorStep(0);
+    setShowAllTtsVoices(false);
     setEditing(agent || null);
     const initial = blankAgent();
     const defaultFor = (stage: 'stt' | 'tts' | 'llm', provider: string) =>
@@ -981,27 +985,41 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     {canWrite && isEditorPage && !query.isPending && !query.isError &&
       (pageMode === 'create' || (selectedAgent && editing !== false)) && <Paper className="panel agent-editor-page" elevation={0}>
       <div className="agent-editor-page-heading">
-        <Typography component="h2" variant="h4">{pageMode === 'create' ? 'Create an agent' : `Configure ${editing && editing.name}`}</Typography>
-        <Typography variant="body2" color="text.secondary">
-          Set up the agent’s connection, live voice models, and post-call behavior.
-        </Typography>
+        <div className="agent-wizard-stepper" aria-label="Agent setup steps">
+          {['Basics', 'Voice', 'Behavior'].map((label, index) => <button key={label} type="button"
+            className={`agent-wizard-step${editorStep === index ? ' is-active' : ''}${editorStep > index ? ' is-done' : ''}`}
+            onClick={() => setEditorStep(index)} aria-current={editorStep === index ? 'step' : undefined}>
+            <span>{editorStep > index ? '✓' : index + 1}</span>{label}
+          </button>)}
+        </div>
+        <Typography component="h2" variant="h4">{['The essentials', 'Choose a voice', 'Set the behavior'][editorStep]}</Typography>
+        <Typography variant="body2" color="text.secondary">{[
+          'Give your agent a name and choose how people reach it.',
+          'Choose the languages and voice your agent will use.',
+          'Add instructions, knowledge, and optional after-call tools.',
+        ][editorStep]}</Typography>
       </div>
       <Stack className="agent-editor-page-content" spacing={2.2}>
+        {editorStep === 0 && <>
           <div className="agent-editor-name-row">
-            <div><Typography variant="subtitle1" fontWeight={700}>Agent identity</Typography>
-              <Typography variant="body2" color="text.secondary">Choose a name your team will recognize.</Typography></div>
-            <TextField fullWidth label="Agent name" value={form.name}
+            <div><Typography variant="subtitle1" fontWeight={700}>Agent name</Typography>
+              <Typography variant="body2" color="text.secondary">Pick a name your team and callers will recognize.</Typography></div>
+            <TextField fullWidth label="Name" value={form.name}
               onChange={e => setForm({ ...form, name: e.target.value })} autoFocus />
           </div>
           <Stack className="agent-editor-section agent-editor-connection-section" spacing={1.5}>
             <div className="agent-editor-panel-heading"><div><span>CONNECTION</span>
-              <Typography variant="h6">Choose how this agent receives calls</Typography>
-              <Typography variant="body2" color="text.secondary">Connect a phone number for telephony or a WebSocket for web and mobile.</Typography></div></div>
-            <TextField select label="Connection type" value={form.connection_type}
-              onChange={event => updateConnectionType(event.target.value as 'telephony' | 'websocket')}>
-              <MenuItem value="telephony">Telephony</MenuItem>
-              <MenuItem value="websocket">WebSocket · web and mobile</MenuItem>
-            </TextField>
+              <Typography variant="h6">How will people talk to this agent?</Typography>
+              <Typography variant="body2" color="text.secondary">You can change this later.</Typography></div></div>
+            <div className="agent-wizard-choice-grid">
+              {[{ id: 'websocket', title: 'Web and mobile', description: 'Use the agent in your website or app.', icon: <Wifi size={21} /> },
+                { id: 'telephony', title: 'Phone calls', description: 'Connect a phone number for inbound or outbound calls.', icon: <Phone size={21} /> }].map(option =>
+                <button type="button" key={option.id} className={`agent-wizard-choice${form.connection_type === option.id ? ' is-selected' : ''}`}
+                  onClick={() => updateConnectionType(option.id as 'telephony' | 'websocket')}>
+                  <span className="agent-wizard-choice-icon">{option.icon}</span><strong>{option.title}</strong>
+                  <small>{option.description}</small>{form.connection_type === option.id && <span className="agent-wizard-choice-check">✓</span>}
+                </button>)}
+            </div>
             {form.connection_type === 'websocket' ? <>
               <Typography variant="body2" color="text.secondary">
                 Direct WebSocket sessions connect web and mobile clients to this agent. No telephone number is required.
@@ -1049,10 +1067,49 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 </div>}
             </>}
           </Stack>
+        </>}
+        {editorStep === 1 && <>
           <Stack className="agent-editor-section agent-editor-live-section" spacing={1.5}>
             <div className="agent-editor-panel-heading"><div><span>LIVE VOICE</span>
-              <Typography variant="h6">Choose how your agent listens and speaks</Typography>
-              <Typography variant="body2" color="text.secondary">Select a model for each stage. The conversation engine handles the dialogue.</Typography></div></div>
+              <Typography variant="h6">Choose languages and a voice</Typography>
+              <Typography variant="body2" color="text.secondary">Voice names come from the selected speech model.</Typography></div></div>
+            <div className="agent-editor-field-panel agent-language-picker">
+              <Autocomplete multiple freeSolo options={agentLanguageOptions} value={form.languages}
+                onChange={(_, languages) => updateSelectedAgentLanguages(languages)}
+                renderInput={params => <TextField {...params} label="Languages your agent speaks"
+                  helperText="Only languages supported by the selected speech models are available." />} />
+              {unsupportedSelectedLanguages.length > 0 && <Alert severity="warning">{unsupportedSelectedLanguages.join(', ')} is not supported by both selected speech models.</Alert>}
+              {speechModelCapabilitiesMissing && <Alert severity="error">Language support is not registered for the selected speech model.</Alert>}
+            </div>
+            <div className="agent-editor-field-panel agent-editor-voice-panel">
+              <div className="agent-wizard-voice-heading"><div><Typography variant="subtitle1" fontWeight={700}>Voice</Typography>
+                <Typography variant="body2" color="text.secondary">Select a voice for {activePreviewLanguageLabel}.</Typography></div>
+                {ttsPurposeOptions.length > 1 && <TextField select size="small" label="Style" value={activeTtsPurpose}
+                  onChange={event => updateSelectedTtsPurpose(event.target.value)}>
+                  {ttsPurposeOptions.map(purpose => <MenuItem key={purpose} value={purpose}>{purpose === ANY_TTS_PURPOSE ? 'All styles' : purpose}</MenuItem>)}
+                </TextField>}
+              </div>
+              {ttsVoicesForPurpose.length ? <div className="agent-wizard-voice-grid">
+                {(showAllTtsVoices ? ttsVoicesForPurpose : ttsVoicesForPurpose.slice(0, 6)).map(voice => <button type="button" key={voice.id}
+                  className={`agent-wizard-voice-card${form.tts_voice === voice.id ? ' is-selected' : ''}`}
+                  onClick={() => { setTtsPreviewPurpose(purposeOfVoice(voice)); setForm(current => ({ ...current, tts_voice: voice.id })); }}>
+                  <span className="agent-wizard-voice-mark"><AudioLines size={18} /></span>
+                  <span className="agent-wizard-voice-copy"><strong>{voice.name || voice.label}</strong>
+                    <small>{voice.gender ? `${voice.gender} · ` : ''}{purposeOfVoice(voice)}</small></span>
+                  {voice.recommended_languages?.includes(activePreviewLanguage) && <Chip size="small" label="Recommended" />}
+                  <span className="agent-wizard-voice-preview" role="button" tabIndex={0} aria-label={`Preview ${voice.name || voice.label}`}
+                    onClick={event => { event.stopPropagation(); setForm(current => ({ ...current, tts_voice: voice.id }));
+                      setTtsPreviewPurpose(purposeOfVoice(voice)); setTtsPreviewOpen(true); setTtsPreviewAutoPlay(true); }}
+                    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.stopPropagation(); setForm(current => ({ ...current, tts_voice: voice.id })); setTtsPreviewPurpose(purposeOfVoice(voice)); setTtsPreviewOpen(true); setTtsPreviewAutoPlay(true); } }}>
+                    <Volume2 size={16} />
+                  </span>
+                </button>)}
+              </div> : <Alert severity="info">No voices are registered for this model and language.</Alert>}
+              {ttsVoicesForPurpose.length > 6 && <Button size="small" onClick={() => setShowAllTtsVoices(value => !value)}>
+                {showAllTtsVoices ? 'Show fewer voices' : `Show all ${ttsVoicesForPurpose.length} voices`}</Button>}
+              {customTtsVoiceNeedsPreview && <Typography variant="caption" color="warning.main">Preview this custom voice ID successfully before saving.</Typography>}
+            </div>
+            <details className="agent-editor-advanced"><summary>Advanced voice settings</summary>
             <div className="agent-stage-grid">{(['stt', 'tts', 'llm'] as const).map(stage => {
               if (stage === 'tts') return null;
               const providerField = `${stage}_provider` as 'stt_provider' | 'tts_provider' | 'llm_provider';
@@ -1160,21 +1217,11 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               Preview this custom voice ID successfully before saving; the provider must confirm that it exists.
             </Typography>}
             </div>
+            </details>
+          </Stack>
+        </>}
+        {editorStep === 2 && <>
             <div className="agent-editor-context-grid">
-              <div className="agent-editor-field-panel">
-                <div className="agent-editor-panel-heading"><div><span>LANGUAGES</span>
-                  <Typography variant="subtitle1" fontWeight={700}>Agent languages</Typography></div></div>
-                <Autocomplete multiple freeSolo options={agentLanguageOptions} value={form.languages}
-                  onChange={(_, languages) => updateSelectedAgentLanguages(languages)}
-                  renderInput={params => <TextField {...params} label="Supported languages"
-                    helperText={`Available languages follow the selected STT and TTS models. Voice preview is set to ${activePreviewLanguageLabel}.`} />} />
-                {unsupportedSelectedLanguages.length > 0 && <Alert severity="warning">
-                  {unsupportedSelectedLanguages.join(', ')} is not supported by both selected speech models. Choose another model or remove the language.
-                </Alert>}
-                {speechModelCapabilitiesMissing && <Alert severity="error">
-                  Language support is not registered for the selected speech model. Add its supported locales to the backend speech model registry before saving this agent.
-                </Alert>}
-              </div>
               <div className="agent-editor-field-panel">
                 <div className="agent-editor-panel-heading"><div><span>KNOWLEDGE</span>
                   <Typography variant="subtitle1" fontWeight={700}>Live knowledge bases</Typography></div></div>
@@ -1195,7 +1242,6 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               <TextField label="Instructions for the live agent" multiline minRows={7} value={form.live_prompt}
                 onChange={e => setForm({ ...form, live_prompt: e.target.value })} />
             </div>
-          </Stack>
           <Stack className="agent-editor-section agent-editor-post-call-section" spacing={1.5}>
             <div className="agent-editor-panel-heading"><div><span>POST-CALL</span>
               <Typography variant="h6">Post-call analysis</Typography>
@@ -1209,6 +1255,9 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 onChange={e => setForm({ ...form, post_call_enabled: e.target.checked })} />}
                 label={form.post_call_enabled ? 'Enabled' : 'Disabled'} />
             </div>
+            <Alert severity="info" className="agent-wizard-mcp-note">
+              MCP tools are available for after-call analysis. Turn it on to attach workspace servers or add a custom server.
+            </Alert>
             {form.post_call_enabled && <>
             <div className="agent-editor-form-grid">
               <TextField fullWidth select label="Post-call provider" value={form.post_call_provider}
@@ -1299,11 +1348,15 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
             </>}
             {schemaError && <Alert severity="error">{schemaError}</Alert>}
           </Stack>
+        </>}
       </Stack>
       <div className="agent-editor-page-actions">
         <Button onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>Cancel</Button>
-        <Button variant="contained" disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || customTtsVoiceNeedsPreview || save.isPending}
-          onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>
+        {editorStep > 0 && <Button onClick={() => setEditorStep(step => step - 1)}>Back</Button>}
+        {editorStep < 2 ? <Button variant="contained" disabled={editorStep === 0 && (!form.name.trim() || !connectionValid)}
+          onClick={() => setEditorStep(step => step + 1)}>Continue</Button> : <Button variant="contained"
+          disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || customTtsVoiceNeedsPreview || save.isPending}
+          onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>}
       </div>
     </Paper>}
     <Dialog open={ttsPreviewOpen} onClose={() => {
