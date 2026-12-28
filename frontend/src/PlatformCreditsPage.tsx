@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, TextField, Typography } from '@mui/material';
-import { Plus, RefreshCw, WalletCards } from 'lucide-react';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
+import { Plus } from 'lucide-react';
 import { allocatePlatformCredits, errorMessage, getPlatformCredits } from './api';
 import type { PlatformCreditUser } from './api';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
-import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 import { useToast } from './ToastProvider';
 
 export default function PlatformCreditsPage() {
@@ -34,16 +33,8 @@ export default function PlatformCreditsPage() {
   const openGrant = (user: PlatformCreditUser) => { setSelected(user); setAmount(''); setDescription('Manual credit allocation'); };
 
   return <div className="platform-admin-page platform-credits-page">
-    <PlatformAdminPageHeader eyebrow="Platform administration" title="Credits"
-      description="Allocate a shared balance to each account owner. Their workspaces draw from the same credits."
-      actions={<IconButton className="platform-admin-refresh" aria-label="Refresh credits" title="Refresh credits"
-        disabled={credits.isFetching} onClick={() => { void client.invalidateQueries({ queryKey: ['platform-credits'] }); }}><RefreshCw size={17} /></IconButton>} />
     {credits.isError && <Alert severity="error">Could not load user credits. {errorMessage(credits.error)}</Alert>}
-    <Paper className="platform-credits-panel" elevation={0}>
-      <div className="platform-credits-heading"><div><span className="platform-credits-icon"><WalletCards size={19} /></span>
-        <div><Typography component="h2">User balances</Typography>
-          <Typography variant="body2" color="text.secondary">One shared balance per owner, available to every workspace they own.</Typography></div>
-      </div><Typography variant="caption">{credits.data?.users.length ?? 0} users · {currency}</Typography></div>
+    <div className="platform-credits-table-only">
       {credits.isPending ? <TableLoadingSkeleton columns={5} rows={6} label="Loading user credit balances" /> :
         <ResizableTable id="platform-credits" className="platform-credits-table" minWidth={760} columns={[
           { id: 'user', label: 'User and workspaces', width: 310, minWidth: 220 },
@@ -60,7 +51,7 @@ export default function PlatformCreditsPage() {
         </tr>)}</tbody></ResizableTable>}
       {!credits.isPending && credits.data && credits.data.users.length === 0 &&
         <div className="platform-credits-empty">No workspace owners are available for credit allocation.</div>}
-    </Paper>
+    </div>
     <Dialog open={!!selected} onClose={() => !allocate.isPending && setSelected(null)} fullWidth maxWidth="xs">
       <DialogTitle>Allocate user credits</DialogTitle>
       <DialogContent className="platform-credit-dialog-content">

@@ -4588,6 +4588,10 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   background: transparent !important;
   background-image: none !important;
 }
+.platform-provider-summary-card { background: transparent !important; background-image: none !important; }
+.platform-provider-summary-card:hover,
+.platform-provider-summary-card:focus-visible { background: transparent !important; }
+.platform-credits-table-only { min-width: 0; width: 100%; }
 @media (max-width: 600px) {
   .form-overlay-dialog .MuiDialog-paper { max-height: 96vh; border-radius: 14px !important; }
   .form-overlay-dialog .MuiDialogContent-root { padding: 15px; }

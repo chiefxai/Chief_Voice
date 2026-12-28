@@ -4,7 +4,7 @@ import {
   Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   IconButton, MenuItem, Paper, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { Gauge, Layers3, Pencil, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
+import { Gauge, Layers3, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import {
   assignWorkspaceCallCapacityPlan, createPlatformCallCapacityPlan, deletePlatformCallCapacityPlan,
   errorMessage, getPlatformCallCapacity, setDefaultCallCapacityPlan, updatePlatformCallCapacityPlan,
@@ -13,7 +13,6 @@ import type { PlatformCallCapacityPlan, PlatformCallCapacityWorkspace } from './
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
-import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 import { useToast } from './ToastProvider';
 
 const queryKey = ['platform-call-capacity'];
@@ -67,10 +66,6 @@ export default function PlatformCallCapacityPage() {
     source === 'manual' ? 'Admin assigned' : source === 'subscription' ? 'Subscription' : 'Default';
 
   return <div className="platform-admin-page platform-call-capacity-page">
-    <PlatformAdminPageHeader eyebrow="Platform administration" title="Call capacity"
-      description="Create reusable concurrency plans, set the default for new workspaces, and assign higher tiers when customers need them."
-      actions={<IconButton className="platform-admin-refresh" aria-label="Refresh call capacity" title="Refresh call capacity"
-        disabled={capacity.isFetching} onClick={refresh}><RefreshCw size={17} /></IconButton>} />
     {capacity.isError && <Alert severity="error">Could not load call capacity. {errorMessage(capacity.error)}</Alert>}
     <Paper className="platform-capacity-ceilings" elevation={0}>
       <div className="platform-capacity-ceiling-icon"><Gauge size={19} /></div>
