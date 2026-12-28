@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Portal, Stack, TextField, Typography } from '@mui/material';
-import { ArrowLeft, Eye, Radio, ShieldCheck, Trash2, Wifi } from 'lucide-react';
+import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Portal, Stack, TextField, Typography } from '@mui/material';
+import { ArrowLeft, Eye, Info, Radio, ShieldCheck, Trash2, Wifi, X } from 'lucide-react';
 import { api, customerPath, errorMessage, getProviderProfiles, ProviderProfile } from './api';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -16,18 +16,17 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
   const { canWrite } = usePermissions();
   const [label, setLabel] = useState('');
   const [details, setDetails] = useState<ProviderProfile | null>(null);
-  const [allowedDomains, setAllowedDomains] = useState('');
-  const [allowedIps, setAllowedIps] = useState('');
+  const [allowedDomains, setAllowedDomains] = useState<string[]>([]);
+  const [allowedIps, setAllowedIps] = useState<string[]>([]);
   const [removing, setRemoving] = useState<ProviderProfile | null>(null);
 
   const create = useMutation({
     mutationFn: async () => {
       const option = query.data?.catalog.find(value => value.kind === 'web' && value.available);
       if (!option) throw new Error('The WebSocket provider is unavailable');
-      const lines = (value: string) => value.split('\n').map(item => item.trim()).filter(Boolean);
       return api.post(customerPath + '/provider-profiles', {
         label: label.trim(), kind: 'web', provider: option.id, account_id: null, account_source: null, setup: null,
-        security: { allowed_domains: lines(allowedDomains), allowed_ips: lines(allowedIps) },
+        security: { allowed_domains: allowedDomains, allowed_ips: allowedIps },
       });
     },
     onSuccess: () => {
@@ -39,7 +38,7 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
   });
   useEffect(() => {
     if (pageMode === 'create') {
-      setLabel(''); setAllowedDomains(''); setAllowedIps(''); create.reset();
+      setLabel(''); setAllowedDomains([]); setAllowedIps([]); create.reset();
     }
   }, [pageMode]);
   const remove = useMutation({
@@ -53,10 +52,9 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
   const saveSecurity = useMutation({
     mutationFn: async () => {
       if (!details) throw new Error('Select a WebSocket connection first');
-      const lines = (value: string) => value.split('\n').map(item => item.trim()).filter(Boolean);
       return (await api.patch<{ profile_id: string; security: { allowed_domains: string[]; allowed_ips: string[] } }>(
         `${customerPath}/provider-profiles/${encodeURIComponent(details.id)}/security`, {
-          allowed_domains: lines(allowedDomains), allowed_ips: lines(allowedIps),
+          allowed_domains: allowedDomains, allowed_ips: allowedIps,
         })).data;
     },
     onSuccess: result => {
@@ -69,8 +67,8 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
 
   function openDetails(profile: ProviderProfile) {
     setDetails(profile);
-    setAllowedDomains((profile.security?.allowed_domains || []).join('\n'));
-    setAllowedIps((profile.security?.allowed_ips || []).join('\n'));
+    setAllowedDomains(profile.security?.allowed_domains || []);
+    setAllowedIps(profile.security?.allowed_ips || []);
     saveSecurity.reset();
   }
 
@@ -89,34 +87,43 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
         <Button className="websocket-create-back" startIcon={<ArrowLeft size={16} />} onClick={() => navigate('/websocket')}>
           WebSocket
         </Button>
-        <Button variant="contained" disabled={!label.trim() || create.isPending} onClick={() => create.mutate()}>
-          {create.isPending ? <LoadingState label="Adding…" variant="compact" className="app-loading-button" /> : 'Add connection'}
-        </Button>
       </Portal>
       <div className="websocket-create-page">
       <div className="websocket-create-page-heading">
         <div className="eyebrow">Connection setup</div>
         <Typography component="h2" variant="h4">Add WebSocket connection</Typography>
-        <Typography variant="body2" color="text.secondary">
-          Configure a reusable direct connection for browser and mobile clients. No phone number is required.
-        </Typography>
+        <Typography variant="body2" color="text.secondary">Create a secure connection for browser and mobile clients.</Typography>
       </div>
-      <Stack className="websocket-create-form" spacing={2.2}>
-        <TextField label="Connection name" value={label} onChange={event => setLabel(event.target.value)}
-          placeholder="e.g. Customer web app" slotProps={{ htmlInput: { maxLength: 100 } }} autoFocus />
-        <div className="websocket-create-summary"><Wifi size={19} /><span><strong>WebSocket</strong><small>Direct client audio transport</small></span></div>
-        <div className="websocket-security-heading"><ShieldCheck size={18} /><Typography variant="subtitle1" fontWeight={700}>Connection allowlists</Typography></div>
-        <Typography className="websocket-detail-copy" variant="body2" color="text.secondary">
-          Leave a list empty to allow any value. When set, requests must match both the domain and IP rules.
-        </Typography>
-        <TextField label="Allowed domains" value={allowedDomains} onChange={event => setAllowedDomains(event.target.value)}
-          placeholder={'app.example.com\n*.preview.example.com'} multiline minRows={3} maxRows={6}
-          helperText="One hostname per line. Wildcards are supported for subdomains, for example *.example.com." />
-        <TextField label="Allowed IP addresses or ranges" value={allowedIps} onChange={event => setAllowedIps(event.target.value)}
-          placeholder={'203.0.113.10\n198.51.100.0/24'} multiline minRows={3} maxRows={6}
-          helperText="One IPv4 or IPv6 address/CIDR range per line." />
+      <Paper className="websocket-create-form-card" elevation={0}>
+        <section className="websocket-create-details-section">
+          <div className="websocket-form-section-heading"><span className="websocket-form-section-icon"><Wifi size={18} /></span>
+            <Typography component="h3" variant="subtitle1" fontWeight={700}>Connection details</Typography></div>
+          <div className="websocket-create-details-grid">
+            <TextField label="Connection name" value={label} onChange={event => setLabel(event.target.value)}
+              placeholder="e.g. Customer web app" slotProps={{ htmlInput: { maxLength: 100 } }} autoFocus />
+            <div className="websocket-create-summary"><Wifi size={19} /><span><strong>WebSocket</strong><small>Direct client audio</small></span></div>
+          </div>
+        </section>
+        <section className="websocket-create-access-section">
+          <div className="websocket-form-section-heading"><span className="websocket-form-section-icon"><ShieldCheck size={18} /></span>
+            <div><Typography component="h3" variant="subtitle1" fontWeight={700}>Access rules</Typography>
+              <Typography variant="body2" color="text.secondary">Limit which websites and networks can connect. Leave a field empty to allow any.</Typography></div></div>
+          <div className="websocket-allowlist-grid">
+            <AllowlistChipInput label="Allowed domains" values={allowedDomains} onChange={setAllowedDomains}
+              placeholder="Add domain and press Enter" helperText="One hostname per chip. Wildcards apply to subdomains." />
+            <AllowlistChipInput label="Allowed IP addresses" values={allowedIps} onChange={setAllowedIps}
+              placeholder="Add IP or CIDR and press Enter" helperText="One IPv4 or IPv6 address/CIDR per chip." />
+          </div>
+        </section>
         {create.isError && <Alert severity="error">{errorMessage(create.error)}</Alert>}
-      </Stack>
+        <div className="websocket-create-footer"><div className="websocket-create-rule-note"><Info size={17} />
+          <span>Requests must match every rule you configure.</span></div>
+          <div className="websocket-create-actions"><Button variant="outlined" onClick={() => navigate('/websocket')}>Cancel</Button>
+            <Button variant="contained" disabled={!label.trim() || create.isPending} onClick={() => create.mutate()}>
+              {create.isPending ? <LoadingState label="Adding…" variant="compact" className="app-loading-button" /> : 'Create connection'}
+            </Button></div>
+        </div>
+      </Paper>
       </div>
     </>;
   }
@@ -164,12 +171,10 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
           Leave a list empty to allow any value. When set, requests must match both the domain and IP rules.
         </Typography>
         <Stack spacing={2} sx={{ mt: 2 }}>
-          <TextField label="Allowed domains" value={allowedDomains} onChange={event => setAllowedDomains(event.target.value)}
-            placeholder={'app.example.com\n*.preview.example.com'} multiline minRows={3} maxRows={6}
-            helperText="One hostname per line. Wildcards are supported for subdomains, for example *.example.com." disabled={!canWrite} />
-          <TextField label="Allowed IP addresses or ranges" value={allowedIps} onChange={event => setAllowedIps(event.target.value)}
-            placeholder={'203.0.113.10\n198.51.100.0/24'} multiline minRows={3} maxRows={6}
-            helperText="One IPv4 or IPv6 address/CIDR range per line." disabled={!canWrite} />
+          <AllowlistChipInput label="Allowed domains" values={allowedDomains} onChange={setAllowedDomains}
+            placeholder="Add domain and press Enter" helperText="One hostname per chip. Wildcards apply to subdomains." disabled={!canWrite} />
+          <AllowlistChipInput label="Allowed IP addresses" values={allowedIps} onChange={setAllowedIps}
+            placeholder="Add IP or CIDR and press Enter" helperText="One IPv4 or IPv6 address/CIDR per chip." disabled={!canWrite} />
         </Stack>
       </DialogContent>
       <DialogActions><Button onClick={() => setDetails(null)}>Close</Button>
@@ -186,5 +191,37 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
           {remove.isPending ? <LoadingState label="Removing…" variant="compact" className="app-loading-button" /> : 'Remove'}
         </Button></DialogActions>
     </Dialog>}
+  </div>;
+}
+
+function AllowlistChipInput({ label, values, onChange, placeholder, helperText, disabled = false }: {
+  label: string;
+  values: string[];
+  onChange: (values: string[]) => void;
+  placeholder: string;
+  helperText: string;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState('');
+  const addValue = () => {
+    const next = draft.trim();
+    if (!next) return;
+    if (!values.some(value => value.toLowerCase() === next.toLowerCase())) onChange([...values, next]);
+    setDraft('');
+  };
+  return <div className="websocket-allowlist-field">
+    <Typography component="h4" variant="subtitle2" fontWeight={700}>{label}</Typography>
+    <div className="websocket-chip-entry">
+      <div className="websocket-chip-list">
+        {values.map(value => <Chip key={value} size="small" label={value} disabled={disabled}
+          deleteIcon={<X size={14} />} onDelete={() => onChange(values.filter(item => item !== value))} />)}
+      </div>
+      <input aria-label={label} value={draft} disabled={disabled} placeholder={placeholder}
+        onChange={event => setDraft(event.target.value)} onKeyDown={event => {
+          if (event.key === 'Enter') { event.preventDefault(); addValue(); }
+          if (event.key === 'Backspace' && !draft && values.length) onChange(values.slice(0, -1));
+        }} />
+    </div>
+    <Typography variant="caption" color="text.secondary">{helperText}</Typography>
   </div>;
 }

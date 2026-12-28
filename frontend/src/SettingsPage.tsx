@@ -71,21 +71,28 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
               <div><Typography variant="h6">API keys</Typography>
                 <Typography variant="body2" color="text.secondary">Create and manage workspace API access.</Typography></div>
             </div>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} className="settings-api-key-create">
-              <TextField size="small" label="Key name" value={keyName} disabled={!canManage || createKey.isPending}
-                onChange={event => setKeyName(event.target.value)} inputProps={{ maxLength: 80 }} />
-              <Button variant="contained" startIcon={<KeyRound size={16} />} disabled={!canManage || createKey.isPending || !keyName.trim() || Boolean(newKey)}
-                onClick={() => createKey.mutate()}>{createKey.isPending ? 'Generating…' : 'Generate API key'}</Button>
-            </Stack>
-            {createKey.isError && <Alert severity="error" sx={{ mt: 1.5 }}>{errorMessage(createKey.error)}</Alert>}
-            {settings.data.api_keys.length > 0 && <div className="settings-api-key-list">
-              {settings.data.api_keys.map(key => <div className="settings-api-key-row" key={key.id}>
-                <div className="settings-api-key-copy"><strong>{key.name}</strong><code>{key.prefix}…</code>
-                  <small>{key.revoked_at ? 'Revoked' : key.last_used_at ? `Last used ${new Date(key.last_used_at).toLocaleString()}` : 'Not used yet'}</small></div>
-                {!key.revoked_at && <IconButton aria-label={`Revoke ${key.name}`} title="Revoke API key" size="small"
-                  disabled={!canManage || revokeKey.isPending} onClick={() => revokeKey.mutate(key.id)}><Trash2 size={17} /></IconButton>}
-              </div>)}
-            </div>}
+            <div className="settings-api-key-create-block">
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} className="settings-api-key-create">
+                <TextField size="small" label="Key name" value={keyName} disabled={!canManage || createKey.isPending}
+                  onChange={event => setKeyName(event.target.value)} inputProps={{ maxLength: 80 }} />
+                <Button variant="contained" startIcon={<KeyRound size={16} />} disabled={!canManage || createKey.isPending || !keyName.trim() || Boolean(newKey)}
+                  onClick={() => createKey.mutate()}>{createKey.isPending ? 'Generating…' : 'Generate API key'}</Button>
+              </Stack>
+              {createKey.isError && <Alert severity="error" sx={{ mt: 1.5 }}>{errorMessage(createKey.error)}</Alert>}
+            </div>
+            <div className="settings-api-key-list-section">
+              <div className="settings-api-key-list-heading"><strong>Saved API keys</strong><span>{settings.data.api_keys.length}</span></div>
+              {settings.data.api_keys.length > 0 ? <div className="settings-api-key-list-scroll" role="region" aria-label="Saved API keys" tabIndex={0}>
+                <div className="settings-api-key-list">
+                  {settings.data.api_keys.map(key => <div className="settings-api-key-row" key={key.id}>
+                    <div className="settings-api-key-copy"><strong>{key.name}</strong><code>{key.prefix}…</code>
+                      <small>{key.revoked_at ? 'Revoked' : key.last_used_at ? `Last used ${new Date(key.last_used_at).toLocaleString()}` : 'Not used yet'}</small></div>
+                    {!key.revoked_at && <IconButton aria-label={`Revoke ${key.name}`} title="Revoke API key" size="small"
+                      disabled={!canManage || revokeKey.isPending} onClick={() => revokeKey.mutate(key.id)}><Trash2 size={17} /></IconButton>}
+                  </div>)}
+                </div>
+              </div> : <div className="settings-api-key-empty">No API keys created yet.</div>}
+            </div>
             {revokeKey.isError && <Alert severity="error" sx={{ mt: 1.5 }}>{errorMessage(revokeKey.error)}</Alert>}
           </Paper>
 
@@ -110,17 +117,13 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
               </Stack>
               {saveDefaultTestMode.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveDefaultTestMode.error)}</Alert>}
             </div>
-          </Paper>
-
-          <Paper className="panel settings-card settings-notice-card" elevation={0}>
-            <div className="settings-card-heading"><div className="settings-card-icon"><AudioLines size={19} /></div>
-              <div><Typography variant="h6">Recording notice</Typography>
-                <Typography variant="body2" color="text.secondary">Announce recording to phone callers.</Typography></div>
+            <div className="settings-notice-row">
+              <div className="settings-notice-row-heading"><span className="settings-card-icon"><AudioLines size={18} /></span>
+                <span><strong>Recording notice</strong><small>Announce recording to phone callers.</small></span></div>
+              <Switch checked={settings.data.recording_notice_enabled} inputProps={{ 'aria-label': 'Play a recording notice' }}
+                disabled={!canManage || saveRecordingNotice.isPending}
+                onChange={event => saveRecordingNotice.mutate(event.target.checked)} />
             </div>
-            <FormControlLabel className="settings-recording-toggle" control={<Switch checked={settings.data.recording_notice_enabled}
-              disabled={!canManage || saveRecordingNotice.isPending}
-              onChange={event => saveRecordingNotice.mutate(event.target.checked)} />}
-              label={<span><strong>Play a recording notice</strong><small>Inform participants that the call may be recorded.</small></span>} />
             {saveRecordingNotice.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecordingNotice.error)}</Alert>}
           </Paper>
           {!canManage && <Alert severity="info">Only workspace owners and admins can change these settings.</Alert>}
