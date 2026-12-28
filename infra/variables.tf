@@ -185,7 +185,7 @@ variable "runtime_provider" {
 
 variable "runtime_max_calls" {
   type    = number
-  default = 2
+  default = 20
 }
 
 variable "max_calls" {
