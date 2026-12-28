@@ -189,7 +189,7 @@ for resource in state.get("resources", []):
         if instance.get("status") != "tainted":
             continue
         key = instance.get("index_key")
-        if isinstance(key, str) and resource.get("name") == "services" and key in {"api", "media"}:
+        if isinstance(key, str) and resource.get("name") == "services" and key in {"api", "media", "programmatic"}:
             print(f"google_cloud_run_v2_service.services[{json.dumps(key)}]")
         elif isinstance(key, str) and resource.get("name") == "speech" and key in {"tts", "stt"}:
             print(f"google_cloud_run_v2_service.speech[{json.dumps(key)}]")

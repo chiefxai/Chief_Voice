@@ -474,7 +474,7 @@ class OutboundStore:
                 """
                 UPDATE outbound_jobs SET status='uncertain', error='origination_claim_expired', updated_at=?
                 WHERE status='dispatching' AND claimed_at <= ?
-                  AND (? IS NULL OR batch_id IN (
+                  AND (CAST(? AS TEXT) IS NULL OR batch_id IN (
                     SELECT batch_id FROM outbound_batches WHERE dispatch_lane=?
                   )) RETURNING job_id
                 """,
@@ -489,7 +489,7 @@ class OutboundStore:
             return tuple(OutboundJob(**dict(row)) for row in db.execute(
                 self._job_select() + """
                 WHERE j.status IN ('dispatching','originated','ringing','answered','uncertain')
-                  AND (? IS NULL OR b.dispatch_lane=?)
+                  AND (CAST(? AS TEXT) IS NULL OR b.dispatch_lane=?)
                 ORDER BY j.claimed_at, j.job_id
                 """,
                 (dispatch_lane, dispatch_lane),
