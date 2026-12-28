@@ -91,6 +91,27 @@ class InboundAdapter(Protocol):
     def recording_url_allowed(self, url: str) -> bool: ...
 
 
+class InboundRoutingAdapter(Protocol):
+    """Provider operations for wiring an inbound-capable number to callbacks.
+
+    Adapters own provider-specific application and number-assignment APIs.
+    Agent-to-number routing remains platform-owned and is resolved from the
+    called number when the callback arrives.
+    """
+
+    def create_application(self, name: str, answer_url: str, hangup_url: str) -> str: ...
+
+    def current_application_id(self, number: str) -> str | None: ...
+
+    def assign_number(self, number: str, application_id: str) -> None: ...
+
+    def detach_number(self, number: str) -> None: ...
+
+    def restore_number(self, number: str, application_id: str | None) -> None: ...
+
+    def delete_application(self, application_id: str) -> None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderNumber:
     """Provider-owned number details in a provider-neutral shape."""
@@ -104,6 +125,8 @@ class ProviderNumber:
     capabilities: tuple[str, ...] = ()
     purchased_at: str | None = None
     next_billing_at: str | None = None
+    application_id: str | None = None
+    application_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +215,7 @@ class ProviderDetailsError(RuntimeError):
 ProviderDetailsFactory = Callable[["Account"], ProviderDetailsAdapter]
 InboundFactory = Callable[["Account"], InboundAdapter]
 CallControlFactory = Callable[["Account"], CallControlAdapter]
+InboundRoutingFactory = Callable[["Account"], InboundRoutingAdapter]
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +228,7 @@ class TelephonyProvider:
     can_originate: Callable[["Account"], bool] | None = None
     details_factory: ProviderDetailsFactory | None = None
     inbound_factory: InboundFactory | None = None
+    inbound_routing_factory: InboundRoutingFactory | None = None
     call_control_factory: CallControlFactory | None = None
 
 
@@ -257,9 +282,15 @@ def _vobiz_call_control(account: "Account") -> CallControlAdapter:
     return VobizOrigination(account.auth_id, account.auth_token)
 
 
+def _vobiz_inbound_routing(account: "Account") -> InboundRoutingAdapter:
+    from .inbound_routing import VobizInboundRouting
+
+    return VobizInboundRouting(account.auth_id, account.auth_token)
+
+
 register_telephony_provider(TelephonyProvider(
     id="vobiz", label="Vobiz", transports=("websocket",), provider_recording=True,
     outbound_factory=_vobiz_outbound, can_originate=lambda account: bool(account.auth_id),
     details_factory=_vobiz_details, inbound_factory=_vobiz_inbound,
-    call_control_factory=_vobiz_call_control,
+    call_control_factory=_vobiz_call_control, inbound_routing_factory=_vobiz_inbound_routing,
 ))

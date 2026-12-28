@@ -286,6 +286,41 @@ class AgentStore:
             result = db.execute("DELETE FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, agent_id))
             return result.rowcount == 1
 
+    def revoke_number_ids(self, customer_id: str, number_ids: list[str]) -> list[str]:
+        """Clear phone assignments whose provider inventory entries disappeared."""
+        if not number_ids:
+            return []
+        affected: list[str] = []
+        placeholders = ",".join("?" for _ in number_ids)
+        with self._connection() as db:
+            rows = db.execute(
+                f"SELECT id, connection_type, call_direction, inbound_number_id, outbound_number_id "
+                f"FROM agent_profiles WHERE customer_id=? AND "
+                f"(inbound_number_id IN ({placeholders}) OR outbound_number_id IN ({placeholders}))",
+                (customer_id, *number_ids, *number_ids),
+            ).fetchall()
+            for row in rows:
+                inbound_missing = row["inbound_number_id"] in number_ids
+                outbound_missing = row["outbound_number_id"] in number_ids
+                inbound_id = None if inbound_missing else row["inbound_number_id"]
+                outbound_id = None if outbound_missing else row["outbound_number_id"]
+                if inbound_id and outbound_id:
+                    direction = "both"
+                    connection_type = row["connection_type"]
+                elif inbound_id:
+                    direction, connection_type = "inbound", "telephony"
+                elif outbound_id:
+                    direction, connection_type = "outbound", "telephony"
+                else:
+                    direction, connection_type = "both", "websocket"
+                db.execute(
+                    "UPDATE agent_profiles SET connection_type=?, call_direction=?, "
+                    "inbound_number_id=?, outbound_number_id=?, updated_at=? WHERE customer_id=? AND id=?",
+                    (connection_type, direction, inbound_id, outbound_id, _now(), customer_id, row["id"]),
+                )
+                affected.append(row["id"])
+        return affected
+
     def get_inbound_for_number(self, customer_id: str, number_id: str) -> dict | None:
         with self._connection() as db:
             row = db.execute(
@@ -294,3 +329,12 @@ class AgentStore:
                 (customer_id, number_id),
             ).fetchone()
             return self._profile(row) if row else None
+
+    def inbound_owner(self, customer_id: str, number_id: str, excluding_agent_id: str | None = None) -> dict | None:
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT id, name FROM agent_profiles WHERE customer_id=? AND connection_type='telephony' "
+                "AND call_direction IN ('inbound', 'both') AND inbound_number_id=? AND id != ?",
+                (customer_id, number_id, excluding_agent_id or ""),
+            ).fetchone()
+        return dict(row) if row else None

@@ -315,7 +315,9 @@ export type ProviderProfiles = { catalog: ProviderOption[]; profiles: ProviderPr
   pagination?: PageInfo; accounts_pagination?: PageInfo };
 export type ProviderNumberDetail = { id: string; number: string; status: string; currency: string | null;
   setup_cost: number | null; monthly_cost: number | null; capabilities: string[];
-  purchased_at: string | null; next_billing_at: string | null };
+  purchased_at: string | null; next_billing_at: string | null; application_id?: string | null;
+  application_name?: string | null };
+export type InboundRoutingPreview = { number_id: string; has_existing_application: boolean; application_id: string | null };
 export type ProviderConcurrencySnapshot = { active_calls: number | null; max_calls: number | null;
   utilization_pct: number | null; calls_per_second: number | null; base_calls_per_second: number | null;
   purchased_calls_per_second: number | null; base_max_calls: number | null; purchased_max_calls: number | null };
@@ -391,6 +393,8 @@ export const getProviderProfilesPage = async (limit = 100, offset = 0) =>
 export const getProviderProfiles = () => getProviderProfilesPage();
 export const getProviderNumbers = async (profileId: string, limit = 100, offset = 0) => (await api.get<ProviderNumbersSnapshot>(
   `${customerPath}/provider-profiles/${encodeURIComponent(profileId)}/numbers`, { params: { limit, offset } })).data;
+export const getInboundRoutingPreview = async (numberId: string) => (await api.get<InboundRoutingPreview>(
+  `${customerPath}/phone-numbers/${encodeURIComponent(numberId)}/inbound-routing`)).data;
 export const getProviderUsage = async (profileId: string, startDate: string, endDate: string, limit = 100, offset = 0) =>
   (await api.get<ProviderUsageSnapshot>(`${customerPath}/provider-profiles/${encodeURIComponent(profileId)}/usage`, {
     params: { start_date: startDate, end_date: endDate, limit, offset },

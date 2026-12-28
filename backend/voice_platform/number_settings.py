@@ -60,6 +60,21 @@ class NumberSettings:
                        (customer_id, account_id))
         return [row[0] for row in rows]
 
+    def delete_numbers(self, customer_id: str, number_ids: list[str]) -> list[str]:
+        """Remove inventory entries that the carrier no longer owns."""
+        if not number_ids:
+            return []
+        with closing(db_connect(self.path, timeout=5)) as db, db:
+            rows = db.execute(
+                f"SELECT id FROM number_settings WHERE customer_id=? AND id IN ({','.join('?' for _ in number_ids)})",
+                (customer_id, *number_ids),
+            ).fetchall()
+            db.execute(
+                f"DELETE FROM number_settings WHERE customer_id=? AND id IN ({','.join('?' for _ in number_ids)})",
+                (customer_id, *number_ids),
+            )
+        return [row[0] for row in rows]
+
     def save(self, directory: Directory, customer_id: str, account_id: str, number: str,
              concurrency: object, route_concurrency: object, number_id: str | None = None,
              direction: str | None = None) -> NumberBinding:

@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager, closing
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -71,6 +71,9 @@ from .postcall_integrations import normalize_mcp_servers
 from .telephony_providers import (
     InboundAdapter, InboundAnswerRequest, InboundEventKind, ProviderCallEvent,
     ProviderDetailsError, TELEPHONY_PROVIDERS, call_control_adapter, get_telephony_provider,
+)
+from .inbound_routing import (
+    InboundRoutingConflict, InboundRoutingError, InboundRoutingService, InboundRoutingStore,
 )
 from .outbound import MAX_BATCH_SIZE, IdempotencyConflict, OutboundConflict, OutboundRequest, OutboundStore
 from .outbound_service import OutboundDispatchModeRegistry, OutboundRateLimited, OutboundService
@@ -305,6 +308,8 @@ async def lifespan(app: FastAPI):
     )
     auth_provider = create_auth_provider(settings.auth_provider, settings.db_path)
     provider_profiles = ProviderProfiles(settings.db_path)
+    inbound_routing_store = InboundRoutingStore(settings.db_path)
+    inbound_routing = InboundRoutingService(inbound_routing_store)
     stored_workspaces = await asyncio.to_thread(workspace_store.list)
     await asyncio.to_thread(platform_call_capacity.ensure_workspaces, [workspace["id"] for workspace in stored_workspaces])
     workspace_accounts = {}
@@ -382,7 +387,10 @@ async def lifespan(app: FastAPI):
     app.state.auth_provider = auth_provider
     app.state.workspace_access = workspace_access
     app.state.provider_profiles = provider_profiles
+    app.state.inbound_routing_store = inbound_routing_store
+    app.state.inbound_routing = inbound_routing
     app.state.number_settings_lock = asyncio.Lock()
+    app.state.inbound_routing_lock = asyncio.Lock()
     app.state.postcall = postcall
     app.state.postcall_tasks = (
         CloudTasksDispatcher.from_environment() if settings.service_role in {"all", "api", "programmatic"} else None
@@ -2091,6 +2099,8 @@ async def fetch_provider_numbers(customer_id: str, profile_id: UUID, request: Re
     )
     if visible_numbers is not None:
         numbers = [number for number in numbers if number.number in visible_numbers]
+    elif account.owner_customer_id == customer_id:
+        await reconcile_provider_number_inventory(customer_id, account, numbers, request)
     account_snapshot = None
     if account.owner_customer_id == customer_id:
         try:
@@ -2111,6 +2121,83 @@ async def fetch_provider_numbers(customer_id: str, profile_id: UUID, request: Re
         "account_snapshot": asdict(account_snapshot) if account_snapshot else None,
         "account_snapshot_visibility": "workspace" if account.owner_customer_id == customer_id else "platform-managed",
     }
+
+
+async def reconcile_provider_number_inventory(customer_id: str, account: Account,
+                                              provider_numbers: list, request: Request) -> None:
+    """Reconcile carrier inventory and retry routes left pending after an API failure."""
+    state = request.app.state
+    provider_values = {number.number for number in provider_numbers}
+    removed = [binding for binding in state.directory.numbers.values()
+               if binding.account == account and binding.customer.customer_id == customer_id
+               and binding.number and binding.number not in provider_values]
+    removed_ids = [binding.number_id for binding in removed]
+    affected_agents: list[str] = []
+    async with state.number_settings_lock:
+        async with state.inbound_routing_lock:
+            removed_ids = await asyncio.to_thread(state.number_settings.delete_numbers, customer_id, removed_ids)
+            affected_agents = await asyncio.to_thread(state.agents.revoke_number_ids, customer_id, removed_ids)
+            if removed_ids:
+                await asyncio.to_thread(state.usage_pricing.delete_numbers, customer_id, removed_ids)
+                await asyncio.to_thread(
+                    state.inbound_routing_store.delete_number_assignments,
+                    account.capacity.reference, removed_ids,
+                )
+            for number_id in removed_ids:
+                state.directory.numbers.pop(number_id, None)
+            provider = get_telephony_provider(account.capacity.provider)
+            if provider and provider.inbound_routing_factory:
+                adapter = provider.inbound_routing_factory(account)
+                agents = await asyncio.to_thread(state.agents.list, customer_id)
+                active_number_ids = {
+                    agent.get("inbound_number_id") for agent in agents
+                    if agent.get("connection_type") == "telephony"
+                    and agent.get("call_direction") in {"inbound", "both"}
+                }
+                for assignment in await asyncio.to_thread(
+                    state.inbound_routing_store.number_assignments, account.capacity.reference,
+                ):
+                    number_id = assignment["number_id"]
+                    binding = state.directory.numbers.get(number_id)
+                    if number_id in active_number_ids or not binding or not binding.number:
+                        continue
+                    if binding.number not in provider_values:
+                        continue
+                    try:
+                        await asyncio.to_thread(
+                            state.inbound_routing.release, provider.id, adapter,
+                            account.capacity.reference, number_id, binding.number,
+                        )
+                    except InboundRoutingError as exc:
+                        log_event("inbound_route_reconcile_failed", provider=provider.id,
+                                  account_ref=account.capacity.reference, error_code=exc.code)
+                await asyncio.to_thread(
+                    state.inbound_routing.cleanup_unused_application,
+                    provider.id, adapter, account.capacity.reference,
+                )
+    if removed_ids:
+        log_event("provider_number_revoked", provider=account.capacity.provider,
+                  account_ref=account.capacity.reference, number_count=len(removed_ids),
+                  agent_count=len(affected_agents))
+
+
+@app.get("/customers/{customer_id}/phone-numbers/{number_id}/inbound-routing")
+async def inbound_routing_preview(customer_id: str, number_id: str, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "phone_numbers")
+    binding, provider, adapter = _inbound_route_context(customer_id, number_id, request)
+    try:
+        current = await asyncio.to_thread(adapter.current_application_id, binding.number)
+    except InboundRoutingError as exc:
+        log_event("inbound_route_preflight_failed", provider=provider.id,
+                  account_ref=binding.account.capacity.reference, error_code=exc.code)
+        raise HTTPException(502, "Could not verify the number’s current provider routing") from exc
+    managed = await asyncio.to_thread(
+        request.app.state.inbound_routing_store.application_id,
+        binding.account.capacity.reference,
+    )
+    return {"number_id": number_id, "has_existing_application": bool(current and current != managed),
+            "application_id": current if current and current != managed else None}
 
 
 async def load_provider_usage(customer_id: str, profile_id: UUID, request: Request,
@@ -2685,6 +2772,7 @@ class AgentBody(BaseModel):
     connection_type: str = Field(default="websocket", max_length=20)
     call_direction: str = Field(default="both", max_length=20)
     inbound_number_id: str | None = Field(default=None, max_length=100)
+    allow_inbound_routing_override: bool = False
     outbound_number_id: str | None = Field(default=None, max_length=100)
     websocket_connection_id: str | None = Field(default=None, max_length=100)
     stt_provider: str = Field(min_length=1, max_length=80)
@@ -3762,6 +3850,112 @@ async def validate_agent_connection(customer_id: str, body: AgentBody, request: 
             raise HTTPException(422, "Choose an outbound-capable phone number from this workspace")
 
 
+def _inbound_route_context(customer_id: str, number_id: str, request: Request):
+    state = request.app.state
+    binding = state.directory.numbers.get(number_id)
+    if not binding or not binding.number or binding.customer.customer_id != customer_id:
+        raise HTTPException(422, "Choose an inbound-capable phone number from this workspace")
+    provider = get_telephony_provider(binding.account.capacity.provider)
+    if not provider or not provider.inbound_routing_factory:
+        raise HTTPException(501, "Automatic inbound setup is not available for this phone provider yet")
+    try:
+        adapter = provider.inbound_routing_factory(binding.account)
+    except ValueError as exc:
+        raise HTTPException(503, "Phone provider credentials are unavailable for inbound setup") from exc
+    return binding, provider, adapter
+
+
+def _assign_inbound_route(customer_id: str, number_id: str, allow_override: bool, request: Request) -> bool:
+    binding, provider, adapter = _inbound_route_context(customer_id, number_id, request)
+    ref = quote(binding.account.capacity.reference, safe="")
+    origin = request.app.state.settings.public_origin.rstrip("/")
+    try:
+        return request.app.state.inbound_routing.assign(
+            provider.id, adapter, binding.account.capacity.reference, number_id, binding.number,
+            f"{origin}/vobiz/accounts/{ref}/answer",
+            f"{origin}/vobiz/accounts/{ref}/hangup",
+            allow_override,
+        )
+    except InboundRoutingConflict as exc:
+        raise HTTPException(409, {
+            "reason": exc.code,
+            "message": "This phone number is already connected to another provider application. Confirm the change to replace it.",
+            "application_id": exc.application_id,
+        }) from exc
+    except InboundRoutingError as exc:
+        log_event("inbound_route_setup_failed", provider=provider.id,
+                  account_ref=binding.account.capacity.reference, error_code=exc.code)
+        raise HTTPException(502, "The phone provider could not configure inbound routing") from exc
+
+
+def _release_inbound_route(customer_id: str, number_id: str, request: Request) -> None:
+    binding = request.app.state.directory.numbers.get(number_id)
+    if not binding or not binding.number or binding.customer.customer_id != customer_id:
+        return
+    provider = get_telephony_provider(binding.account.capacity.provider)
+    if not provider or not provider.inbound_routing_factory:
+        return
+    try:
+        adapter = provider.inbound_routing_factory(binding.account)
+        request.app.state.inbound_routing.release(
+            provider.id, adapter, binding.account.capacity.reference, number_id, binding.number,
+        )
+    except InboundRoutingError as exc:
+        log_event("inbound_route_release_failed", provider=provider.id,
+                  account_ref=binding.account.capacity.reference, error_code=exc.code)
+        raise HTTPException(502, "The phone provider could not remove the inbound route") from exc
+
+
+async def save_agent_with_inbound_routing(
+    customer_id: str, body: AgentBody, request: Request, agent_id: str | None = None,
+) -> dict:
+    async with request.app.state.inbound_routing_lock:
+        return await _save_agent_with_inbound_routing_locked(customer_id, body, request, agent_id)
+
+
+async def _save_agent_with_inbound_routing_locked(
+    customer_id: str, body: AgentBody, request: Request, agent_id: str | None = None,
+) -> dict:
+    store = request.app.state.agents
+    previous_agent = await asyncio.to_thread(store.get, customer_id, agent_id) if agent_id else None
+    previous_number_id = previous_agent.get("inbound_number_id") if previous_agent and (
+        previous_agent.get("connection_type") == "telephony"
+        and previous_agent.get("call_direction") in {"inbound", "both"}
+    ) else None
+    next_number_id = body.inbound_number_id if body.connection_type == "telephony" and (
+        body.call_direction in {"inbound", "both"}
+    ) else None
+    newly_assigned = False
+    if next_number_id:
+        owner = await asyncio.to_thread(store.inbound_owner, customer_id, next_number_id, agent_id)
+        if owner:
+            raise HTTPException(422, f"That number already routes inbound calls to {owner['name']}")
+        newly_assigned = await asyncio.to_thread(
+            _assign_inbound_route, customer_id, next_number_id,
+            body.allow_inbound_routing_override, request,
+        )
+    try:
+        saved = await asyncio.to_thread(
+            store.save, customer_id, body.model_dump(), agent_id,
+        )
+    except Exception:
+        if newly_assigned:
+            binding, provider, adapter = _inbound_route_context(customer_id, next_number_id, request)
+            try:
+                await asyncio.to_thread(
+                    request.app.state.inbound_routing.rollback, adapter,
+                    binding.account.capacity.reference, next_number_id, binding.number,
+                )
+            except InboundRoutingError as rollback_error:
+                log_event("inbound_route_rollback_failed", provider=provider.id,
+                          account_ref=binding.account.capacity.reference,
+                          error_code=rollback_error.code)
+        raise
+    if previous_number_id and previous_number_id != next_number_id:
+        _release_inbound_route(customer_id, previous_number_id, request)
+    return saved
+
+
 async def agent_post_call_config(state, customer_id: str, profile: dict | None) -> PostCallConfig | None:
     if profile is None:
         return None
@@ -3803,7 +3997,7 @@ async def create_agent(customer_id: str, body: AgentBody, request: Request) -> d
         await validate_agent_connection(customer_id, body, request)
         await validate_agent_knowledge(customer_id, body, request)
         await validate_agent_mcp(customer_id, body, request)
-        return await asyncio.to_thread(request.app.state.agents.save, customer_id, body.model_dump())
+        return await save_agent_with_inbound_routing(customer_id, body, request)
     except (ValueError, SchemaError, sqlite3.IntegrityError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -3817,7 +4011,7 @@ async def update_agent(customer_id: str, agent_id: UUID, body: AgentBody, reques
         await validate_agent_connection(customer_id, body, request)
         await validate_agent_knowledge(customer_id, body, request)
         await validate_agent_mcp(customer_id, body, request)
-        return await asyncio.to_thread(request.app.state.agents.save, customer_id, body.model_dump(), str(agent_id))
+        return await save_agent_with_inbound_routing(customer_id, body, request, str(agent_id))
     except LookupError as exc:
         raise HTTPException(404, "Agent not found") from exc
     except (ValueError, SchemaError, sqlite3.IntegrityError) as exc:
@@ -3828,7 +4022,16 @@ async def update_agent(customer_id: str, agent_id: UUID, body: AgentBody, reques
 async def delete_agent(customer_id: str, agent_id: UUID, request: Request) -> dict:
     require_customer(customer_id, request)
     require_feature(request, "agents")
-    deleted = await asyncio.to_thread(request.app.state.agents.delete, customer_id, str(agent_id))
+    async with request.app.state.inbound_routing_lock:
+        agent = await asyncio.to_thread(request.app.state.agents.get, customer_id, str(agent_id))
+        if agent is None:
+            raise HTTPException(404, "Agent not found")
+        inbound_number_id = agent.get("inbound_number_id") if agent.get("connection_type") == "telephony" and (
+            agent.get("call_direction") in {"inbound", "both"}
+        ) else None
+        if inbound_number_id:
+            await asyncio.to_thread(_release_inbound_route, customer_id, inbound_number_id, request)
+        deleted = await asyncio.to_thread(request.app.state.agents.delete, customer_id, str(agent_id))
     if not deleted:
         raise HTTPException(404, "Agent not found")
     return {"deleted": True}

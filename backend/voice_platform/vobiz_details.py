@@ -244,6 +244,12 @@ class VobizDetails:
             capabilities=names,
             purchased_at=_string(item.get("purchased_at")),
             next_billing_at=_string(item.get("next_billing_date")),
+            application_id=_string(item.get("application_id")) or (
+                _string(item.get("application", {}).get("app_id"))
+                if isinstance(item.get("application"), dict) else None
+            ),
+            application_name=_string(item.get("application", {}).get("app_name"))
+            if isinstance(item.get("application"), dict) else None,
         )
 
     async def fetch_usage(self, start_date: str, end_date: str) -> list[ProviderUsageRecord]:

@@ -1,0 +1,95 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from voice_platform.inbound_routing import (
+    InboundRoutingConflict, InboundRoutingService, InboundRoutingStore,
+)
+
+
+class FakeInboundRoutingAdapter:
+    def __init__(self, current=None):
+        self.current = current
+        self.created = 0
+        self.assigned = []
+        self.detached = []
+        self.deleted_applications = []
+
+    def create_application(self, name, answer_url, hangup_url):
+        self.created += 1
+        assert name == "ChiefVoice inbound"
+        assert answer_url.endswith("/answer")
+        assert hangup_url.endswith("/hangup")
+        return "cv-app-1"
+
+    def current_application_id(self, number):
+        return self.current
+
+    def assign_number(self, number, application_id):
+        self.assigned.append((number, application_id))
+        self.current = application_id
+
+    def detach_number(self, number):
+        self.detached.append(number)
+        self.current = None
+
+    def restore_number(self, number, application_id):
+        if application_id:
+            self.assign_number(number, application_id)
+        else:
+            self.detach_number(number)
+
+    def delete_application(self, application_id):
+        self.deleted_applications.append(application_id)
+
+
+class InboundRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.store = InboundRoutingStore(str(Path(self.temp_dir.name) / "routing.sqlite"))
+        self.service = InboundRoutingService(self.store)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_first_assignment_creates_and_reuses_account_application(self):
+        adapter = FakeInboundRoutingAdapter()
+        for _ in range(2):
+            self.service.assign("provider-x", adapter, "acct-a", "num-a", "+14155550100",
+                                "https://api.example/vobiz/accounts/acct-a/answer",
+                                "https://api.example/vobiz/accounts/acct-a/hangup", False)
+        self.assertEqual(adapter.created, 1)
+        self.assertEqual(adapter.assigned, [("+14155550100", "cv-app-1")])
+        self.assertEqual(self.store.application_id("acct-a"), "cv-app-1")
+        self.assertEqual(self.store.number_assignment("acct-a", "num-a")["status"], "active")
+
+    def test_existing_application_is_not_overwritten_without_approval(self):
+        adapter = FakeInboundRoutingAdapter("existing-app")
+        with self.assertRaises(InboundRoutingConflict) as error:
+            self.service.assign("vobiz", adapter, "acct-a", "num-a", "+14155550100",
+                                "https://api.example/answer", "https://api.example/hangup", False)
+        self.assertEqual(error.exception.application_id, "existing-app")
+        self.assertEqual(adapter.created, 0)
+        self.assertEqual(adapter.assigned, [])
+
+    def test_approved_assignment_restores_previous_application_on_release(self):
+        adapter = FakeInboundRoutingAdapter("old-app")
+        self.service.assign("vobiz", adapter, "acct-a", "num-a", "+14155550100",
+                            "https://api.example/answer", "https://api.example/hangup", True)
+        self.service.release("vobiz", adapter, "acct-a", "num-a", "+14155550100")
+        self.assertEqual(adapter.current, "old-app")
+        self.assertEqual(adapter.assigned, [("+14155550100", "cv-app-1"), ("+14155550100", "old-app")])
+        self.assertEqual(adapter.deleted_applications, ["cv-app-1"])
+        self.assertIsNone(self.store.number_assignment("acct-a", "num-a"))
+
+    def test_assignment_without_previous_application_detaches_on_release(self):
+        adapter = FakeInboundRoutingAdapter()
+        self.service.assign("vobiz", adapter, "acct-a", "num-a", "+14155550100",
+                            "https://api.example/answer", "https://api.example/hangup", False)
+        self.service.release("vobiz", adapter, "acct-a", "num-a", "+14155550100")
+        self.assertIsNone(adapter.current)
+        self.assertEqual(adapter.detached, ["+14155550100"])
+
+
+if __name__ == "__main__":
+    unittest.main()

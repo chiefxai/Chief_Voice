@@ -5,7 +5,7 @@ import {
   FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { ArrowLeft, AudioLines, BookOpen, Check, CircleDot, Mic, MicOff, Pencil, Play, Plus, RefreshCw, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
-import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
+import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getInboundRoutingPreview, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom';
 
 type AgentDraft = Omit<AgentProfile, 'id' | 'created_at' | 'updated_at' | 'core_engine' | 'post_call_webhook_url' | 'post_call_webhook_token_env' | 'post_call_mcp_servers'> & {
   post_call_webhook_url: string; post_call_webhook_token_env: string; post_call_mcp_servers: MCPServerProfile[];
+  allow_inbound_routing_override: boolean;
 };
 const COMMON_LANGUAGES = ['English', 'Hindi', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Bengali', 'Marathi', 'Gujarati',
   'Punjabi', 'Odia', 'Urdu', 'Arabic', 'Spanish', 'French', 'German', 'Portuguese', 'Japanese', 'Korean', 'Chinese'];
@@ -65,6 +66,7 @@ const blankAgent = (): AgentDraft => ({ name: '', connection_type: 'websocket', 
   post_call_provider: 'sarvam', post_call_model: defaultModels.llm.sarvam,
   post_call_webhook_url: '', post_call_webhook_token_env: '', post_call_mcp_servers: [],
   post_call_mcp_server_ids: [],
+  allow_inbound_routing_override: false,
   criteria: ['Resolution', 'Customer sentiment'],
   output_schema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] } });
 
@@ -416,6 +418,13 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const [showAllTtsVoices, setShowAllTtsVoices] = useState(false);
   const [agentHeaderSlot, setAgentHeaderSlot] = useState<HTMLElement | null>(null);
   const [form, setForm] = useState<AgentDraft>(blankAgent());
+  const inboundRoutingPreview = useQuery({
+    queryKey: ['inbound-routing-preview', form.inbound_number_id],
+    queryFn: () => getInboundRoutingPreview(form.inbound_number_id!),
+    enabled: (pageMode === 'create' || pageMode === 'edit') && form.connection_type === 'telephony'
+      && form.call_direction !== 'outbound' && !!form.inbound_number_id,
+    staleTime: 0,
+  });
   const [criteriaText, setCriteriaText] = useState('');
   const [schemaText, setSchemaText] = useState('');
   const [activeStudio, setActiveStudio] = useState<AgentProfile | null>(null);
@@ -539,6 +548,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       post_call_webhook_url: agent.post_call_webhook_url || '',
       post_call_webhook_token_env: agent.post_call_webhook_token_env || '',
       post_call_mcp_servers: agent.post_call_mcp_servers || [],
+      allow_inbound_routing_override: false,
     } : { ...initial,
       stt_model: query.data?.stage_providers.stt.find(item => item.id === initial.stt_provider)?.models?.includes(initial.stt_model)
         ? initial.stt_model : defaultFor('stt', initial.stt_provider) || initial.stt_model,
@@ -798,6 +808,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         : inboundOptions.some(number => number.id === current.inbound_number_id) ? current.inbound_number_id : inboundOptions[0]?.id || null,
       outbound_number_id: direction === 'inbound' ? null
         : outboundOptions.some(number => number.id === current.outbound_number_id) ? current.outbound_number_id : outboundOptions[0]?.id || null,
+      allow_inbound_routing_override: false,
     }));
   }
 
@@ -1037,13 +1048,22 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 <MenuItem value="both">Inbound and outbound</MenuItem>
               </TextField>
               {form.call_direction !== 'outbound' && <TextField select label="Inbound number"
-                value={form.inbound_number_id || ''} onChange={event => setForm({ ...form, inbound_number_id: event.target.value || null })}
+                value={form.inbound_number_id || ''} onChange={event => setForm({ ...form, inbound_number_id: event.target.value || null,
+                  allow_inbound_routing_override: false })}
                 helperText="Each phone number can route inbound calls to one agent only." disabled={telephony.isPending}>
                 <MenuItem value="" disabled>Select an inbound phone number</MenuItem>
                 {inboundOptions.map(number => <MenuItem key={number.id} value={number.id}>
                   {number.provider_label} · {number.number || 'Unassigned number'}
                 </MenuItem>)}
               </TextField>}
+              {form.call_direction !== 'outbound' && inboundRoutingPreview.data?.has_existing_application &&
+                <Alert severity="warning" className="agent-inbound-routing-warning">
+                  This number is already routed through another Vobiz application. Replacing it redirects inbound calls to ChiefVoice.
+                  <FormControlLabel control={<Switch size="small" checked={form.allow_inbound_routing_override}
+                    onChange={event => setForm(current => ({ ...current,
+                      allow_inbound_routing_override: event.target.checked }))} />}
+                    label="Replace the existing Vobiz routing" />
+                </Alert>}
               {form.call_direction !== 'inbound' && <TextField select label="Outbound number"
                 value={form.outbound_number_id || ''} onChange={event => setForm({ ...form, outbound_number_id: event.target.value || null })}
                 helperText="Outbound phone numbers can be shared by multiple agents." disabled={telephony.isPending}>
@@ -1345,7 +1365,8 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
           {editorStep > 0 && <Button onClick={() => setEditorStep(step => step - 1)}>Back</Button>}
           {editorStep < 2 ? <Button variant="contained" disabled={editorStep === 0 && (!form.name.trim() || !connectionValid)}
             onClick={() => setEditorStep(step => step + 1)}>Continue</Button> : <Button variant="contained"
-            disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || customTtsVoiceNeedsPreview || save.isPending}
+            disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || customTtsVoiceNeedsPreview || save.isPending ||
+              (!!inboundRoutingPreview.data?.has_existing_application && !form.allow_inbound_routing_override)}
             onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>}
         </div>
       </div>
