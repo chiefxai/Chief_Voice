@@ -4640,3 +4640,189 @@ body .MuiDialog-root .MuiDialogActions-root {
   body .MuiDialog-root .MuiDialogContent-root { padding: 15px 16px !important; }
   body .MuiDialog-root .MuiDialogActions-root { padding: 10px 16px 13px !important; }
 }
+
+.agent-editor-page-heading { margin-bottom: 20px; }
+.agent-editor-page-heading > .MuiTypography-body2 { display: none; }
+.agent-wizard-stepper {
+  display: grid;
+  width: min(100%, 560px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 0;
+  margin-bottom: 19px;
+}
+.agent-wizard-step {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--cv-muted);
+  background: transparent;
+  font-size: 12px;
+}
+.agent-wizard-step:not(:last-child)::after {
+  position: absolute;
+  top: 15px;
+  left: calc(50% + 20px);
+  right: calc(-50% + 20px);
+  border-top: 1px dashed var(--cv-border-strong);
+  content: '';
+}
+.agent-wizard-step.is-done::after { border-color: var(--cv-violet); }
+.agent-wizard-step > span {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--cv-border-strong);
+  border-radius: 50%;
+  color: var(--cv-muted);
+  background: var(--cv-canvas);
+  font-size: 12px;
+}
+.agent-wizard-step > small { color: inherit; font-size: 11px; font-weight: 600; }
+.agent-wizard-step.is-active { color: var(--cv-text); background: transparent; border: 0; }
+.agent-wizard-step.is-active > span,
+.agent-wizard-step.is-done > span { color: #fff; border-color: var(--cv-violet); background: var(--cv-violet); }
+.agent-editor-page-actions {
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+}
+.agent-editor-actions-start,
+.agent-editor-actions-end { display: flex; align-items: center; gap: 9px; }
+@media (max-width: 600px) {
+  .agent-wizard-stepper { width: 100%; }
+  .agent-editor-page-actions { gap: 10px; }
+  .agent-editor-actions-end { justify-content: flex-end; }
+}
+
+/* Mobile and tablet layout: keep the app shell navigable and content fluid. */
+@media (max-width: 1024px) {
+  .desktop-sidebar { width: 220px; flex-basis: 220px; }
+  .content { padding-right: 18px; padding-left: 18px; }
+  .overview-grid { grid-template-columns: minmax(0, 1fr); }
+  .overview-widgets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .platform-analytics-kpis, .platform-admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .platform-admin-analytics-widgets, .platform-analytics-charts, .platform-analytics-bottom-grid,
+  .platform-provider-settings-grid, .platform-telephony-detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .platform-billing-summary { grid-template-columns: minmax(0, 1fr); }
+  .settings-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .agent-editor-context-grid, .agent-editor-form-grid, .agent-tts-config-grid { grid-template-columns: minmax(0, 1fr); }
+  .platform-capacity-plan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .app-shell { display: block; min-height: 100dvh; }
+  .desktop-sidebar { display: none; }
+  .main { min-height: 100dvh; }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 1100;
+    display: flex;
+    height: calc(60px + env(safe-area-inset-top, 0px));
+    align-items: center;
+    gap: 8px;
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+    border-bottom: 1px solid var(--cv-border);
+    background: var(--cv-canvas) !important;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .topbar .crumb { display: none; }
+  .topbar .mobile-workspace-switcher { display: flex; min-width: 0; flex: 1; align-items: center; overflow: hidden; }
+  .topbar .workspace-brand.compact { min-width: 0; max-width: 100%; overflow: hidden; }
+  .topbar .workspace-brand.compact .workspace-label { min-width: 0; overflow: hidden; }
+  .topbar .workspace-brand.compact .workspace-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar .top-meta { min-width: 0; flex: 0 0 auto; gap: 6px; }
+  .topbar .mobile-menu-button.MuiIconButton-root { display: none !important; }
+  .topbar .top-meta > .MuiButton-root {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 12px;
+  }
+  .topbar .top-meta > .MuiButton-root .MuiButton-startIcon { margin: 0; }
+  .topbar .top-meta > .MuiButton-root > span:last-child { display: none; }
+  .topbar .copilot-launcher.MuiIconButton-root { width: 38px; height: 38px; }
+  .content { min-height: calc(100dvh - 60px); padding: 16px 12px calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .mobile-bottom-nav {
+    position: fixed;
+    z-index: 1250;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: grid;
+    min-height: calc(64px + env(safe-area-inset-bottom, 0px));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: stretch;
+    padding: 5px 6px env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid var(--cv-border);
+    background: var(--cv-canvas);
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, .15);
+  }
+  .mobile-bottom-nav-item {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 2px;
+    border: 0;
+    border-radius: 10px;
+    color: var(--cv-muted);
+    background: transparent;
+    font: 550 10px/1.2 "DM Sans", sans-serif;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mobile-bottom-nav-item svg { flex: 0 0 auto; }
+  .mobile-bottom-nav-item span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-bottom-nav-item.is-active { color: var(--cv-violet-bright); background: color-mix(in srgb, var(--cv-violet) 10%, transparent); }
+  .mobile-bottom-nav-item:focus-visible { outline: 2px solid var(--cv-violet); outline-offset: -2px; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px; }
+  .duration-chart { padding: 15px 0 0; border-top: 1px solid var(--cv-border); border-left: 0; }
+  .overview-grid, .overview-widgets, .agent-wizard-choice-grid, .agent-wizard-voice-grid,
+  .phone-connect-options, .agent-aftercall-grid, .settings-layout, .platform-capacity-plan-grid,
+  .platform-admin-analytics-widgets, .platform-analytics-charts, .platform-analytics-bottom-grid,
+  .platform-provider-settings-grid, .platform-telephony-detail-grid, .platform-billing-summary,
+  .agent-editor-context-grid, .agent-editor-form-grid, .agent-tts-config-grid,
+  .agent-connection-detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .page-heading, .platform-admin-page-header, .panel-heading { align-items: flex-start; flex-wrap: wrap; }
+  .platform-admin-page-header { flex-direction: row; }
+  .platform-admin-page-actions { width: auto; }
+  .table-panel, .call-list-panel, .platform-credits-table-only, .provider-usage-table-wrap { max-width: 100%; overflow-x: auto; }
+  .data-table, .MuiTable-root { min-width: 640px; }
+  .MuiTablePagination-root { overflow-x: auto; }
+  .settings-subscription-card, .settings-notice-card, .settings-layout > .MuiAlert-root { grid-column: auto; }
+  .call-detail-drawer-paper.MuiDrawer-paper { width: 100% !important; max-width: 100vw; }
+}
+@media (max-width: 520px) {
+  .content { padding-right: 10px; padding-left: 10px; }
+  .topbar { padding-right: 10px; padding-left: 10px; }
+  .topbar .workspace-brand.compact { gap: 5px; }
+  .topbar .workspace-brand.compact .brand-mark { width: 34px; height: 34px; }
+  .topbar .workspace-brand.compact .workspace-label strong { max-width: 160px; font-size: 11px; }
+  .topbar .top-meta > .MuiButton-root { width: 38px; min-width: 38px; height: 38px; }
+  .panel, .form-panel { padding: 14px; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metric { min-height: 90px; padding: 11px; }
+  .page-heading h1, .page-heading h2 { font-size: 24px; }
+  .resource-page-header, .resource-page-heading, .provider-toolbar { align-items: flex-start; flex-direction: column; }
+  .resource-page-header-actions, .provider-toolbar-actions { width: 100%; }
+  .platform-admin-page-header h1.MuiTypography-root { font-size: 21px; }
+  .agent-editor-page-actions { position: sticky; bottom: 0; z-index: 5; padding: 10px 0; background: var(--cv-canvas); }
+  .phone-connect-options .phone-connect-option { min-height: 0; padding: 17px; }
+}

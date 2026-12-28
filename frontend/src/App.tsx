@@ -97,6 +97,23 @@ function SidebarLogo({ collapsed, interactive, onToggle }: {
     </span>
   </button>;
 }
+function MobileBottomNav({ items, active, onSelect, onMore }: {
+  items: { name: string; label?: string; icon: typeof Activity }[];
+  active: string;
+  onSelect: (name: string) => void;
+  onMore: () => void;
+}) {
+  return <nav className="mobile-bottom-nav" aria-label="Primary navigation">
+    {items.map(({ name, label, icon: Icon }) => <button type="button" key={name}
+      className={'mobile-bottom-nav-item' + (active === name ? ' is-active' : '')}
+      aria-label={label || name} aria-current={active === name ? 'page' : undefined}
+      onClick={() => onSelect(name)}>
+      <Icon size={19} strokeWidth={1.8} /><span>{label || name}</span>
+    </button>)}
+    <button type="button" className="mobile-bottom-nav-item" aria-label="More navigation options"
+      aria-haspopup="dialog" onClick={onMore}><MoreVertical size={19} strokeWidth={1.8} /><span>More</span></button>
+  </nav>;
+}
 function WorkspaceSwitcher({ compact = false, sidebar = false }: { compact?: boolean; sidebar?: boolean }) {
   const notify = useToast();
   const queryClient = useQueryClient();
@@ -1266,6 +1283,9 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       {page === 'Platform pricing' && session.is_super_admin && <PlatformPricingPage />}
       {page === 'Feature flags' && session.is_super_admin && <FeatureFlagsPage />}
     </div></main>
+    <MobileBottomNav active={page} onSelect={name => navigate(name as Page)} onMore={() => setMenuOpen(true)}
+      items={[{ name: 'Overview', icon: LayoutDashboard }, { name: 'Call history', label: 'Calls', icon: List },
+        { name: 'Agents', icon: AudioLines }, { name: 'Usage', icon: Activity }]} />
     <Drawer anchor="right" open={Boolean(selectedCallId)} onClose={closeCallDetail}
       slotProps={{ paper: { className: 'call-detail-drawer-paper', style: { width: Math.min(callDetailWidth, window.innerWidth) } } }}>
       <div className="call-detail-drawer-shell">
@@ -1400,6 +1420,9 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
         <RouterRoute path="*" element={<Navigate to={platformAdminPaths.Analytics} replace />} />
       </Routes>
     </div></main>
+    <MobileBottomNav active={page} onSelect={name => navigate(name as PlatformAdminPage)} onMore={() => setMenuOpen(true)}
+      items={[{ name: 'Analytics', icon: Activity }, { name: 'Credits', icon: CircleDollarSign },
+        { name: 'Call capacity', label: 'Capacity', icon: Gauge }, { name: 'LLM', icon: Sparkles }]} />
   </div>;
 }
 

@@ -56,8 +56,8 @@ const defaultModels = {
 const blankAgent = (): AgentDraft => ({ name: '', connection_type: 'websocket', call_direction: 'both', inbound_number_id: null,
   outbound_number_id: null, websocket_connection_id: null, stt_provider: 'sherpa', tts_provider: 'sarvam', llm_provider: 'sarvam',
   stt_model: defaultModels.stt.sherpa, tts_model: defaultModels.tts.sarvam,
-  tts_voice: 'shubh_enhi_ads',
-  llm_model: defaultModels.llm.sarvam, language: 'English', languages: ['English'],
+  tts_voice: '',
+  llm_model: defaultModels.llm.sarvam, language: 'Tamil', languages: ['Tamil'],
   knowledge_base_ids: [], post_call_knowledge_base_ids: [],
   live_prompt: 'You are a helpful voice assistant. Answer clearly and concisely.',
   post_call_enabled: false, post_call_prompt: 'Summarize the conversation and next steps.',
@@ -1002,15 +1002,10 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
           {['Basics', 'Voice', 'Behavior'].map((label, index) => <button key={label} type="button"
             className={`agent-wizard-step${editorStep === index ? ' is-active' : ''}${editorStep > index ? ' is-done' : ''}`}
             onClick={() => setEditorStep(index)} aria-current={editorStep === index ? 'step' : undefined}>
-            <span>{editorStep > index ? '✓' : index + 1}</span>{label}
+            <span>{editorStep > index ? '✓' : index + 1}</span><small>{label}</small>
           </button>)}
         </div>
         <Typography component="h2" variant="h4">{['The essentials', 'Choose a voice', 'Set the behavior'][editorStep]}</Typography>
-        <Typography variant="body2" color="text.secondary">{[
-          'Give your agent a name and choose how people reach it.',
-          'Choose the languages and voice your agent will use.',
-          'Add instructions, knowledge, and optional after-call tools.',
-        ][editorStep]}</Typography>
       </div>
       <Stack className="agent-editor-page-content" spacing={2.2}>
         {editorStep === 0 && <>
@@ -1090,9 +1085,6 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         </>}
         {editorStep === 1 && <>
           <Stack className="agent-editor-section agent-editor-live-section" spacing={1.5}>
-            <div className="agent-editor-panel-heading"><div><span>LIVE VOICE</span>
-              <Typography variant="h6">Choose languages and a voice</Typography>
-              <Typography variant="body2" color="text.secondary">Voice names come from the selected speech model.</Typography></div></div>
             <div className="agent-editor-field-panel agent-language-picker">
               <Autocomplete multiple freeSolo options={agentLanguageOptions} value={form.languages}
                 onChange={(_, languages) => updateSelectedAgentLanguages(languages)}
@@ -1129,7 +1121,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 {showAllTtsVoices ? 'Show fewer voices' : `Show all ${ttsVoicesForPurpose.length} voices`}</Button>}
               {customTtsVoiceNeedsPreview && <Typography variant="caption" color="warning.main">Preview this custom voice ID successfully before saving.</Typography>}
             </div>
-            <details className="agent-editor-advanced" open><summary>Advanced model settings</summary>
+            <details className="agent-editor-advanced"><summary>Advanced model settings</summary>
             <div className="agent-stage-grid">{(['stt', 'tts', 'llm'] as const).map(stage => {
               if (stage === 'tts') return null;
               const providerField = `${stage}_provider` as 'stt_provider' | 'tts_provider' | 'llm_provider';
@@ -1360,12 +1352,16 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         </>}
       </Stack>
       <div className="agent-editor-page-actions">
-        <Button onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>Cancel</Button>
-        {editorStep > 0 && <Button onClick={() => setEditorStep(step => step - 1)}>Back</Button>}
-        {editorStep < 2 ? <Button variant="contained" disabled={editorStep === 0 && (!form.name.trim() || !connectionValid)}
-          onClick={() => setEditorStep(step => step + 1)}>Continue</Button> : <Button variant="contained"
-          disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || customTtsVoiceNeedsPreview || save.isPending}
-          onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>}
+        <div className="agent-editor-actions-start">
+          <Button onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>Cancel</Button>
+        </div>
+        <div className="agent-editor-actions-end">
+          {editorStep > 0 && <Button onClick={() => setEditorStep(step => step - 1)}>Back</Button>}
+          {editorStep < 2 ? <Button variant="contained" disabled={editorStep === 0 && (!form.name.trim() || !connectionValid)}
+            onClick={() => setEditorStep(step => step + 1)}>Continue</Button> : <Button variant="contained"
+            disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || customTtsVoiceNeedsPreview || save.isPending}
+            onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>}
+        </div>
       </div>
     </Paper>
       </DialogContent>
