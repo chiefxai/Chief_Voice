@@ -70,10 +70,11 @@ type DocumentationGuide = {
   summary: string;
   steps: string[];
   note?: string;
+  screenshot?: string;
 };
 
 const workspaceGuides: DocumentationGuide[] = [
-  { id: 'workspace-overview', title: 'Overview', summary: 'A workspace-wide snapshot of call activity, shared capacity, plan status, and credit balance.', steps: [
+  { id: 'workspace-overview', title: 'Overview', summary: 'A workspace-wide snapshot of call activity, shared capacity, plan status, and credit balance.', screenshot: '/docs/screenshots/workspace-overview.svg', steps: [
     'Choose the date range you want to review.', 'Review active sessions, recent call duration, capacity, and billing summary.',
     'Open Call history or Usage to inspect the underlying records.',
   ] },
@@ -91,16 +92,12 @@ const workspaceGuides: DocumentationGuide[] = [
     'Choose immediate dispatch or queue mode, review the request, and start it.',
     'Follow the batch and individual call statuses in the resulting activity or Call history.',
   ], note: 'The request is subject to workspace call limits, shared service capacity, credits, and provider restrictions.' },
-  { id: 'agents', title: 'Agents', summary: 'Create and configure the voice agent that handles live conversations and optional post-call work.', steps: [
+  { id: 'agents', title: 'Agents', summary: 'Create and configure the voice agent that handles live conversations and optional post-call work.', screenshot: '/docs/screenshots/agent-setup.svg', steps: [
     'Choose Create agent and enter a recognizable name and connection type.',
     'Select supported languages, speech models, voice, and style.',
     'Set the live conversation behavior and any post-call analysis, knowledge, MCP, or webhook options offered in the wizard.',
     'Save the agent, then use its details page to review configuration or run a test.',
   ] },
-  { id: 'workflows', title: 'Workflows', summary: 'The Workflows navigation page is reserved for workflow configuration.', steps: [
-    'Open Workflows to check the current page state.',
-    'Workflow creation and execution are not connected yet, so workflows cannot currently be created or run from this page.',
-  ], note: 'This section is visible in navigation but is not an active workflow builder.' },
   { id: 'knowledge-bases', title: 'Knowledge base', summary: 'Create a collection of source material that agents can use when responding.', steps: [
     'Create a knowledge base with a name and optional description.', 'Open Manage sources for that collection.',
     'Add supported files or URLs, then wait for processing to finish.', 'Attach the ready knowledge base to an agent’s post-call or knowledge configuration as needed.',
@@ -115,7 +112,7 @@ const workspaceGuides: DocumentationGuide[] = [
     'Configure whether the number handles inbound calls, outbound calls, or both.',
     'Assign compatible agents and review the number’s status before using it.',
   ] },
-  { id: 'websocket-connections', title: 'WebSocket connections', summary: 'Create a direct audio connection for browser or mobile clients and optionally restrict where it can be used.', steps: [
+  { id: 'websocket-connections', title: 'WebSocket connections', summary: 'Create a direct audio connection for browser or mobile clients and optionally restrict where it can be used.', screenshot: '/docs/screenshots/websocket-connection.svg', steps: [
     'Choose Add connection and give it a name.', 'Enter allowed domains and IP addresses as separate entries; leave a list empty to allow any value for that rule.',
     'Create the connection, then select it in an agent that uses a direct WebSocket connection.',
   ], note: 'When both allowlists contain rules, requests must satisfy both the domain and IP rules.' },
@@ -138,7 +135,7 @@ const adminGuides: DocumentationGuide[] = [
     'Choose a date range in the analytics header.', 'Review summary metrics and charts for that period.',
     'Use the available tables or filters to narrow the platform-wide results.',
   ] },
-  { id: 'admin-pricing', title: 'Pricing', summary: 'Configure provider cost and customer-facing rates for AI models and telephony.', steps: [
+  { id: 'admin-pricing', title: 'Pricing', summary: 'Configure provider cost and customer-facing rates for AI models and telephony.', screenshot: '/docs/screenshots/admin-pricing.svg', steps: [
     'Choose a service category, then a provider, then a model for STT, TTS, or LLM.',
     'Set provider usage units and costs separately from customer usage units and charges.',
     'For customer AI rates, choose the unit that matches your pricing plan, including active call seconds or minutes where offered.',
@@ -153,10 +150,6 @@ const adminGuides: DocumentationGuide[] = [
     'Set the default plan for new accounts or assign a plan to an account.',
     'Review the service safeguards and ensure they are at least as high as the capacity you intend to offer.',
   ], note: 'Account plans are shared across all workspaces belonging to that account. Platform/runtime safeguards can still be the tighter limit.' },
-  { id: 'admin-feature-flags', title: 'Feature flags', summary: 'Control which product features are available across the platform.', steps: [
-    'Review the feature list and current enabled state.', 'Toggle a feature to enable or disable it.',
-    'Refresh affected pages and verify the navigation and API behavior for the intended rollout.',
-  ] },
   { id: 'admin-provider-catalog', title: 'Provider catalog', summary: 'Manage provider integrations and model options for Agents, LLM, STT, TTS, and Telephony.', steps: [
     'Choose a catalog category and provider.', 'Review available models or capabilities and select the default where supported.',
     'Configure provider credentials through the credential controls; secret values remain in the protected credential flow.',
@@ -182,6 +175,10 @@ function PlatformGuideSection({ guide, category = 'PLATFORM DOCUMENTATION' }: {
     <div className="api-doc-section-type">{category}</div>
     <h2>{guide.title}</h2>
     <div className="api-doc-use-case"><small>USE CASE</small><p>{guide.summary}</p></div>
+    {guide.screenshot && <figure className="api-doc-guide-figure">
+      <img src={guide.screenshot} alt={`${guide.title} screen reference with example data`} loading="lazy" />
+      <figcaption>Screen reference · example data shown</figcaption>
+    </figure>}
     <h3>Steps</h3>
     <ol className="api-doc-steps">{guide.steps.map(step => <li key={step}>{step}</li>)}</ol>
     {guide.note && <p className="api-doc-guide-note">{guide.note}</p>}

@@ -5069,6 +5069,9 @@ html[data-theme="light"] .sidebar-profile[aria-expanded="true"] {
 .api-doc-steps { display: grid; gap: 9px; margin: 9px 0 0; padding-left: 22px; color: var(--cv-muted); font-size: 12px; line-height: 1.7; }
 .api-doc-steps li { padding-left: 4px; }
 .api-doc-guide-note { margin-top: 17px !important; padding-left: 11px; border-left: 2px solid var(--cv-violet); font-size: 11px !important; }
+.api-doc-guide-figure { margin: 16px 0 20px; overflow: hidden; border: 1px solid var(--cv-border); border-radius: 13px; background: var(--cv-surface); }
+.api-doc-guide-figure img { display: block; width: 100%; height: auto; }
+.api-doc-guide-figure figcaption { padding: 8px 12px; border-top: 1px solid var(--cv-border); color: var(--cv-muted); font-size: 10px; }
 .api-doc-callout strong { color: var(--cv-muted); font-size: 11px; }
 .api-doc-callout code { color: var(--cv-text); }
 .api-doc-code-window { min-width: 0; margin: 14px 0 18px; overflow: hidden; border: 1px solid var(--cv-border); border-radius: 12px; background: var(--cv-surface); box-shadow: 0 8px 24px rgba(20, 18, 35, .06); }
