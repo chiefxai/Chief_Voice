@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 from .database import connect as db_connect, database_location, ensure_database_parent
@@ -330,35 +330,60 @@ class CallStore:
             return int(row[0])
 
     def list_customer_calls_page(self, customer_id: str, limit: int = 50, offset: int = 0,
-                                 direction: str | None = None) -> tuple[list[CallRecord], int]:
+                                 direction: str | None = None, date_from: str | None = None,
+                                 date_to: str | None = None) -> tuple[list[CallRecord], int]:
         direction_filter = {
             "inbound": " AND channel = 'telephony' AND outbound_job_id IS NULL",
             "outbound": " AND channel = 'telephony' AND outbound_job_id IS NOT NULL",
             "direct": " AND channel IN ('web', 'mobile')",
         }.get(direction, "")
+        date_expression = "substr(COALESCE(hangup_observed_at, answered_observed_at), 1, 10)"
+        date_filter = ""
+        params: list[object] = [customer_id]
+        if date_from is not None or date_to is not None:
+            date_filter += f" AND {date_expression} IS NOT NULL"
+            if date_from is not None:
+                date_filter += f" AND {date_expression} >= ?"
+                params.append(date_from)
+            if date_to is not None:
+                date_filter += f" AND {date_expression} <= ?"
+                params.append(date_to)
+        where = " WHERE customer_id = ?" + direction_filter + date_filter
         with self._connection() as db:
-            total = int(db.execute("SELECT COUNT(*) FROM calls WHERE customer_id = ?" + direction_filter,
-                                   (customer_id,)).fetchone()[0])
+            total = int(db.execute("SELECT COUNT(*) FROM calls" + where, params).fetchone()[0])
             rows = db.execute(
-                "SELECT * FROM calls WHERE customer_id = ?" + direction_filter + " "
+                "SELECT * FROM calls" + where + " "
                 "ORDER BY COALESCE(hangup_observed_at, answered_observed_at) DESC, session_id DESC LIMIT ? OFFSET ?",
-                (customer_id, limit, offset),
+                (*params, limit, offset),
             ).fetchall()
             return [CallRecord(**dict(row)) for row in rows], total
 
-    def platform_analytics(self, limit: int = 50, offset: int = 0) -> dict:
+    def platform_analytics(self, limit: int = 50, offset: int = 0,
+                           date_from: str | None = None, date_to: str | None = None) -> dict:
         """Return platform-wide, non-identifying usage totals for super-admins."""
         today = datetime.now(timezone.utc).date()
-        first_day = today - timedelta(days=6)
+        first_day = date.fromisoformat(date_from) if date_from else today - timedelta(days=6)
+        last_day = date.fromisoformat(date_to) if date_to else today
         start = first_day.isoformat()
-        end = today.isoformat()
+        end = last_day.isoformat()
+        date_expression = "substr(COALESCE(hangup_observed_at, answered_observed_at), 1, 10)"
+        date_filter = ""
+        date_params: list[str] = []
+        if date_from is not None or date_to is not None:
+            date_filter = f" WHERE {date_expression} IS NOT NULL"
+            if date_from is not None:
+                date_filter += f" AND {date_expression} >= ?"
+                date_params.append(date_from)
+            if date_to is not None:
+                date_filter += f" AND {date_expression} <= ?"
+                date_params.append(date_to)
         with self._connection() as db:
             summary = db.execute("""SELECT COUNT(*) AS total_calls,
                     COUNT(DISTINCT customer_id) AS workspaces_with_calls,
                     SUM(CASE WHEN answered_observed_at IS NOT NULL AND hangup_observed_at IS NULL THEN 1 ELSE 0 END) AS active_calls,
                     SUM(COALESCE(duration_seconds, 0)) AS call_seconds,
                     SUM(COALESCE(bill_duration_seconds, 0)) AS billable_seconds
-                FROM calls""").fetchone()
+                FROM calls""" + date_filter, date_params).fetchone()
             workspaces = db.execute("SELECT COUNT(DISTINCT workspace_id) AS total FROM workspace_memberships").fetchone()
             users = db.execute("SELECT COUNT(*) AS total FROM auth_users").fetchone()
             user_usage_rows = db.execute("""SELECT u.id AS user_id, u.display_name, u.email,
@@ -377,9 +402,12 @@ class CallStore:
                         SUM(COALESCE(duration_seconds, 0)) AS call_seconds,
                         SUM(COALESCE(bill_duration_seconds, 0)) AS billable_seconds,
                         MAX(COALESCE(hangup_observed_at, answered_observed_at)) AS last_activity_at
-                    FROM calls WHERE created_by_user_id IS NOT NULL GROUP BY created_by_user_id
-                ) c ON c.user_id = u.id
-                ORDER BY call_sessions DESC, u.display_name, u.email LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
+                    FROM calls WHERE created_by_user_id IS NOT NULL""" +
+                    (date_filter.replace(" WHERE ", " AND ", 1) if date_filter else "") +
+                    " GROUP BY created_by_user_id\n"
+                    ") c ON c.user_id = u.id\n"
+                    "ORDER BY call_sessions DESC, u.display_name, u.email LIMIT ? OFFSET ?",
+                (*date_params, limit, offset)).fetchall()
             daily_rows = db.execute("""SELECT substr(COALESCE(hangup_observed_at, answered_observed_at), 1, 10) AS day,
                     COUNT(*) AS total
                 FROM calls
@@ -391,7 +419,7 @@ class CallStore:
                     WHEN channel IN ('web', 'mobile') THEN 'Direct'
                     WHEN outbound_job_id IS NOT NULL THEN 'Outbound'
                     ELSE 'Inbound' END AS label, COUNT(*) AS calls
-                FROM calls GROUP BY label ORDER BY label""").fetchall()
+                FROM calls""" + date_filter + " GROUP BY label ORDER BY label", date_params).fetchall()
         daily = {row["day"]: int(row["total"] or 0) for row in daily_rows}
         return {
             "total_calls": int(summary["total_calls"] or 0),
@@ -414,7 +442,7 @@ class CallStore:
             "billable_seconds": int(summary["billable_seconds"] or 0),
             "daily_calls": [{"date": (first_day + timedelta(days=offset)).isoformat(),
                              "calls": daily.get((first_day + timedelta(days=offset)).isoformat(), 0)}
-                            for offset in range(7)],
+                            for offset in range((last_day - first_day).days + 1)],
             "channel_mix": [{"label": row["label"], "calls": int(row["calls"] or 0)}
                             for row in channel_rows],
         }

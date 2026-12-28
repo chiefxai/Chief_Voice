@@ -2928,12 +2928,23 @@ async def grant_platform_credits(body: CreditGrantBody, request: Request) -> dic
 @app.get("/platform-admin/analytics")
 async def get_platform_analytics(request: Request,
                                  limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
-                                 offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET)) -> dict:
+                                 offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET),
+                                 date_from: date | None = Query(default=None),
+                                 date_to: date | None = Query(default=None)) -> dict:
     require_super_admin(request)
+    if (date_from is None) != (date_to is None):
+        raise HTTPException(422, "Both date_from and date_to are required together")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "date_from must be on or before date_to")
+    if date_from and date_to and (date_to - date_from).days > 365:
+        raise HTTPException(422, "Date range cannot exceed 366 days")
     return await cached_read(
-        request, "platform-analytics", "platform", {"limit": limit, "offset": offset},
+        request, "platform-analytics", "platform", {"limit": limit, "offset": offset,
+            "date_from": date_from.isoformat() if date_from else None,
+            "date_to": date_to.isoformat() if date_to else None},
         PLATFORM_ANALYTICS_CACHE_TTL_SECONDS,
-        lambda: asyncio.to_thread(request.app.state.store.platform_analytics, limit, offset),
+        lambda: asyncio.to_thread(request.app.state.store.platform_analytics, limit, offset,
+            date_from.isoformat() if date_from else None, date_to.isoformat() if date_to else None),
     )
 
 
@@ -3702,15 +3713,23 @@ async def customer_call(customer_id: str, session_id: UUID, request: Request) ->
 async def customer_calls(customer_id: str, request: Request,
                          limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
                          offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET), direction: str | None = Query(default=None),
-                         include_details: bool = Query(default=False)) -> dict:
+                         include_details: bool = Query(default=False), date_from: date | None = Query(default=None),
+                         date_to: date | None = Query(default=None)) -> dict:
     require_customer(customer_id, request)
     require_any_feature(request, "overview", "call_history", "usage", "inbound", "outbound")
     if direction not in {None, "inbound", "outbound", "direct"}:
         raise HTTPException(422, "Direction must be inbound, outbound, or direct")
+    if (date_from is None) != (date_to is None):
+        raise HTTPException(422, "Both date_from and date_to are required together")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "date_from must be on or before date_to")
+    if date_from and date_to and (date_to - date_from).days > 365:
+        raise HTTPException(422, "Date range cannot exceed 366 days")
 
     async def load_calls() -> dict:
         records, total = await asyncio.to_thread(
             request.app.state.store.list_customer_calls_page, customer_id, limit, offset, direction,
+            date_from.isoformat() if date_from else None, date_to.isoformat() if date_to else None,
         )
         if include_details:
             detail_slots = asyncio.Semaphore(8)
@@ -3745,7 +3764,9 @@ async def customer_calls(customer_id: str, request: Request,
 
     return await cached_read(
         request, "customer-calls", customer_id,
-        {"limit": limit, "offset": offset, "direction": direction, "include_details": include_details},
+        {"limit": limit, "offset": offset, "direction": direction, "include_details": include_details,
+         "date_from": date_from.isoformat() if date_from else None,
+         "date_to": date_to.isoformat() if date_to else None},
         CUSTOMER_CALLS_CACHE_TTL_SECONDS, load_calls,
     )
 

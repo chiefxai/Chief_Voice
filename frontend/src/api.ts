@@ -156,8 +156,10 @@ export type PlatformAnalytics = {
   user_usage: { user_id: string; display_name: string; email: string; workspace_count: number;
     call_sessions: number; call_seconds: number; billable_seconds: number; last_activity_at: string | null }[];
 };
-export const getPlatformAnalytics = async (limit = 100, offset = 0) =>
-  (await api.get<PlatformAnalytics>('/platform-admin/analytics', { params: { limit, offset } })).data;
+export const getPlatformAnalytics = async (limit = 100, offset = 0, dateFrom?: string, dateTo?: string) =>
+  (await api.get<PlatformAnalytics>('/platform-admin/analytics', {
+    params: { limit, offset, date_from: dateFrom, date_to: dateTo },
+  })).data;
 
 export type PlatformCatalogModel = { id: string; active: boolean; default: boolean; usage_count: number;
   replacement_model_id?: string | null; migrated_count?: number };
@@ -393,14 +395,16 @@ export const getProviderUsage = async (profileId: string, startDate: string, end
   (await api.get<ProviderUsageSnapshot>(`${customerPath}/provider-profiles/${encodeURIComponent(profileId)}/usage`, {
     params: { start_date: startDate, end_date: endDate, limit, offset },
   })).data;
-export const getCallsPage = async (limit = 100, offset = 0, direction?: Call['direction'], includeDetails = false) => {
+export const getCallsPage = async (limit = 100, offset = 0, direction?: Call['direction'], includeDetails = false,
+  dateFrom?: string, dateTo?: string) => {
   const data = (await api.get<{ calls: Call[]; pagination: PageInfo }>(`${customerPath}/calls`, {
-    params: { limit, offset, direction, include_details: includeDetails },
+    params: { limit, offset, direction, include_details: includeDetails, date_from: dateFrom, date_to: dateTo },
   })).data;
   return { items: data.calls, pagination: data.pagination } satisfies PageResult<Call>;
 };
-export const getCalls = async (limit = 100, offset = 0, direction?: Call['direction'], includeDetails = false) =>
-  (await getCallsPage(limit, offset, direction, includeDetails)).items;
+export const getCalls = async (limit = 100, offset = 0, direction?: Call['direction'], includeDetails = false,
+  dateFrom?: string, dateTo?: string) =>
+  (await getCallsPage(limit, offset, direction, includeDetails, dateFrom, dateTo)).items;
 export const getCall = async (sessionId: string) => (await api.get<Call>(
   `${customerPath}/calls/${encodeURIComponent(sessionId)}`)).data;
 export const getCapacityPage = async (limit = 100, offset = 0) =>

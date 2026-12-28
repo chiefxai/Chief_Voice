@@ -22,6 +22,7 @@ import UsagePage from './UsagePage';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
+import DateRangeFilter, { defaultDateRange, type DateRange } from './DateRangeFilter';
 import { AudioWavePlayer } from './AudioWavePlayer';
 import MCPMark from './MCPMark';
 import { TableSkeletonRows } from './TableLoadingSkeleton';
@@ -724,8 +725,9 @@ function OverviewBillingCard({ credits, loading, visible, onOpenUsage }: {
       </> : <div className="overview-billing-unavailable">Billing information is unavailable right now.</div>}
   </Paper>;
 }
-function Overview({ calls, routes, connected, recording, runtimeEnabled, navigate, select, credits, showBilling, plan, planLoading, billingLoading = false, loading = false }: {
+function Overview({ calls, routes, connected, recording, runtimeEnabled, navigate, select, credits, showBilling, plan, planLoading, dateRange, billingLoading = false, loading = false }: {
   calls: Call[]; routes: Route[]; connected: boolean; recording?: string; runtimeEnabled: boolean; loading?: boolean;
+  dateRange: DateRange;
   credits?: WorkspaceCredits; showBilling: boolean; plan?: WorkspaceSubscriptionPlan; planLoading: boolean; billingLoading?: boolean;
   navigate: (p: Destination) => void; select: (c: Call) => void;
 }) {
@@ -751,7 +753,7 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
     }).length },
   ];
   const metrics = [
-    { label: 'Recent sessions', value: String(calls.length), note: 'Latest 100 sessions' },
+    { label: 'Recent sessions', value: String(calls.length), note: `${new Date(`${dateRange.from}T00:00:00`).toLocaleDateString()} – ${new Date(`${dateRange.to}T00:00:00`).toLocaleDateString()}` },
     { label: 'Capacity in use', value: routes.length ? String(routes[0].customer.used) : '—', note: 'Shared account allowance' },
     { label: 'Avg. call duration', value: duration(avg), note: 'Reported call durations' },
     { label: 'Recording mode', value: recording ? (recording === 'provider' ? 'Provider' : recording[0].toUpperCase() + recording.slice(1)) : '—', note: 'Telephony default' },
@@ -768,7 +770,7 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
         : 'API unavailable'}</div>
       <h2>Session monitor</h2>
       <p>{connected ? runtimeEnabled
-        ? `${active} active ${active === 1 ? 'session' : 'sessions'} in the latest session list`
+        ? `${active} active ${active === 1 ? 'session' : 'sessions'} in the selected date range`
         : 'The API is connected, but live voice is disabled until a speech runtime is configured.'
         : 'Connect the API to view session activity'}</p>
       <div className="hero-actions"><Button variant="contained" onClick={() => navigate('Voice studio')} startIcon={<Mic size={17} />}>Open voice studio</Button>
@@ -1078,6 +1080,13 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     catch { return false; }
   });
   const [filter, setFilter] = useState('');
+  const [workspaceDateRange, setWorkspaceDateRange] = useState<DateRange>(defaultDateRange);
+  const applyWorkspaceDateRange = (range: DateRange) => {
+    setWorkspaceDateRange(range);
+    setHistoryOffset(0);
+    setInboundOffset(0);
+    setUsageOffset(0);
+  };
   const [historyOffset, setHistoryOffset] = useState(0);
   const [inboundOffset, setInboundOffset] = useState(0);
   const [historyLimit, setHistoryLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
@@ -1092,18 +1101,19 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     void queryClient.clear();
     window.location.reload();
   }, onError: e => notify(errorMessage(e), 'error') });
-  const calls = useQuery({ queryKey: ['calls-summary'], queryFn: () => getCalls(),
+  const calls = useQuery({ queryKey: ['calls-summary', workspaceDateRange.from, workspaceDateRange.to],
+    queryFn: () => getCalls(100, 0, undefined, false, workspaceDateRange.from, workspaceDateRange.to),
     enabled: (page === 'Overview' && featureEnabled('overview')) ||
       (page === 'Inbound' && featureEnabled('inbound')) || (page === 'Outbound' && featureEnabled('outbound')),
     staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
-  const usageCalls = useQuery({ queryKey: ['usage-calls-page', usageLimit, usageOffset],
-    queryFn: () => getCallsPage(usageLimit, usageOffset, undefined, true),
+  const usageCalls = useQuery({ queryKey: ['usage-calls-page', usageLimit, usageOffset, workspaceDateRange.from, workspaceDateRange.to],
+    queryFn: () => getCallsPage(usageLimit, usageOffset, undefined, true, workspaceDateRange.from, workspaceDateRange.to),
     staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false, enabled: page === 'Usage' && featureEnabled('usage') });
-  const historyCalls = useQuery({ queryKey: ['call-history-page', historyLimit, historyOffset],
-    queryFn: () => getCallsPage(historyLimit, historyOffset), staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false,
+  const historyCalls = useQuery({ queryKey: ['call-history-page', historyLimit, historyOffset, workspaceDateRange.from, workspaceDateRange.to],
+    queryFn: () => getCallsPage(historyLimit, historyOffset, undefined, false, workspaceDateRange.from, workspaceDateRange.to), staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false,
     enabled: page === 'Call history' });
-  const inboundHistoryCalls = useQuery({ queryKey: ['inbound-call-history-page', inboundLimit, inboundOffset],
-    queryFn: () => getCallsPage(inboundLimit, inboundOffset, 'inbound'), staleTime: PAGE_REFRESH_WINDOW_MS,
+  const inboundHistoryCalls = useQuery({ queryKey: ['inbound-call-history-page', inboundLimit, inboundOffset, workspaceDateRange.from, workspaceDateRange.to],
+    queryFn: () => getCallsPage(inboundLimit, inboundOffset, 'inbound', false, workspaceDateRange.from, workspaceDateRange.to), staleTime: PAGE_REFRESH_WINDOW_MS,
     refetchOnMount: false, enabled: page === 'Inbound' && featureEnabled('inbound') });
   const routeCallId = location.pathname.startsWith(`${pagePaths['Call history']}/`)
     ? decodeURIComponent(location.pathname.slice(pagePaths['Call history'].length + 1)) : null;
@@ -1261,6 +1271,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       onClick={refreshData}><RefreshCw size={16} /></IconButton></div>
     <div className="mobile-workspace-switcher"><WorkspaceSwitcher compact /></div>
     <div className="top-meta">
+      {['Overview', 'Call history', 'Inbound', 'Usage'].includes(page) &&
+        <DateRangeFilter value={workspaceDateRange} onApply={applyWorkspaceDateRange} />}
       {page === 'Agents' && agentPageMode === 'detail' && <div id="agent-detail-header-actions" className="agent-detail-header-actions" />}
       {featureEnabled('copilot') && <Tooltip title="Copilot" arrow><IconButton className="copilot-launcher"
         aria-label="Open Copilot" onClick={() => setCopilotOpen(true)}><Sparkles size={18} /></IconButton></Tooltip>}
@@ -1296,6 +1308,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
         <Button variant="outlined" size="small" onClick={() => select(incomingCall)}>View session</Button>
       </div>}
       {page === 'Overview' && <Overview calls={calls.data || []} routes={capacity.data?.routes || []} connected={connected}
+        dateRange={workspaceDateRange}
         recording={recording.data?.mode} runtimeEnabled={capacity.data?.live_runtime?.enabled ?? true}
         credits={workspaceCredits.data} showBilling={featureEnabled('usage')}
         plan={workspacePlan.data} planLoading={workspacePlan.isPending}
@@ -1477,6 +1490,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
         {page !== 'Pricing' && <IconButton className="crumb-refresh" aria-label={`Refresh ${page}`} title={`Refresh ${page}`}
           onClick={refreshData}><RefreshCw size={16} /></IconButton>}</div>
       <div className="top-meta"><div id="platform-admin-header-actions" />
+        {page === 'Analytics' && <div id="platform-admin-analytics-filter" />}
         <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen}
         onClick={() => setMenuOpen(true)}><Menu size={22} /></IconButton></div>
     </header>

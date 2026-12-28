@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Building2, Clock3, PhoneCall, Users } from 'lucide-react';
 import { Alert, Button, Paper, TablePagination, Tooltip, Typography } from '@mui/material';
@@ -7,13 +8,17 @@ import { errorMessage, getPlatformAnalytics, getPlatformCredits } from './api';
 import { ResizableTable } from './ResizableTable';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
+import DateRangeFilter, { defaultDateRange, type DateRange } from './DateRangeFilter';
 
 export default function PlatformAnalyticsPage() {
   const [userPage, setUserPage] = useState(0);
   const [userLimit, setUserLimit] = useState(DEFAULT_TABLE_PAGE_SIZE);
+  const [dateRange, setDateRange] = useState<DateRange>(defaultDateRange);
+  const [headerTarget, setHeaderTarget] = useState<HTMLElement | null>(null);
+  useEffect(() => { setHeaderTarget(document.getElementById('platform-admin-analytics-filter')); }, []);
   const navigate = useNavigate();
-  const query = useQuery({ queryKey: ['platform-analytics', userPage, userLimit],
-    queryFn: () => getPlatformAnalytics(userLimit, userPage * userLimit) });
+  const query = useQuery({ queryKey: ['platform-analytics', userPage, userLimit, dateRange.from, dateRange.to],
+    queryFn: () => getPlatformAnalytics(userLimit, userPage * userLimit, dateRange.from, dateRange.to) });
   const creditQuery = useQuery({ queryKey: ['platform-credits'], queryFn: getPlatformCredits });
   const data = query.data;
   const maxCalls = Math.max(1, ...(data?.daily_calls.map(day => day.calls) || []));
@@ -43,11 +48,12 @@ export default function PlatformAnalyticsPage() {
   const cards = data ? [
     { label: 'Workspaces', value: data.workspaces.toLocaleString(), detail: `${data.workspaces_with_calls.toLocaleString()} with call activity`, icon: Building2 },
     { label: 'Users', value: data.users.toLocaleString(), detail: 'Across registered workspaces', icon: Users },
-    { label: 'Call sessions', value: data.total_calls.toLocaleString(), detail: 'Platform lifetime total', icon: PhoneCall },
-    { label: 'Call time', value: formatHours(data.call_seconds), detail: `${formatHours(data.billable_seconds)} billable`, icon: Clock3 },
+    { label: 'Call sessions', value: data.total_calls.toLocaleString(), detail: 'In selected date range', icon: PhoneCall },
+    { label: 'Call time', value: formatHours(data.call_seconds), detail: `${formatHours(data.billable_seconds)} billable in range`, icon: Clock3 },
   ] : [];
 
   return <div className="platform-admin-page platform-analytics-page">
+    {headerTarget && createPortal(<DateRangeFilter value={dateRange} onApply={range => { setDateRange(range); setUserPage(0); }} />, headerTarget)}
     {query.isError && <Alert severity="error">Could not load platform analytics. {errorMessage(query.error)}</Alert>}
     {query.isPending ? <Paper className="platform-admin-panel platform-user-usage-panel" elevation={0}>
       <div className="platform-admin-panel-heading"><div><span className="eyebrow">Accounts</span>
@@ -86,14 +92,18 @@ export default function PlatformAnalyticsPage() {
       </Paper>
       <Paper className="platform-admin-panel platform-activity-panel" elevation={0}>
         <div className="platform-admin-panel-heading"><div><span className="eyebrow">Activity</span>
-          <Typography component="h2">Call volume</Typography></div><span>Last 7 days</span></div>
-        <div className="platform-call-chart" role="img" aria-label="Call sessions during the last seven days">
-          {data.daily_calls.map(day => <Tooltip key={day.date} title={`${day.calls} calls · ${new Date(`${day.date}T00:00:00`).toLocaleDateString()}`} arrow>
-            <div className="platform-call-chart-day" tabIndex={0}>
-            <div className="platform-call-chart-track"><span style={{ height: `${Math.max(day.calls ? 8 : 2, day.calls / maxCalls * 100)}%` }} /></div>
-            <small>{new Date(`${day.date}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</small>
-            <strong>{day.calls}</strong>
-          </div></Tooltip>)}
+          <Typography component="h2">Call volume</Typography></div><span>{dateRange.from} – {dateRange.to}</span></div>
+        <div className="platform-call-chart-scroll" tabIndex={0} aria-label="Scrollable call volume chart">
+          <div className="platform-call-chart" role="img" aria-label={`Call sessions from ${dateRange.from} through ${dateRange.to}`}
+            style={{ gridTemplateColumns: `repeat(${Math.max(1, data.daily_calls.length)}, minmax(30px, 1fr))`, minWidth: `${Math.max(100, data.daily_calls.length * 38)}px` }}>
+            {data.daily_calls.map(day => <Tooltip key={day.date} title={`${day.calls} calls · ${new Date(`${day.date}T00:00:00`).toLocaleDateString()}`} arrow>
+              <div className="platform-call-chart-day" tabIndex={0}>
+                <div className="platform-call-chart-track"><span style={{ height: `${Math.max(day.calls ? 8 : 2, day.calls / maxCalls * 100)}%` }} /></div>
+                <small>{new Date(`${day.date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</small>
+                <strong>{day.calls}</strong>
+              </div>
+            </Tooltip>)}
+          </div>
         </div>
       </Paper>
       <div className="platform-admin-analytics-widgets">

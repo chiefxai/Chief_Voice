@@ -3929,6 +3929,24 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .platform-pricing-header-breadcrumbs > button { max-width: 150px; overflow: hidden; padding: 0; border: 0; color: var(--cv-violet); background: transparent; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .platform-pricing-header-breadcrumbs > strong { max-width: 220px; overflow: hidden; color: var(--cv-text); text-overflow: ellipsis; white-space: nowrap; }
 .platform-pricing-header-back.MuiIconButton-root { width: 30px; height: 30px; flex: 0 0 30px; margin-left: -5px; color: var(--cv-violet); }
+.date-range-trigger.MuiButton-root { min-width: 0; min-height: 38px; gap: 5px; padding: 5px 10px; border-color: var(--cv-border); color: var(--cv-text); white-space: nowrap; }
+.date-range-trigger .MuiButton-startIcon { margin-right: 3px; color: var(--cv-violet); }
+.date-range-trigger > span { color: var(--cv-muted); font-size: 11px; font-weight: 500; }
+.date-range-trigger strong { font-size: 11px; font-weight: 600; }
+.date-range-popover { width: min(490px, calc(100vw - 24px)); display: grid; gap: 16px; padding: 18px; color: var(--cv-text); background: var(--cv-surface); }
+.date-range-popover header { display: flex; align-items: center; justify-content: space-between; }
+.date-range-popover header h2 { margin: 2px 0 0; font: 600 18px/1.25 "Space Grotesk", sans-serif; }
+.date-range-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.date-range-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.date-range-presets .MuiButton-root { min-width: 0; min-height: 38px; justify-content: flex-start; padding-inline: 10px; border-color: var(--cv-border); color: var(--cv-text); font-size: 11px; white-space: nowrap; }
+.date-range-presets .MuiButton-root.selected { border-color: var(--cv-violet); color: var(--cv-violet); background: color-mix(in srgb, var(--cv-violet) 12%, transparent); }
+.date-range-error { margin: -7px 0 0; color: var(--cv-danger); font-size: 12px; }
+.date-range-popover footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid var(--cv-border); }
+.date-range-trigger.MuiButton-root:focus-visible,
+.date-range-presets .MuiButton-root:focus-visible { outline: 2px solid var(--cv-violet); outline-offset: 2px; }
+.platform-call-chart-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.platform-call-chart-scroll:focus-visible { outline: 2px solid var(--cv-violet); outline-offset: 2px; }
+.platform-call-chart { gap: 10px; }
 .platform-pricing-category-arrow { margin-left: auto; color: var(--cv-violet); font-size: 20px; }
 .platform-pricing-category-title { display: flex; align-items: flex-start; gap: 12px; }
 .platform-pricing-category-title > div { display: grid; gap: 3px; }
@@ -3969,6 +3987,11 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .platform-admin-analytics-widgets { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 600px) {
+  .date-range-trigger.MuiButton-root { gap: 2px; padding: 4px 6px; }
+  .date-range-trigger > span { display: none; }
+  .date-range-trigger strong { display: none; font-size: 10px; }
+  .date-range-popover { padding: 14px; }
+  .date-range-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .platform-admin-page-header { align-items: center; flex-direction: row; gap: 12px; }
   .platform-admin-page-actions { gap: 5px; }
   .platform-pricing-category-title { flex-direction: column; gap: 7px; }
