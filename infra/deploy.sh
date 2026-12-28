@@ -82,6 +82,45 @@ terraform_apply() {
   fi
 }
 
+# API Gateway accepts configuration changes asynchronously. A successful API
+# config creation can leave the gateway in UPDATING for several minutes; an
+# immediate Terraform update then fails with HTTP 409. Retry only that
+# transient conflict, and fail immediately for every other Terraform error.
+terraform_apply_gateway_retry() {
+  local attempt=1 max_attempts=20 delay_seconds=30 log_file status
+  log_file="$(mktemp)"
+  while (( attempt <= max_attempts )); do
+    if [[ "${TF_AUTO_APPROVE:-false}" == "true" ]]; then
+      if terraform -chdir="$TF_DIR" apply -auto-approve "$@" 2>&1 | tee "$log_file"; then
+        rm -f "$log_file"
+        return 0
+      else
+        status=$?
+      fi
+    else
+      if terraform -chdir="$TF_DIR" apply "$@" 2>&1 | tee "$log_file"; then
+        rm -f "$log_file"
+        return 0
+      else
+        status=$?
+      fi
+    fi
+
+    if ! grep -Eq 'Cannot update Gateway .*state UPDATING|Error 409:.*state UPDATING' "$log_file"; then
+      rm -f "$log_file"
+      return "$status"
+    fi
+    if (( attempt == max_attempts )); then
+      echo "API Gateway remained UPDATING after $max_attempts retries; Terraform apply did not complete." >&2
+      rm -f "$log_file"
+      return "$status"
+    fi
+    echo "API Gateway is still UPDATING; retrying Terraform apply in ${delay_seconds}s ($attempt/$max_attempts)."
+    sleep "$delay_seconds"
+    ((attempt += 1))
+  done
+}
+
 # Separate environment-specific state buckets and prefixes keep applies from
 # discovering or mutating the other environment's resources.
 terraform -chdir="$TF_DIR" init -reconfigure \
@@ -209,7 +248,7 @@ terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -target=google_cloud_run_v2_service.speech \
   -target=google_cloud_run_v2_service.services
 persist_available_origins
-terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
+terraform_apply_gateway_retry -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE"
 
 API_GATEWAY_URL="$(terraform -chdir="$TF_DIR" output -raw api_gateway_url)"
@@ -223,7 +262,7 @@ persist_available_origins
 
 # Reconcile the generated origins into both Cloud Run roles after API Gateway
 # exists.
-terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
+terraform_apply_gateway_retry -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE"
 
 echo "API Gateway and media service deployed to $ENVIRONMENT."
