@@ -5022,6 +5022,15 @@ html[data-theme="light"] .sidebar-profile[aria-expanded="true"] {
 .api-docs-brand span { display: grid; gap: 1px; }
 .api-docs-brand strong { font-size: 15px; line-height: 1.2; }
 .api-docs-brand small { color: var(--cv-muted); font-size: 11px; }
+.api-docs-top-actions { display: flex; align-items: center; gap: 12px; }
+.api-docs-theme-toggle {
+  display: inline-flex; min-height: 34px; align-items: center; justify-content: center; gap: 7px; padding: 0 10px;
+  border: 1px solid var(--cv-border); border-radius: 9px; background: var(--cv-surface); color: var(--cv-text);
+  font: inherit; font-size: 11px; cursor: pointer;
+}
+.api-docs-theme-toggle svg { color: var(--cv-violet-bright); }
+.api-docs-theme-toggle:hover { border-color: var(--cv-violet); background: var(--cv-surface-soft); }
+.api-docs-theme-toggle:focus-visible { outline: 2px solid var(--cv-violet-bright); outline-offset: 2px; }
 .api-docs-back-link { display: inline-flex; align-items: center; gap: 7px; color: var(--cv-muted); font-size: 12px; text-decoration: none; }
 .api-docs-back-link:hover { color: var(--cv-violet-bright); }
 .api-docs-layout {
@@ -5084,8 +5093,18 @@ html[data-theme="light"] .sidebar-profile[aria-expanded="true"] {
 @media (max-width: 760px) {
   .api-docs-topbar { min-height: 60px; padding-inline: 16px; }
   .api-docs-layout { display: block; padding: 28px 18px 54px; }
-  .api-docs-sidebar { position: static; max-height: none; margin-bottom: 31px; overflow: visible; }
-  .api-docs-sidebar nav { display: flex; gap: 5px; margin-right: -18px; padding: 0 18px 5px 0; overflow-x: auto; border: 0; }
+  .api-docs-top-actions { gap: 7px; }
+  .api-docs-theme-toggle { width: 36px; min-width: 36px; padding: 0; }
+  .api-docs-theme-toggle span { display: none; }
+  .api-docs-back-link { font-size: 0; }
+  .api-docs-back-link svg { width: 17px; height: 17px; }
+  .api-docs-sidebar {
+    position: sticky; top: 60px; z-index: 7; max-height: none; margin: -28px -18px 26px; padding: 9px 18px 8px;
+    overflow: hidden; border-bottom: 1px solid var(--cv-border); background: var(--cv-canvas);
+  }
+  .api-docs-sidebar-label { display: none; }
+  .api-docs-sidebar nav { display: flex; gap: 5px; margin-right: -18px; padding: 0 18px 1px 0; overflow-x: auto; border: 0; scrollbar-width: none; }
+  .api-docs-sidebar nav::-webkit-scrollbar { display: none; }
   .api-docs-sidebar nav a { flex: 0 0 auto; padding: 8px 10px; border: 1px solid var(--cv-border); }
   .api-docs-content h1 { font-size: 34px; }
   .api-docs-lead { font-size: 14px; }

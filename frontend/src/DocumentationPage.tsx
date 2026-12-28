@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { BookOpen, ChevronRight, Code2, ExternalLink } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BookOpen, ChevronRight, Code2, ExternalLink, Moon, Sun } from 'lucide-react';
+import { useColorMode } from './ColorModeProvider';
 
 const outboundExample = `curl -X POST "https://voice.elvoryx.in/customers/WORKSPACE_ID/outbound" \\
   -H "Authorization: Bearer YOUR_WORKSPACE_API_KEY" \\
@@ -88,7 +89,9 @@ function CodeExampleSwitcher({ examples }: { examples: { label: string; language
 }
 
 export default function DocumentationPage() {
+  const { mode, toggleMode } = useColorMode();
   const [activeSection, setActiveSection] = useState('overview');
+  const activeNavLink = useRef<HTMLAnchorElement | null>(null);
   useEffect(() => {
     const observer = new IntersectionObserver(entries => {
       const visible = entries.filter(entry => entry.isIntersecting)
@@ -101,18 +104,30 @@ export default function DocumentationPage() {
     });
     return () => observer.disconnect();
   }, []);
+  useEffect(() => {
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      activeNavLink.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }, [activeSection]);
   return <div className="api-docs-shell">
     <header className="api-docs-topbar">
       <a className="api-docs-brand" href="/" aria-label="ChiefVoice workspace">
         <img src="/chiefvoice-logo.png" alt="" /><span><strong>ChiefVoice</strong><small>API documentation</small></span>
       </a>
-      <a className="api-docs-back-link" href="/">Open workspace <ExternalLink size={15} /></a>
+      <div className="api-docs-top-actions">
+        <button type="button" className="api-docs-theme-toggle" onClick={toggleMode}
+          aria-label={`Switch to ${mode === 'dark' ? 'light' : 'dark'} theme`} title={`Switch to ${mode === 'dark' ? 'light' : 'dark'} theme`}>
+          {mode === 'dark' ? <Sun size={16} /> : <Moon size={16} />}<span>{mode === 'dark' ? 'Light' : 'Dark'} theme</span>
+        </button>
+        <a className="api-docs-back-link" href="/">Open workspace <ExternalLink size={15} /></a>
+      </div>
     </header>
     <div className="api-docs-layout">
       <aside className="api-docs-sidebar" aria-label="Documentation navigation">
         <div className="api-docs-sidebar-label"><BookOpen size={16} /> API guide</div>
         <nav>{sections.map(([id, label]) => <a key={id} href={`#${id}`} className={activeSection === id ? 'is-active' : ''}
-          aria-current={activeSection === id ? 'location' : undefined} onClick={() => setActiveSection(id)}>{label}</a>)}</nav>
+          ref={activeSection === id ? activeNavLink : undefined} aria-current={activeSection === id ? 'location' : undefined}
+          onClick={() => setActiveSection(id)}>{label}</a>)}</nav>
       </aside>
       <main className="api-docs-content">
         <div className="api-docs-eyebrow"><Code2 size={15} /> DEVELOPER DOCUMENTATION</div>
