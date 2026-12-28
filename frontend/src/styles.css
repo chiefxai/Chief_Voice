@@ -4738,6 +4738,16 @@ body .MuiDialog-root .MuiDialogActions-root {
     -webkit-backdrop-filter: none;
   }
   .topbar .crumb { display: none; }
+  .platform-admin-shell .topbar .crumb {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 auto;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .platform-admin-shell .topbar .crumb > span { display: none; }
+  .platform-admin-shell .topbar .crumb strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .platform-admin-shell .topbar .mobile-menu-button.MuiIconButton-root { display: inline-flex !important; }
   .topbar .mobile-workspace-switcher { display: flex; min-width: 0; flex: 1; align-items: center; overflow: hidden; }
   .topbar .workspace-brand.compact { min-width: 0; max-width: 100%; overflow: hidden; }
   .topbar .workspace-brand.compact .workspace-label { min-width: 0; overflow: hidden; }
