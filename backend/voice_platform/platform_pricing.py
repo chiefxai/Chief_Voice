@@ -90,7 +90,10 @@ class PlatformPricingStore:
 
     def get(self) -> dict:
         with self._connection() as db:
-            meta = db.execute("SELECT currency FROM platform_pricing_meta WHERE singleton = 1").fetchone()
+            meta = db.execute(
+                "SELECT currency, ai_customer_price_per_minute "
+                "FROM platform_pricing_meta WHERE singleton = 1"
+            ).fetchone()
             saved = {(row["category"], row["provider_id"], row["metric"]): dict(row)
                      for row in db.execute("SELECT * FROM platform_provider_rates")}
             model_saved = {(row["category"], row["provider_id"], row["model_id"], row["metric"]): dict(row)
