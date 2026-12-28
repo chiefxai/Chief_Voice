@@ -1473,6 +1473,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
     </MuiMenu>
     <main className="main"><header className="topbar">
       <div className="crumb"><span>Platform</span><ChevronRight size={15} /><strong>{page}</strong>
+        {page === 'Pricing' && <div id="platform-pricing-header-breadcrumbs" />}
         {page !== 'Pricing' && <IconButton className="crumb-refresh" aria-label={`Refresh ${page}`} title={`Refresh ${page}`}
           onClick={refreshData}><RefreshCw size={16} /></IconButton>}</div>
       <div className="top-meta"><div id="platform-admin-header-actions" />

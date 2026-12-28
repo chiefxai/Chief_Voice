@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, MenuItem, Paper, TablePagination, TextField, Typography } from '@mui/material';
-import { ArrowLeft, RefreshCw, Save } from 'lucide-react';
+import { Alert, Button, IconButton, MenuItem, Paper, TablePagination, TextField, Typography } from '@mui/material';
+import { ArrowLeft, ChevronRight, RefreshCw, Save } from 'lucide-react';
 import { getPlatformPricing, PlatformPricingRate, savePlatformPricing, errorMessage } from './api';
 import { useToast } from './ToastProvider';
 import { LoadingState } from './LoadingState';
@@ -26,7 +26,9 @@ export default function PlatformPricingPage() {
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [headerTarget, setHeaderTarget] = useState<HTMLElement | null>(null);
+  const [breadcrumbTarget, setBreadcrumbTarget] = useState<HTMLElement | null>(null);
   useEffect(() => { setHeaderTarget(document.getElementById('platform-admin-header-actions')); }, []);
+  useEffect(() => { setBreadcrumbTarget(document.getElementById('platform-pricing-header-breadcrumbs')); }, []);
   useEffect(() => {
     if (!pricing.data) return;
     setCurrency(pricing.data.currency);
@@ -48,10 +50,6 @@ export default function PlatformPricingPage() {
   const pages = Math.max(0, Math.ceil(rows.length / limit) - 1);
   const visiblePage = Math.min(page, pages);
   const visibleRows = rows.slice(visiblePage * limit, visiblePage * limit + limit);
-  const configuredCount = useMemo(() => rows.filter(rate => {
-    const draft = drafts[rateKey(rate)];
-    return draft && (draft.provider_cost || draft.customer_price);
-  }).length, [rows, drafts]);
   const hasUnsavedChanges = useMemo(() => currency !== (pricing.data?.currency || 'USD') || allRows.some(rate => {
     const draft = drafts[rateKey(rate)];
     return draft && (draft.provider_cost !== (rate.provider_cost || '') || draft.customer_price !== (rate.customer_price || '')
@@ -79,6 +77,26 @@ export default function PlatformPricingPage() {
     });
   }
 
+  function goBack() {
+    if (selectedModel) setSelectedModel(null);
+    else if (selectedProvider) setSelectedProvider(null);
+    else { setSelectedCategory(null); setSelectedProvider(null); setSelectedModel(null); }
+    setPage(0);
+  }
+
+  const headerBreadcrumb = selectedCategory ? <div className="platform-pricing-header-breadcrumbs">
+    <IconButton className="platform-pricing-header-back" aria-label="Back in pricing" title="Back in pricing" onClick={goBack}>
+      <ArrowLeft size={16} />
+    </IconButton>
+    <ChevronRight size={14} aria-hidden="true" />
+    {selectedProvider ? <button type="button" onClick={() => { setSelectedProvider(null); setSelectedModel(null); setPage(0); }}>{serviceName(selectedCategory)}</button>
+      : <strong>{serviceName(selectedCategory)}</strong>}
+    {selectedProvider && <><ChevronRight size={14} aria-hidden="true" />
+      {selectedModel ? <button type="button" onClick={() => { setSelectedModel(null); setPage(0); }}>{providerRows[0]?.provider_label || selectedProvider}</button>
+        : <strong>{providerRows[0]?.provider_label || selectedProvider}</strong>}</>}
+    {selectedModel && <><ChevronRight size={14} aria-hidden="true" /><strong>{selectedModel}</strong></>}
+  </div> : null;
+
   const headerActions = <div className="platform-admin-header-actions">
         <TextField className="platform-pricing-currency" select size="small" label="Currency" value={currency}
           onChange={event => setCurrency(event.target.value)}>
@@ -91,6 +109,7 @@ export default function PlatformPricingPage() {
       </div>;
   return <>
     {headerTarget && createPortal(headerActions, headerTarget)}
+    {breadcrumbTarget && headerBreadcrumb && createPortal(headerBreadcrumb, breadcrumbTarget)}
     <div className="platform-admin-page platform-pricing-page">
     {pricing.isError && <Alert severity="error">Could not load platform pricing. {errorMessage(pricing.error)}</Alert>}
     {!selectedCategory && !pricing.isPending && <section className="platform-pricing-categories" aria-label="Pricing categories">
@@ -113,15 +132,8 @@ export default function PlatformPricingPage() {
       </Typography>
     </Paper>}
     {selectedCategory && <Paper className="platform-pricing-panel" elevation={0}>
-      <div className="platform-pricing-panel-heading">
-        <div className="platform-pricing-category-title"><Button size="small" startIcon={<ArrowLeft size={15} />} onClick={() => { setSelectedCategory(null); setSelectedProvider(null); setSelectedModel(null); }}>All services</Button>
-          <div><Typography component="h2">{serviceName(selectedCategory)} rates{selectedProvider ? ` · ${providerRows[0]?.provider_label || selectedProvider}` : ''}{selectedModel ? ` · ${selectedModel}` : ''}</Typography>
-          <Typography variant="body2" color="text.secondary">Select a provider{selectedCategory !== 'telephony' ? ', then a model,' : ''} to set provider usage and cost separately from customer usage and cost.</Typography></div></div>
-        <span>{configuredCount} / {rows.length} configured</span>
-      </div>
       {!selectedProvider && <section className="platform-pricing-categories" aria-label="Providers">{providers.map(provider => <button className="platform-pricing-category" key={provider.provider_id} onClick={() => { setSelectedProvider(provider.provider_id); setSelectedModel(null); }}><span className="platform-pricing-category-copy"><strong>{provider.provider_label}</strong><small>{categoryRows.filter(rate => rate.provider_id === provider.provider_id && (rate.provider_cost || rate.customer_price)).length} configured rates</small></span><span className="platform-pricing-category-arrow">→</span></button>)}</section>}
       {selectedProvider && selectedCategory !== 'telephony' && !selectedModel && <><section className="platform-pricing-categories" aria-label="Models">{models.map(model => <button className="platform-pricing-category" key={model} onClick={() => setSelectedModel(model)}><span className="platform-pricing-category-copy"><strong>{model}</strong><small>{providerRows.filter(rate => rate.model_id === model && (rate.provider_cost || rate.customer_price)).length} configured rates</small></span><span className="platform-pricing-category-arrow">→</span></button>)}</section><Button size="small" onClick={() => { window.location.href = `/platform/${selectedCategory}`; }}>Manage {serviceName(selectedCategory).toLowerCase()} models</Button></>}
-      {selectedProvider && (selectedCategory === 'telephony' || selectedModel) && <Button size="small" startIcon={<ArrowLeft size={15} />} onClick={() => selectedCategory === 'telephony' ? setSelectedProvider(null) : setSelectedModel(null)}>{selectedCategory === 'telephony' ? 'Providers' : 'Models'}</Button>}
       {selectedProvider && (selectedCategory === 'telephony' || selectedModel) && <>
       {pricing.isPending ? <TableLoadingSkeleton columns={7} rows={7} label="Loading provider rates" /> : <>
         <div className="platform-pricing-table-wrap">

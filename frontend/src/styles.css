@@ -2262,9 +2262,22 @@ html[data-theme="light"] body::before { opacity: 0; }
   background: transparent;
   box-shadow: none;
 }
-.table-frame,
-.platform-pricing-table-wrap {
+.table-frame {
   overflow: hidden;
+  border: 1px solid var(--cv-border);
+  border-radius: 12px;
+  background: transparent;
+}
+.platform-pricing-table-wrap {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
   border: 1px solid var(--cv-border);
   border-radius: 12px;
   background: transparent;
@@ -3912,6 +3925,10 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .platform-pricing-category-copy { display: grid; min-width: 0; gap: 5px; }
 .platform-pricing-category-copy strong { font-size: 14px; font-weight: 600; }
 .platform-pricing-category-copy small { color: var(--cv-muted); font-size: 11px; }
+.platform-pricing-header-breadcrumbs { display: flex; min-width: 0; align-items: center; gap: 6px; color: var(--cv-muted); }
+.platform-pricing-header-breadcrumbs > button { max-width: 150px; overflow: hidden; padding: 0; border: 0; color: var(--cv-violet); background: transparent; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.platform-pricing-header-breadcrumbs > strong { max-width: 220px; overflow: hidden; color: var(--cv-text); text-overflow: ellipsis; white-space: nowrap; }
+.platform-pricing-header-back.MuiIconButton-root { width: 30px; height: 30px; flex: 0 0 30px; margin-left: -5px; color: var(--cv-violet); }
 .platform-pricing-category-arrow { margin-left: auto; color: var(--cv-violet); font-size: 20px; }
 .platform-pricing-category-title { display: flex; align-items: flex-start; gap: 12px; }
 .platform-pricing-category-title > div { display: grid; gap: 3px; }
