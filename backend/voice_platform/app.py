@@ -71,7 +71,7 @@ from .telephony_providers import (
     ProviderDetailsError, TELEPHONY_PROVIDERS, call_control_adapter, get_telephony_provider,
 )
 from .outbound import MAX_BATCH_SIZE, IdempotencyConflict, OutboundConflict, OutboundRequest, OutboundStore
-from .outbound_service import OutboundDispatchModeRegistry, OutboundService
+from .outbound_service import OutboundDispatchModeRegistry, OutboundRateLimited, OutboundService
 from .postcall import PostCallConfig, PostCallStore, run_one_job
 from .postcall_service import postcall_worker, postcall_webhook_worker, ProviderAwareEvaluator
 from .cloud_tasks import CloudTasksDispatcher
@@ -850,6 +850,15 @@ async def _answer_call(
             request.app.state.outbound.recording_mode_for_job, job_id,
         )
     async with request.app.state.admission_lock:
+        if job_id is None:
+            existing_inbound = await asyncio.to_thread(store.get_provider_call, account.scope, event.call_id)
+            if existing_inbound is None:
+                admitted, _retry_after = await asyncio.to_thread(
+                    request.app.state.capacity_entitlements.consume_call_starts, binding.customer.customer_id, 1,
+                )
+                if not admitted:
+                    rejected = adapter.render_reject()
+                    return Response(rejected.body, media_type=rejected.media_type)
         record = await asyncio.to_thread(
             store.observe_answer, account.scope, event.call_id,
             customer_id=binding.customer.customer_id, number_id=binding.number_id, outbound_job_id=job_id,
@@ -1584,6 +1593,12 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
     chosen_provider = state.settings.runtime_provider
     route = state.directory.direct_route(customer_id, body.channel, chosen_provider)
     async with state.admission_lock:
+        admitted, retry_after = await asyncio.to_thread(
+            state.capacity_entitlements.consume_call_starts, customer_id, 1,
+        )
+        if not admitted:
+            raise HTTPException(429, "Workspace call-start rate limit reached",
+                                headers={"Retry-After": str(retry_after)})
         record = await asyncio.to_thread(
             state.store.observe_answer, "direct", str(uuid4()),
             customer_id=customer_id, number_id=None, channel=body.channel,
@@ -2379,6 +2394,8 @@ async def create_outbound(customer_id: str, body: OutboundBody, request: Request
         )
     except IdempotencyConflict as exc:
         raise HTTPException(409, "Idempotency key already used for different request") from exc
+    except OutboundRateLimited as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
     except LookupError as exc:
         raise HTTPException(404, "Customer number unavailable") from exc
     except ValueError as exc:
@@ -2553,6 +2570,7 @@ class CreditGrantBody(BaseModel):
 class CallCapacityPlanBody(BaseModel):
     label: str = Field(min_length=1, max_length=60)
     concurrent_calls: int = Field(ge=0, le=10_000)
+    call_starts_per_minute: int = Field(ge=1, le=10_000)
 
 
 class CallCapacityPlanSelectionBody(BaseModel):
@@ -2883,6 +2901,9 @@ async def get_platform_call_capacity(request: Request) -> dict:
         result.append({"workspace_id": workspace["id"], "label": workspace["label"],
                        "plan_id": plan["plan_id"], "plan_label": plan["label"],
                        "concurrent_calls": plan["concurrent_calls"], "assignment_source": assignment["source"],
+                       "call_starts_per_minute": plan["call_starts_per_minute"],
+                       "call_starts_this_minute": await asyncio.to_thread(
+                           state.platform_call_capacity.call_starts_in_window, workspace["id"]),
                        "open_calls": customer_scope["used"],
                        "available_calls": max(0, customer_scope["limit"] - customer_scope["used"])})
     return {**plan_data, "workspaces": result,
@@ -2894,7 +2915,8 @@ async def get_platform_call_capacity(request: Request) -> dict:
 async def create_call_capacity_plan(body: CallCapacityPlanBody, request: Request) -> dict:
     require_super_admin(request)
     try:
-        await asyncio.to_thread(request.app.state.platform_call_capacity.create, body.label, body.concurrent_calls)
+        await asyncio.to_thread(request.app.state.platform_call_capacity.create, body.label, body.concurrent_calls,
+                                body.call_starts_per_minute)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     state = request.app.state
@@ -2906,7 +2928,7 @@ async def update_call_capacity_plan(plan_id: str, body: CallCapacityPlanBody, re
     require_super_admin(request)
     try:
         await asyncio.to_thread(request.app.state.platform_call_capacity.update,
-                                plan_id, body.label, body.concurrent_calls)
+                                plan_id, body.label, body.concurrent_calls, body.call_starts_per_minute)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

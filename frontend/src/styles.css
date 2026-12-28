@@ -3650,15 +3650,16 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .platform-capacity-plan-actions { display: flex; flex: 0 0 auto; gap: 0; }
 .platform-capacity-plan-actions .MuiIconButton-root { width: 30px; height: 30px; color: var(--cv-muted); }
 .platform-capacity-plan-actions .MuiIconButton-root:hover { color: var(--cv-violet); }
-.platform-capacity-plan-limit { display: grid; gap: 2px; }
-.platform-capacity-plan-limit strong { color: var(--cv-text); font: 600 28px/1.1 "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
+.platform-capacity-plan-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.platform-capacity-plan-limit { display: grid; gap: 3px; min-width: 0; }
+.platform-capacity-plan-limit strong { color: var(--cv-text); font: 600 24px/1.1 "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
 .platform-capacity-plan-limit span { color: var(--cv-muted); font-size: 11px; }
 .platform-capacity-plan-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 11px; border-top: 1px solid var(--cv-border); }
 .platform-capacity-plan-footer > span { display: inline-flex; align-items: center; gap: 5px; color: var(--cv-muted); font-size: 11px; }
 .platform-capacity-plan-footer .MuiButton-root { white-space: nowrap; }
 .platform-capacity-plan-skeleton { display: grid; min-height: 150px; place-items: center; border: 1px solid var(--cv-border); border-radius: 15px; background: transparent; }
 .platform-call-capacity-workspaces.MuiPaper-root { display: grid; gap: 15px; margin-top: 22px; padding: 17px; }
-.platform-call-capacity-table { min-width: 780px; }
+.platform-call-capacity-table { min-width: 900px; }
 .platform-call-capacity-table td { vertical-align: middle; }
 .platform-capacity-workspace-id { display: block; margin-top: 3px; color: var(--cv-muted); font-size: 10px; }
 .platform-capacity-assignment-cell { display: flex; align-items: center; gap: 8px; }

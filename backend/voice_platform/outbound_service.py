@@ -12,6 +12,12 @@ from .telemetry import count, extract_link, observe, span
 EXACT_START_GRACE_SECONDS = 3
 
 
+class OutboundRateLimited(Exception):
+    def __init__(self, retry_after: int):
+        super().__init__("Workspace call-start rate limit reached")
+        self.retry_after = retry_after
+
+
 class OutboundDispatchModeRegistry:
     """Expose only the outbound dispatch modes enabled for this deployment.
 
@@ -98,6 +104,12 @@ class OutboundService:
                 return previous
             if request.scheduled_at and request.scheduled_at <= datetime.now(timezone.utc):
                 raise ValueError("Scheduled time must be in the future")
+            if request.mode == "immediate":
+                rate_budget = await asyncio.to_thread(
+                    self.state.platform_call_capacity.call_start_budget, request.customer_id,
+                )
+                if len(request.destinations) > rate_budget:
+                    raise OutboundRateLimited(60)
             batch = await asyncio.to_thread(store.submit, request, idempotency_key, created_by_user_id)
             if request.mode == "immediate":
                 blocked = await capacity_call(
@@ -169,13 +181,27 @@ class OutboundService:
                 selected = pending
             else:
                 available = (await capacity_call(capacity, "status", route))["available"]
-                selected = pending[:available]
+                rate_budget = await asyncio.to_thread(
+                    self.state.platform_call_capacity.call_start_budget, batch.customer_id,
+                )
+                selected = pending[:min(available, rate_budget)]
                 if not selected:
                     return
             blocked = await capacity_call(capacity, "reserve_many", selected, route)
             if blocked:
                 if batch.mode != "queue":
                     await asyncio.to_thread(store.reject_batch, batch_id, blocked)
+                    for job_id in pending:
+                        await capacity_call(capacity, "release", job_id)
+                return
+            admitted, _retry_after = await asyncio.to_thread(
+                self.state.capacity_entitlements.consume_call_starts, batch.customer_id, len(selected),
+            )
+            if not admitted:
+                for job_id in selected:
+                    await capacity_call(capacity, "release", job_id)
+                if batch.mode != "queue":
+                    await asyncio.to_thread(store.reject_batch, batch_id, "call_start_rate_limit")
                     for job_id in pending:
                         await capacity_call(capacity, "release", job_id)
                 return

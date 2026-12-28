@@ -6,16 +6,17 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+import time
 from uuid import uuid4
 
 from .database import connect as db_connect, database_location, ensure_database_parent
 
 
 DEFAULT_PLANS = (
-    ("starter", "Starter", 1),
-    ("team", "Team", 10),
-    ("growth", "Growth", 20),
-    ("scale", "Scale", 50),
+    ("starter", "Starter", 4, 20),
+    ("team", "Team", 10, 50),
+    ("growth", "Growth", 20, 100),
+    ("scale", "Scale", 50, 200),
 )
 
 
@@ -40,6 +41,7 @@ class PlatformCallCapacityStore:
                     plan_id TEXT PRIMARY KEY,
                     label TEXT NOT NULL COLLATE NOCASE UNIQUE,
                     concurrent_calls INTEGER NOT NULL CHECK(concurrent_calls >= 0),
+                    call_starts_per_minute INTEGER NOT NULL DEFAULT 20 CHECK(call_starts_per_minute >= 1),
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -55,7 +57,23 @@ class PlatformCallCapacityStore:
                     updated_by TEXT,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS workspace_call_start_events (
+                    event_id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    occurred_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS workspace_call_start_events_window
+                    ON workspace_call_start_events (workspace_id, occurred_at);
             """)
+            plan_columns = {row[1] for row in db.execute("PRAGMA table_info(platform_call_capacity_plans)")}
+            if "call_starts_per_minute" not in plan_columns:
+                db.execute("ALTER TABLE platform_call_capacity_plans ADD COLUMN call_starts_per_minute INTEGER NOT NULL DEFAULT 20")
+                # Bring the original seeded plan in line with the current Starter tier,
+                # while leaving any deliberate admin changes intact.
+                db.execute("UPDATE platform_call_capacity_plans SET concurrent_calls = 4 WHERE plan_id = 'starter' AND concurrent_calls = 1")
+                for plan_id, _, _, starts in DEFAULT_PLANS:
+                    db.execute("UPDATE platform_call_capacity_plans SET call_starts_per_minute = ? WHERE plan_id = ?",
+                               (starts, plan_id))
             columns = {row[1] for row in db.execute("PRAGMA table_info(workspace_call_capacity_plans)")}
             if "assignment_source" not in columns:
                 db.execute("ALTER TABLE workspace_call_capacity_plans ADD COLUMN assignment_source TEXT NOT NULL DEFAULT 'default'")
@@ -64,10 +82,10 @@ class PlatformCallCapacityStore:
             if "updated_by" not in columns:
                 db.execute("ALTER TABLE workspace_call_capacity_plans ADD COLUMN updated_by TEXT")
             now = _now()
-            for plan_id, label, calls in DEFAULT_PLANS:
+            for plan_id, label, calls, starts in DEFAULT_PLANS:
                 db.execute("""INSERT INTO platform_call_capacity_plans
-                    (plan_id, label, concurrent_calls, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT(plan_id) DO NOTHING""", (plan_id, label, calls, now, now))
+                    (plan_id, label, concurrent_calls, call_starts_per_minute, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(plan_id) DO NOTHING""", (plan_id, label, calls, starts, now, now))
             db.execute("""INSERT INTO platform_call_capacity_meta (singleton, default_plan_id)
                 VALUES (1, 'starter') ON CONFLICT(singleton) DO NOTHING""")
 
@@ -86,6 +104,78 @@ class PlatformCallCapacityStore:
         if row is None:
             raise LookupError("Workspace call-capacity plan unavailable")
         return int(row[0])
+
+    def plan_rate_limit(self, workspace_id: str) -> int:
+        with closing(self._connection()) as db:
+            row = db.execute("""SELECT p.call_starts_per_minute
+                FROM platform_call_capacity_plans p
+                JOIN platform_call_capacity_meta m ON m.singleton = 1
+                LEFT JOIN workspace_call_capacity_plans w ON w.workspace_id = ?
+                WHERE p.plan_id = COALESCE(w.plan_id, m.default_plan_id)""", (workspace_id,)).fetchone()
+        if row is None:
+            raise LookupError("Workspace call-capacity plan unavailable")
+        return int(row[0])
+
+    def consume_call_starts(self, workspace_id: str, requested: int = 1) -> tuple[bool, int]:
+        """Atomically apply a shared-database rolling 60-second call-start limit."""
+        if requested < 1:
+            raise ValueError("At least one call start is required")
+        now = time.time()
+        cutoff = now - 60
+        with closing(self._connection()) as db:
+            # SQLite serializes writers with BEGIN IMMEDIATE; the database adapter
+            # maps this to a transaction-scoped advisory lock for PostgreSQL.
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute("""SELECT p.call_starts_per_minute
+                    FROM platform_call_capacity_plans p
+                    JOIN platform_call_capacity_meta m ON m.singleton = 1
+                    LEFT JOIN workspace_call_capacity_plans w ON w.workspace_id = ?
+                    WHERE p.plan_id = COALESCE(w.plan_id, m.default_plan_id)""", (workspace_id,)).fetchone()
+                if row is None:
+                    raise LookupError("Workspace call-capacity plan unavailable")
+                limit = int(row[0])
+                db.execute("DELETE FROM workspace_call_start_events WHERE occurred_at <= ?", (cutoff,))
+                count = int(db.execute("SELECT COUNT(*) FROM workspace_call_start_events WHERE workspace_id = ?",
+                                       (workspace_id,)).fetchone()[0])
+                if requested > limit or count + requested > limit:
+                    retry_after = 60
+                    if requested <= limit:
+                        expired_needed = count + requested - limit
+                        event = db.execute("""SELECT occurred_at FROM workspace_call_start_events
+                            WHERE workspace_id = ? ORDER BY occurred_at LIMIT 1 OFFSET ?""",
+                                           (workspace_id, expired_needed - 1)).fetchone()
+                        if event is not None:
+                            retry_after = max(1, int(event[0] + 60 - now + 0.999))
+                    db.commit()
+                    return False, retry_after
+                db.executemany("INSERT INTO workspace_call_start_events (event_id, workspace_id, occurred_at) VALUES (?, ?, ?)",
+                               [(str(uuid4()), workspace_id, now) for _ in range(requested)])
+                db.commit()
+                return True, 0
+            except Exception:
+                db.rollback()
+                raise
+
+    def call_starts_in_window(self, workspace_id: str) -> int:
+        with closing(self._connection()) as db:
+            return int(db.execute("SELECT COUNT(*) FROM workspace_call_start_events WHERE workspace_id = ? AND occurred_at > ?",
+                                  (workspace_id, time.time() - 60)).fetchone()[0])
+
+    def call_start_budget(self, workspace_id: str) -> int:
+        now = time.time()
+        with closing(self._connection()) as db:
+            row = db.execute("""SELECT p.call_starts_per_minute,
+                    (SELECT COUNT(*) FROM workspace_call_start_events e
+                     WHERE e.workspace_id = ? AND e.occurred_at > ?) AS used
+                FROM platform_call_capacity_plans p
+                JOIN platform_call_capacity_meta m ON m.singleton = 1
+                LEFT JOIN workspace_call_capacity_plans w ON w.workspace_id = ?
+                WHERE p.plan_id = COALESCE(w.plan_id, m.default_plan_id)""",
+                               (workspace_id, now - 60, workspace_id)).fetchone()
+        if row is None:
+            raise LookupError("Workspace call-capacity plan unavailable")
+        return max(0, int(row[0]) - int(row[1]))
 
     def ensure_workspaces(self, workspace_ids: list[str]) -> None:
         if not workspace_ids:
@@ -128,41 +218,47 @@ class PlatformCallCapacityStore:
                            for row in db.execute("SELECT workspace_id, plan_id, assignment_source FROM workspace_call_capacity_plans")}
         return {"default_plan_id": default_plan_id, "plans": plans, "assignments": assignments}
 
-    def create(self, label: str, concurrent_calls: int) -> dict:
+    def create(self, label: str, concurrent_calls: int, call_starts_per_minute: int) -> dict:
         label = label.strip()
         if not label:
             raise ValueError("Enter a plan name")
         if not 0 <= concurrent_calls <= 10_000:
             raise ValueError("Concurrent calls must be between 0 and 10,000")
+        if not 1 <= call_starts_per_minute <= 10_000:
+            raise ValueError("Call starts per minute must be between 1 and 10,000")
         now = _now()
         plan_id = str(uuid4())
         try:
             with closing(self._connection()) as db, db:
                 db.execute("""INSERT INTO platform_call_capacity_plans
-                    (plan_id, label, concurrent_calls, created_at, updated_at) VALUES (?, ?, ?, ?, ?)""",
-                           (plan_id, label, concurrent_calls, now, now))
+                    (plan_id, label, concurrent_calls, call_starts_per_minute, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)""",
+                           (plan_id, label, concurrent_calls, call_starts_per_minute, now, now))
         except sqlite3.IntegrityError as exc:
             raise ValueError("A plan with that name already exists") from exc
         return {"plan_id": plan_id, "label": label, "concurrent_calls": concurrent_calls,
+                "call_starts_per_minute": call_starts_per_minute,
                 "created_at": now, "updated_at": now}
 
-    def update(self, plan_id: str, label: str, concurrent_calls: int) -> dict:
+    def update(self, plan_id: str, label: str, concurrent_calls: int, call_starts_per_minute: int) -> dict:
         label = label.strip()
         if not label:
             raise ValueError("Enter a plan name")
         if not 0 <= concurrent_calls <= 10_000:
             raise ValueError("Concurrent calls must be between 0 and 10,000")
+        if not 1 <= call_starts_per_minute <= 10_000:
+            raise ValueError("Call starts per minute must be between 1 and 10,000")
         now = _now()
         try:
             with closing(self._connection()) as db, db:
                 cursor = db.execute("""UPDATE platform_call_capacity_plans
-                    SET label = ?, concurrent_calls = ?, updated_at = ? WHERE plan_id = ?""",
-                                    (label, concurrent_calls, now, plan_id))
+                    SET label = ?, concurrent_calls = ?, call_starts_per_minute = ?, updated_at = ? WHERE plan_id = ?""",
+                                    (label, concurrent_calls, call_starts_per_minute, now, plan_id))
                 if cursor.rowcount != 1:
                     raise LookupError("Call-capacity plan unavailable")
         except sqlite3.IntegrityError as exc:
             raise ValueError("A plan with that name already exists") from exc
-        return {"plan_id": plan_id, "label": label, "concurrent_calls": concurrent_calls, "updated_at": now}
+        return {"plan_id": plan_id, "label": label, "concurrent_calls": concurrent_calls,
+                "call_starts_per_minute": call_starts_per_minute, "updated_at": now}
 
     def set_default(self, plan_id: str) -> None:
         with closing(self._connection()) as db, db:

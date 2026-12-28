@@ -12,6 +12,9 @@ class CapacityEntitlementService:
     def assign_default(self, workspace_id: str) -> int:
         return self.plans.assign_default(workspace_id)
 
+    def consume_call_starts(self, workspace_id: str, requested: int = 1) -> tuple[bool, int]:
+        return self.plans.consume_call_starts(workspace_id, requested)
+
     def assign_manual(self, workspace_id: str, plan_id: str, actor_id: str) -> None:
         self.plans.assign(workspace_id, plan_id, source="manual", updated_by=actor_id)
 
