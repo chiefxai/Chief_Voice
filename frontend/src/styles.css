@@ -4801,15 +4801,19 @@ body .MuiDialog-root .MuiDialogActions-root {
   .topbar .top-meta { min-width: 0; flex: 0 0 auto; gap: 6px; }
   .topbar .mobile-menu-button.MuiIconButton-root { display: none !important; }
   .topbar .top-meta > .MuiButton-root {
+    flex: 0 0 40px;
     width: 40px;
     min-width: 40px;
+    max-width: 40px;
     height: 40px;
     padding: 0;
     justify-content: center;
     border-radius: 12px;
+    overflow: hidden;
+    white-space: nowrap;
   }
   .topbar .top-meta > .MuiButton-root .MuiButton-startIcon { margin: 0; }
-  .topbar .top-meta > .MuiButton-root > span:last-child { display: none; }
+  .topbar .top-meta > .MuiButton-root > span:not(.MuiButton-startIcon) { display: none !important; }
   .topbar .copilot-launcher.MuiIconButton-root { width: 38px; height: 38px; }
   .content { min-height: calc(100dvh - 60px); padding: 16px 12px calc(88px + env(safe-area-inset-bottom, 0px)); }
   .mobile-bottom-nav {
@@ -4882,4 +4886,18 @@ body .MuiDialog-root .MuiDialogActions-root {
   .platform-admin-page-header h1.MuiTypography-root { font-size: 21px; }
   .agent-editor-page-actions { position: sticky; bottom: 0; z-index: 5; padding: 10px 0; background: var(--cv-canvas); }
   .phone-connect-options .phone-connect-option { min-height: 0; padding: 17px; }
+}
+@media (max-width: 600px) {
+  body .MuiDialog-root .MuiDialogActions-root {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  body .MuiDialog-root .MuiDialogActions-root > .MuiButton-root {
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
 }
