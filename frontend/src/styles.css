@@ -4567,7 +4567,7 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   overflow: hidden;
   border: 1px solid var(--cv-border-strong) !important;
   border-radius: 18px !important;
-  background: var(--cv-bg) !important;
+  background: var(--cv-canvas) !important;
   box-shadow: 0 28px 88px rgba(0, 0, 0, .52) !important;
 }
 .form-overlay-dialog .MuiDialogTitle-root { padding: 17px 22px 13px; }
