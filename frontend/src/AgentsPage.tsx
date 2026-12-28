@@ -1240,24 +1240,12 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         </>}
         {editorStep === 2 && <>
           <div className="agent-wizard-live-behavior">
-            <div className="agent-editor-field-panel">
+            <div className="agent-editor-field-panel agent-live-prompt-panel">
               <div className="agent-editor-panel-heading"><div><span>LIVE AGENT</span>
                 <Typography variant="subtitle1" fontWeight={700}>Instructions for your agent</Typography>
                 <Typography variant="body2" color="text.secondary">Set its role, tone, and how it should respond during a call.</Typography></div></div>
-              <TextField label="Live agent instructions" multiline minRows={4} value={form.live_prompt}
+              <TextField className="agent-live-prompt-field" label="Live agent instructions" multiline minRows={4} value={form.live_prompt}
                 onChange={e => setForm({ ...form, live_prompt: e.target.value })} />
-            </div>
-            <div className="agent-editor-field-panel">
-              <div className="agent-editor-panel-heading"><div><span>KNOWLEDGE</span>
-                <Typography variant="subtitle1" fontWeight={700}>Live knowledge bases</Typography>
-                <Typography variant="body2" color="text.secondary">Information your agent can refer to during the conversation.</Typography></div></div>
-              <Autocomplete multiple options={knowledgeBases.data || []} loading={knowledgeBases.isPending}
-                loadingText={<LoadingState label="Loading knowledge bases…" variant="compact" />}
-                getOptionLabel={(base: KnowledgeBase) => base.name} isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={(knowledgeBases.data || []).filter(base => form.knowledge_base_ids.includes(base.id))}
-                onChange={(_, bases) => setForm(current => ({ ...current, knowledge_base_ids: bases.map(base => base.id) }))}
-                renderInput={params => <TextField {...params} label="Knowledge bases" helperText={knowledgeBases.data?.length
-                  ? 'Attach collections for live call context.' : 'Create a knowledge base first from the sidebar.'} />} />
             </div>
           </div>
           <Stack className="agent-editor-section agent-editor-post-call-section" spacing={1.5}>
