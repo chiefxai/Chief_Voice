@@ -19,7 +19,7 @@ function OverviewDonut({ total, segments }: { total: number; segments: OverviewS
   return <Paper className="panel overview-chart-card overview-donut-card" elevation={0}>
     <div className="overview-widget-heading"><div><div className="eyebrow">Call mix</div><h3>By direction</h3></div></div>
     <div className="overview-donut-layout" aria-label={`Call direction mix: ${segments.map(segment => `${segment.label} ${segment.count}`).join(', ')}`}>
-      <PieChart className="overview-mui-chart overview-donut" height={235} hideLegend colors={colors}
+      <PieChart className="overview-mui-chart overview-donut" width={280} height={235} hideLegend colors={colors}
         series={[{ innerRadius: 64, outerRadius: 92, paddingAngle: 1.5, data: segments.map(segment => ({
           id: segment.label, label: segment.label, value: segment.count,
         })), valueFormatter: (value, { dataIndex }) => `${segments[dataIndex]?.label}: ${value.value} calls` }]}

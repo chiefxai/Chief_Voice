@@ -384,6 +384,9 @@ export type Outbound = { batch_id: string; status: string; jobs: {
   job_id: string; destination: string; status: string; session_id?: string | null;
   provider_call_id?: string | null; error?: string | null;
 }[]; pagination?: PageInfo };
+const TERMINAL_OUTBOUND_STATUSES = new Set(['ended', 'failed', 'rejected']);
+export const isOutboundComplete = (batch: Outbound | undefined) => !batch || batch.status === 'rejected'
+  || batch.jobs.length === 0 || batch.jobs.every(job => TERMINAL_OUTBOUND_STATUSES.has(job.status));
 
 export const getTelephonyConfigPage = async (limit = 100, offset = 0) =>
   (await api.get<TelephonyConfig>(`${customerPath}/telephony-config`, { params: { limit, offset } })).data;

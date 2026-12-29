@@ -7,6 +7,7 @@ import { getPlatformPricing, PlatformPricingRate, savePlatformPricing, errorMess
 import { useToast } from './ToastProvider';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { useTableSort } from './tableSorting';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
@@ -47,9 +48,17 @@ export default function PlatformPricingPage() {
   const models = [...new Set(providerRows.flatMap(rate => rate.model_id ? [rate.model_id] : []))];
   const rows = selectedCategory === 'telephony' || selectedModel
     ? providerRows.filter(rate => selectedCategory === 'telephony' || rate.model_id === selectedModel) : [];
+  const rateSort = useTableSort(rows, (rate, column) => column === 'service' ? serviceName(rate.category)
+    : column === 'provider' ? rate.provider_label
+      : column === 'provider-usage-unit' ? rate.metric_label
+        : column === 'provider-cost' ? rate.provider_cost == null ? null : Number(rate.provider_cost)
+          : column === 'customer-usage-unit' ? rate.customer_unit
+            : column === 'customer-price' ? rate.customer_price == null ? null : Number(rate.customer_price)
+              : column === 'price-difference' && rate.customer_price != null && rate.provider_cost != null && rate.customer_units_per_provider_unit != null
+                ? Number(rate.customer_price) * rate.customer_units_per_provider_unit - Number(rate.provider_cost) : null);
   const pages = Math.max(0, Math.ceil(rows.length / limit) - 1);
   const visiblePage = Math.min(page, pages);
-  const visibleRows = rows.slice(visiblePage * limit, visiblePage * limit + limit);
+  const visibleRows = rateSort.rows.slice(visiblePage * limit, visiblePage * limit + limit);
   const hasUnsavedChanges = useMemo(() => currency !== (pricing.data?.currency || 'USD') || allRows.some(rate => {
     const draft = drafts[rateKey(rate)];
     return draft && (draft.provider_cost !== (rate.provider_cost || '') || draft.customer_price !== (rate.customer_price || '')
@@ -158,7 +167,7 @@ export default function PlatformPricingPage() {
             { id: 'customer-usage-unit', label: 'Customer usage unit', width: 170, minWidth: 135 },
             { id: 'customer-price', label: `Customer usage cost (${currency})`, width: 210, minWidth: 165 },
             { id: 'price-difference', label: `Margin per provider unit (${currency})`, width: 220, minWidth: 175 },
-          ]}><tbody>{visibleRows.map(rate => {
+          ]} sort={rateSort.sort} onSort={rateSort.onSort}><tbody>{visibleRows.map(rate => {
               const draft = drafts[rateKey(rate)] || { provider_cost: '', customer_unit: rate.customer_unit || '',
                 customer_price: '', first_pulse_seconds: '60', incremental_pulse_seconds: '60' };
               const cost = Number(draft.provider_cost); const price = Number(draft.customer_price);

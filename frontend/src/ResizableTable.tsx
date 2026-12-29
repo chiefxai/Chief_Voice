@@ -1,10 +1,13 @@
 import { ReactNode, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import type { TableSort } from './tableSorting';
 
 export type ResizableTableColumn = {
   id: string;
   label: ReactNode;
   width: number;
   minWidth?: number;
+  sortable?: boolean;
 };
 
 type DragState = { pointerId: number; index: number; startX: number; startWidths: number[] };
@@ -24,12 +27,14 @@ function readWidths(key: string): Record<string, number> {
   }
 }
 
-export function ResizableTable({ id, columns, children, className = '', minWidth }: {
+export function ResizableTable({ id, columns, children, className = '', minWidth, sort, onSort }: {
   id: string;
   columns: ResizableTableColumn[];
   children: ReactNode;
   className?: string;
   minWidth?: number;
+  sort?: TableSort;
+  onSort?: (id: string) => void;
 }) {
   const storageKey = `chiefvoice.table-widths.${id}`;
   const [savedWidths, setSavedWidths] = useState<Record<string, number>>(() => readWidths(storageKey));
@@ -94,8 +99,15 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
   return <table className={`data-table resizable-data-table ${className}`.trim()}
     style={{ width: `max(100%, ${Math.max(minWidth || 0, totalWidth)}px)`, minWidth }}>
     <colgroup>{columns.map((column, index) => <col key={column.id} style={{ width: `${widths[index]}px` }} />)}</colgroup>
-    <thead><tr>{columns.map((column, index) => <th key={column.id} scope="col">
-      <span className="resizable-table-heading">{column.label}</span>
+    <thead><tr>{columns.map((column, index) => <th key={column.id} scope="col"
+      aria-sort={sort?.id === column.id ? sort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}>
+      {onSort && column.sortable !== false ? <button type="button" className="resizable-table-sort"
+        aria-label={`Sort by ${typeof column.label === 'string' ? column.label : column.id}${sort?.id === column.id ? `, currently ${sort.direction === 'asc' ? 'ascending' : 'descending'}` : ''}`}
+        onClick={() => onSort(column.id)}>
+        <span className="resizable-table-heading">{column.label}</span>
+        {sort?.id === column.id ? sort.direction === 'asc' ? <ArrowUp size={13} aria-hidden="true" />
+          : <ArrowDown size={13} aria-hidden="true" /> : <ArrowUpDown size={13} aria-hidden="true" />}
+      </button> : <span className="resizable-table-heading">{column.label}</span>}
       <span className="resizable-column-handle" role="separator" aria-orientation="vertical" tabIndex={0}
         aria-label={`Resize ${column.id} column`} aria-valuemin={column.minWidth || 56} aria-valuenow={widths[index]}
         title="Drag to resize column; use arrow keys when focused"

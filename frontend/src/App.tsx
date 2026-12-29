@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import {
   api, AgentProfile, Call, customer, customerPath, deleteWorkspace, errorMessage, getAgents, getCall, getCalls, getCallsPage, getCapacity, getWorkspaces, type PageInfo,
-  getFeatureFlags, getRecording, getWorkspaceCredits, getWorkspaceSubscriptionPlan, Outbound, Route, WorkspaceCredits,
+  getFeatureFlags, getRecording, getWorkspaceCredits, getWorkspaceSubscriptionPlan, isOutboundComplete, Outbound, Route, WorkspaceCredits,
   WorkspaceSubscriptionPlan,
 } from './api';
 import PhoneNumbersPage from './PhoneNumbersPage';
@@ -23,6 +23,7 @@ import UsagePage from './UsagePage';
 import { LoadingState } from './LoadingState';
 import { PromptVariableFields, promptVariableNames, usePromptVariableValues } from './PromptVariables';
 import { ResizableTable } from './ResizableTable';
+import { useTableSort } from './tableSorting';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 import DateRangeFilter, { defaultDateRange, type DateRange } from './DateRangeFilter';
 import { AudioWavePlayer } from './AudioWavePlayer';
@@ -421,7 +422,12 @@ function CallTable({ calls, onSelect, scrollClassName, emptyTitle = 'No calls ye
   const count = pagination?.total ?? calls.length;
   const lastPage = Math.max(0, Math.ceil(count / rowsPerPage) - 1);
   const visiblePage = Math.min(page, lastPage);
-  const visibleCalls = pagination ? calls : calls.slice(visiblePage * rowsPerPage, visiblePage * rowsPerPage + rowsPerPage);
+  const callSort = useTableSort(calls, (call, column) => column === 'session' ? call.session_id
+    : column === 'channel' ? call.provider || call.channel
+      : column === 'started' ? call.answered_observed_at ? Date.parse(call.answered_observed_at) : null
+        : column === 'duration' ? call.duration_seconds ?? (call.observed_media_span_ms == null ? null : Math.round(call.observed_media_span_ms / 1000))
+          : column === 'status' ? call.outcome || call.state : null);
+  const visibleCalls = pagination ? callSort.rows : callSort.rows.slice(visiblePage * rowsPerPage, visiblePage * rowsPerPage + rowsPerPage);
   return <div className="table-frame table-frame-data"><div className={'table-scroll table-data-scroll ' + (scrollClassName || '')}>
     <ResizableTable id="call-history" minWidth={680} columns={[
       { id: 'session', label: 'Session', width: 124, minWidth: 90 },
@@ -429,8 +435,8 @@ function CallTable({ calls, onSelect, scrollClassName, emptyTitle = 'No calls ye
       { id: 'started', label: 'Started', width: 168, minWidth: 130 },
       { id: 'duration', label: 'Duration', width: 92, minWidth: 70 },
       { id: 'status', label: 'Status', width: 118, minWidth: 85 },
-      { id: 'actions', label: <span className="sr-only">Actions</span>, width: 76, minWidth: 48 },
-    ]}><tbody>{loading ? <TableSkeletonRows columns={6} rows={Math.min(rowsPerPage, 8)} /> : visibleCalls.length ? visibleCalls.map(call => <tr key={call.session_id} onClick={() => onSelect(call)} tabIndex={0}
+      { id: 'actions', label: <span className="sr-only">Actions</span>, width: 76, minWidth: 48, sortable: false },
+    ]} sort={callSort.sort} onSort={callSort.onSort}><tbody>{loading ? <TableSkeletonRows columns={6} rows={Math.min(rowsPerPage, 8)} /> : visibleCalls.length ? visibleCalls.map(call => <tr key={call.session_id} onClick={() => onSelect(call)} tabIndex={0}
     onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(call); } }}>
     <td><span className="session-id">{call.session_id.slice(0, 8)}</span></td>
     <td><span className="channel-label">{call.channel === 'telephony' ? <Phone size={14} /> : <Wifi size={14} />}
@@ -807,6 +813,17 @@ function OutboundPage({ routes, credits, creditsLoading = false, readOnly = fals
     onError: e => { setError(errorMessage(e)); notify(errorMessage(e), 'error'); } });
   const refresh = useMutation({ mutationFn: async () => (await api.get<Outbound>(customerPath + '/outbound/' + batch?.batch_id)).data,
     onSuccess: setBatch, onError: e => { setError(errorMessage(e)); notify(errorMessage(e), 'error'); } });
+  const batchStatus = useQuery({
+    queryKey: ['outbound-batch-status', batch?.batch_id],
+    queryFn: async ({ signal }) => (await api.get<Outbound>(customerPath + '/outbound/' + encodeURIComponent(batch!.batch_id), { signal })).data,
+    enabled: Boolean(batch?.batch_id),
+    refetchInterval: query => isOutboundComplete(query.state.data) ? false : 1500,
+    refetchIntervalInBackground: false,
+    staleTime: 2 * 60_000,
+  });
+  useEffect(() => {
+    if (batchStatus.data) setBatch(batchStatus.data);
+  }, [batchStatus.data]);
   return <div className="form-grid"><Paper className="panel form-panel outbound-form-panel" elevation={0}>
     <div className="eyebrow">Telephony</div><h3>Outbound calls</h3>
     <Stack spacing={2.2} sx={{ mt: 3 }}>
@@ -862,7 +879,7 @@ function OutboundPage({ routes, credits, creditsLoading = false, readOnly = fals
     <Paper className="panel form-panel outbound-status-panel" elevation={0}><div className="eyebrow">Dispatch</div><h3>{callType === 'single' ? 'Call status' : 'Bulk batch status'}</h3>
       {batch ? <><Typography variant="body2" sx={{ my: 2, overflowWrap: 'anywhere' }}>{batch.batch_id}</Typography>
         <Status value={batch.status} />{batch.jobs.map(j => <div className="job-row" key={j.job_id}><span>{j.destination}</span><Status value={j.status} /></div>)}
-        <Button sx={{ mt: 2 }} onClick={() => refresh.mutate()} startIcon={<RefreshCw size={15} />}>Refresh status</Button></>
+        <Button sx={{ mt: 2 }} disabled={refresh.isPending || batchStatus.isFetching} onClick={() => refresh.mutate()} startIcon={<RefreshCw size={15} />}>Refresh status</Button></>
         : <Empty title="No batch selected" text="Submit a batch to see its dispatch status." />}
     </Paper></div>;
 }

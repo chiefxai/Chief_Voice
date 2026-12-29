@@ -12,6 +12,7 @@ import {
 import type { PlatformCallCapacityAccount, PlatformCallCapacityPlan } from './api';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { useTableSort } from './tableSorting';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { useToast } from './ToastProvider';
 
@@ -54,6 +55,12 @@ export default function PlatformCallCapacityPage() {
   });
   const plans = capacity.data?.plans || [];
   const accounts = capacity.data?.accounts || [];
+  const accountSort = useTableSort(accounts, (account, column) => column === 'account'
+    ? `${account.label} ${account.email || ''} ${account.workspaces.map(workspace => workspace.label).join(' ')}`
+    : column === 'open' ? account.open_calls
+      : column === 'starts' ? account.call_starts_this_minute
+        : column === 'limit' ? account.concurrent_calls
+          : column === 'plan' ? plans.find(plan => plan.plan_id === account.plan_id)?.label || '' : null);
   const ceilings = capacity.data?.service_ceilings;
   const lowestCeiling = ceilings ? Math.min(ceilings.platform_calls, ceilings.runtime_calls) : null;
   const exceedsCeiling = lowestCeiling !== null && plans.some(plan => plan.concurrent_calls > lowestCeiling);
@@ -125,7 +132,7 @@ export default function PlatformCallCapacityPage() {
           { id: 'starts', label: 'Starts this minute', width: 180, minWidth: 150 },
           { id: 'limit', label: 'Plan limits', width: 190, minWidth: 160 },
           { id: 'plan', label: 'Assigned plan', width: 240, minWidth: 200 },
-        ]}><tbody>{accounts.map(account => <tr key={account.account_id}>
+        ]} sort={accountSort.sort} onSort={accountSort.onSort}><tbody>{accountSort.rows.map(account => <tr key={account.account_id}>
           <td><strong>{account.label}</strong>{account.email && <small className="platform-capacity-workspace-id">{account.email}</small>}
             <small className="platform-capacity-workspace-id">{account.workspaces.map(workspace => workspace.label).join(' · ')}</small></td>
           <td><strong>{account.open_calls}</strong><small className="platform-capacity-workspace-id">{account.available_calls} available across account</small></td>

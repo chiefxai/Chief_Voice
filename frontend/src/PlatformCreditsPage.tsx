@@ -6,6 +6,7 @@ import { allocatePlatformCredits, errorMessage, getPlatformCredits } from './api
 import type { PlatformCreditUser } from './api';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { useTableSort } from './tableSorting';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { useToast } from './ToastProvider';
 
@@ -31,6 +32,9 @@ export default function PlatformCreditsPage() {
     catch { return `${currency} ${value.toFixed(2)}`; }
   };
   const openGrant = (user: PlatformCreditUser) => { setSelected(user); setAmount(''); setDescription('Manual credit allocation'); };
+  const creditSort = useTableSort(credits.data?.users || [], (user, column) => column === 'user'
+    ? `${user.display_name || ''} ${user.email} ${user.workspaces.map(workspace => workspace.label).join(' ')}`
+    : column === 'allocated' ? user.allocated : column === 'used' ? user.used : column === 'balance' ? user.balance : null);
 
   return <div className="platform-admin-page platform-credits-page">
     <div className="platform-credits-table-only">
@@ -40,8 +44,8 @@ export default function PlatformCreditsPage() {
           { id: 'allocated', label: `Allocated (${currency})`, width: 150, minWidth: 120 },
           { id: 'used', label: `Used (${currency})`, width: 140, minWidth: 110 },
           { id: 'balance', label: `Available (${currency})`, width: 150, minWidth: 120 },
-          { id: 'action', label: '', width: 120, minWidth: 100 },
-        ]}><tbody>{(credits.data?.users || []).map(user => <tr key={user.user_id}>
+          { id: 'action', label: '', width: 120, minWidth: 100, sortable: false },
+        ]} sort={creditSort.sort} onSort={creditSort.onSort}><tbody>{creditSort.rows.map(user => <tr key={user.user_id}>
           <td><strong>{user.display_name || user.email}</strong><small className="platform-credits-id">{user.email}</small>
             <small className="platform-credits-workspaces">{user.workspaces.map(workspace => workspace.label).join(' · ') || 'No owned workspaces'}</small></td>
           <td>{money(user.allocated)}</td><td>{money(user.used)}</td>

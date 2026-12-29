@@ -5,7 +5,7 @@ import {
   FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { ArrowLeft, AudioLines, BookOpen, Check, CircleDot, Mic, MicOff, Pencil, Play, Plus, RefreshCw, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
-import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getInboundRoutingPreview, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
+import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getInboundRoutingPreview, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, isOutboundComplete, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -120,8 +120,10 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   const phoneBatchRef = useRef<Outbound | null>(null);
   const phoneStatus = useQuery({
     queryKey: ['phone-test-status', phoneBatch?.batch_id],
-    queryFn: async () => (await api.get<Outbound>(customerPath + '/outbound/' + encodeURIComponent(phoneBatch!.batch_id))).data,
+    queryFn: async ({ signal }) => (await api.get<Outbound>(customerPath + '/outbound/' + encodeURIComponent(phoneBatch!.batch_id), { signal })).data,
     enabled: mode === 'phone' && phase === 'live' && Boolean(phoneBatch?.batch_id),
+    refetchInterval: query => isOutboundComplete(query.state.data) ? false : 1500,
+    refetchIntervalInBackground: false,
     staleTime: 2 * 60_000,
   });
   const outboundNumber = telephony.data?.numbers.find(number => number.id === agent.outbound_number_id);

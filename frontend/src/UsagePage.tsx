@@ -11,6 +11,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { useTableSort } from './tableSorting';
 import { TableLoadingSkeleton, TableSkeletonRows } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
@@ -93,6 +94,14 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
     return Number.isFinite(parsed) ? parsed * billedSeconds / 60 : null;
   }
   const callEstimates = calls.map(call => ({ call, cost: costFor(call) }));
+  const callSort = useTableSort(callEstimates, ({ call, cost }, column) => column === 'session' ? call.session_id
+    : column === 'channel' ? `${call.provider || call.channel} ${call.direction}`
+      : column === 'started' ? call.answered_observed_at ? Date.parse(call.answered_observed_at) : null
+        : column === 'call-duration' ? call.duration_seconds ?? (call.observed_media_span_ms == null ? null : Math.round(call.observed_media_span_ms / 1000))
+          : column === 'billable-duration' ? call.platform_billable_seconds ?? call.bill_duration_seconds ?? null
+            : column === 'telephony-cost' ? cost : column === 'ai-cost' ? call.ai_stage_cost
+              : column === 'ai-customer-price' ? call.ai_customer_price
+                : column === 'recording' ? `${call.recording.mode} ${call.recording.status}` : null);
   const visibleTablePage = Math.floor(offset / limit);
   const currencyCode = pricing.data?.currency || 'USD';
   function money(value: number | null) {
@@ -148,9 +157,15 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
     return [record.id, record.direction, record.from_number, record.to_number, record.started_at]
       .some(value => String(value || '').toLowerCase().includes(needle));
   });
+  const providerSort = useTableSort(providerUsageRecords, (record, column) => column === 'provider-call' ? record.id
+    : column === 'direction' ? record.direction
+      : column === 'started' ? record.started_at ? Date.parse(record.started_at) : null
+        : column === 'duration' ? record.duration_seconds : column === 'billable' ? record.billable_seconds
+          : column === 'estimated-cost' ? record.estimated_telephony_cost
+            : column === 'ai-cost' ? record.ai_stage_cost : column === 'actual-cost' ? record.cost : null);
   const visibleProviderPage = Math.min(providerPage, Math.max(0, Math.ceil(providerUsageRecords.length / providerLimit) - 1));
   const providerPageStart = visibleProviderPage * providerLimit;
-  const visibleProviderRecords = providerUsageRecords.slice(providerPageStart, providerPageStart + providerLimit);
+  const visibleProviderRecords = providerSort.rows.slice(providerPageStart, providerPageStart + providerLimit);
   const otherCreditBalances = (credits.data?.balances || []).filter(item => item.currency !== credits.data?.currency);
 
   return <div className="usage-page">
@@ -178,7 +193,7 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
             { id: 'ai-cost', label: 'AI stage cost', width: 110, minWidth: 90 },
             { id: 'ai-customer-price', label: 'AI customer price', width: 135, minWidth: 105 },
             { id: 'recording', label: 'Recording', width: 160, minWidth: 110 },
-          ]}><tbody>{loading ? <TableSkeletonRows columns={9} rows={8} /> : callEstimates.map(({ call, cost }) => <tr key={call.session_id}>
+          ]} sort={callSort.sort} onSort={callSort.onSort}><tbody>{loading ? <TableSkeletonRows columns={9} rows={8} /> : callSort.rows.map(({ call, cost }) => <tr key={call.session_id}>
             <td><button type="button" className="usage-session-link" onClick={() => onSelect(call)}>
               {call.session_id.slice(0, 8)}
             </button></td>
@@ -280,7 +295,7 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
             { id: 'estimated-cost', label: 'Est. telephony cost', width: 145, minWidth: 110 },
             { id: 'ai-cost', label: 'AI stage cost', width: 120, minWidth: 95 },
             { id: 'actual-cost', label: 'Provider reported cost', width: 150, minWidth: 120 },
-          ]}><tbody>{visibleProviderRecords.map(record => <tr key={record.id}>
+          ]} sort={providerSort.sort} onSort={providerSort.onSort}><tbody>{visibleProviderRecords.map(record => <tr key={record.id}>
               <td><code>{record.id.slice(0, 12)}</code></td><td>{record.direction}</td><td>{startedAt(record.started_at)}</td>
               <td>{duration(record.duration_seconds)}</td><td>{duration(record.billable_seconds)}</td>
               <td>{moneyIn(record.estimated_telephony_cost, record.estimated_telephony_currency)}</td>

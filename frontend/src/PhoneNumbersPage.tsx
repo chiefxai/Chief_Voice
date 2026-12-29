@@ -14,6 +14,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResizableTable } from './ResizableTable';
+import { useTableSort } from './tableSorting';
 import { TableLoadingSkeleton, TableSkeletonRows } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 
@@ -212,9 +213,18 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
     const matchesConnection = !selectedProfile || number.account_id === selectedProfile.account_id;
     return matchesView && matchesConnection && searchText.includes(search.trim().toLowerCase());
   }), [numberRows, search, selectedProfile, view]);
+  const numberSort = useTableSort(filtered, (number, column) => {
+    const route = routes.find(value => value.number_id === number.id);
+    return column === 'number' ? number.number || ''
+      : column === 'provider-account' ? `${number.provider_label} ${number.account_id}`
+        : column === 'status' ? number.isConfigured ? 'Configured' : number.number ? 'Needs setup' : 'Unassigned'
+          : column === 'direction' ? number.direction
+            : column === 'channels' ? `${number.concurrency} ${number.route_concurrency}`
+              : column === 'available' ? route?.available ?? null : null;
+  });
   const lastTablePage = Math.max(0, Math.ceil(filtered.length / tableLimit) - 1);
   const visibleTablePage = Math.min(tablePage, lastTablePage);
-  const visibleNumbers = filtered.slice(visibleTablePage * tableLimit, visibleTablePage * tableLimit + tableLimit);
+  const visibleNumbers = numberSort.rows.slice(visibleTablePage * tableLimit, visibleTablePage * tableLimit + tableLimit);
   const providerInventoryLoading = telephonyProfiles.some((profile, index) =>
     Boolean(profile.account_id && providerNumberQueries[index]?.isFetching));
   useEffect(() => {
@@ -389,8 +399,8 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
             { id: 'direction', label: 'Call direction', width: 145, minWidth: 110 },
             { id: 'channels', label: 'Channels', width: 180, minWidth: 120 },
             { id: 'available', label: 'Available', width: 90, minWidth: 70 },
-            { id: 'actions', label: <span className="sr-only">Actions</span>, width: 65, minWidth: 48 },
-          ]}><tbody>{visibleNumbers.map(number => {
+            { id: 'actions', label: <span className="sr-only">Actions</span>, width: 65, minWidth: 48, sortable: false },
+          ]} sort={numberSort.sort} onSort={numberSort.onSort}><tbody>{visibleNumbers.map(number => {
             const route = routes.find(value => value.number_id === number.id);
             const configured = number.isConfigured;
             return <tr key={number.id}>

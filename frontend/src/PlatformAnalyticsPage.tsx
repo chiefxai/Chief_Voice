@@ -7,6 +7,7 @@ import { LineChart, PieChart, ScatterChart } from '@mui/x-charts';
 import { useNavigate } from 'react-router-dom';
 import { errorMessage, getPlatformAnalytics, getPlatformCredits } from './api';
 import { ResizableTable } from './ResizableTable';
+import { useTableSort } from './tableSorting';
 import { TableLoadingSkeleton } from './TableLoadingSkeleton';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 import DateRangeFilter, { defaultDateRange, type DateRange } from './DateRangeFilter';
@@ -25,6 +26,11 @@ export default function PlatformAnalyticsPage() {
   const mixTotal = (data?.channel_mix || []).reduce((sum, row) => sum + row.calls, 0);
   const mixColors = ['#a78bfa', '#55c7a5', '#7d91b6'];
   const userRows = data?.user_usage || [];
+  const userSort = useTableSort(userRows, (user, column) => column === 'user' ? `${user.display_name} ${user.email}`
+    : column === 'workspaces' ? user.workspace_count
+      : column === 'calls' ? user.call_sessions
+        : column === 'billable' ? user.billable_seconds
+          : column === 'last-activity' ? user.last_activity_at ? Date.parse(user.last_activity_at) : null : null);
   const creditTotals = creditQuery.data?.users.reduce((total, user) => ({
     allocated: total.allocated + user.allocated,
     used: total.used + user.used,
@@ -131,7 +137,7 @@ export default function PlatformAnalyticsPage() {
           { id: 'calls', label: 'User-initiated calls', width: 150, minWidth: 120 },
           { id: 'billable', label: 'Billable time', width: 125, minWidth: 105 },
           { id: 'last-activity', label: 'Last activity', width: 165, minWidth: 135 },
-        ]}><tbody>{userRows.map(user => <tr key={user.user_id}>
+        ]} sort={userSort.sort} onSort={userSort.onSort}><tbody>{userSort.rows.map(user => <tr key={user.user_id}>
           <td><span className="platform-user-cell"><strong>{user.display_name}</strong><small>{user.email}</small></span></td>
           <td>{user.workspace_count}</td><td>{user.call_sessions.toLocaleString()}</td>
           <td>{formatHours(user.billable_seconds)}</td>

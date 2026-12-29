@@ -2763,6 +2763,13 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
 }
 .resizable-data-table { table-layout: fixed; }
 .resizable-data-table th { position: relative; padding-right: 15px; user-select: none; }
+.resizable-table-sort { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: space-between; gap: 6px; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.resizable-table-sort > svg { flex: 0 0 auto; opacity: .55; }
+.resizable-table-sort:hover > svg,
+.resizable-table-sort:focus-visible > svg,
+.resizable-data-table th[aria-sort="ascending"] .resizable-table-sort > svg,
+.resizable-data-table th[aria-sort="descending"] .resizable-table-sort > svg { opacity: 1; color: var(--cv-violet-bright); }
+.resizable-table-sort:focus-visible { outline: 2px solid var(--cv-violet-bright); outline-offset: 2px; border-radius: 3px; }
 .resizable-table-heading { display: block; overflow: hidden; padding-right: 2px; text-overflow: ellipsis; white-space: nowrap; }
 .resizable-column-handle {
   position: absolute;
@@ -3735,7 +3742,7 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .overview-page .overview-donut-card.MuiPaper-root { display: grid; align-content: start; }
 .overview-donut-layout { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 235px; place-items: center; }
 .overview-mui-chart { width: 100%; min-width: 0; }
-.overview-donut.MuiChartsSurface-root { max-width: 280px; }
+.overview-donut.MuiChartsSurface-root { display: block; width: 280px; height: 235px; max-width: 100%; }
 .overview-donut-center { position: absolute; top: 50%; left: 50%; display: grid; justify-items: center; gap: 0; transform: translate(-50%, -50%); pointer-events: none; }
 .overview-donut-center strong { color: var(--cv-text); font: 650 20px/1.05 "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
 .overview-donut-center span { color: var(--cv-muted); font-size: 10px; }
@@ -3778,7 +3785,7 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
   .overview-page .hero { min-height: 0; padding: 18px; }
   .overview-page .overview-widgets { grid-template-columns: minmax(0, 1fr); }
   .overview-page .overview-donut-layout { min-height: 210px; }
-  .overview-page .overview-donut.MuiChartsSurface-root { width: 100%; max-width: 260px; }
+  .overview-page .overview-donut.MuiChartsSurface-root { width: min(100%, 260px); max-width: 100%; }
   .overview-page .metric.MuiPaper-root { padding: 13px; border-right: 1px solid var(--cv-border); }
   .overview-page .metric.MuiPaper-root:first-child { padding-left: 13px; }
   .overview-page .metric.MuiPaper-root:last-child { border-right: 1px solid var(--cv-border); }
