@@ -443,6 +443,9 @@ export function errorMessage(error: unknown): string {
     if (detail && typeof detail === 'object') {
       const reason = (detail as { reason?: unknown }).reason;
       const scope = (detail as { scope?: unknown }).scope;
+      if (reason === 'insufficient_credits') {
+        return 'Insufficient balance. Add credits in Usage before starting a call.';
+      }
       if (reason === 'capacity_unavailable') {
         const scopes = Array.isArray(scope) ? scope : typeof scope === 'string' ? [scope] : [];
         if (scopes.includes('runtime')) {
