@@ -233,7 +233,7 @@ export const saveFeatureFlags = async (flags: FeatureFlag[]) =>
 
 export type RecordingMode = 'off' | 'provider' | 'platform';
 export type WorkspaceApiKey = { id: string; name: string; prefix: string; created_at: string;
-  last_used_at: string | null; revoked_at: string | null };
+  last_used_at: string | null };
 export type WorkspaceTestMode = 'web' | 'phone';
 export type WorkspaceSettings = { platform_recording_enabled: boolean; recording_notice_enabled: boolean;
   default_test_mode: WorkspaceTestMode; api_keys: WorkspaceApiKey[] };

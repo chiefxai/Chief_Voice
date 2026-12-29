@@ -177,6 +177,8 @@ class SQLiteWorkspaceAccessStore:
                 token_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, created_at TEXT NOT NULL,
                 last_used_at TEXT, revoked_at TEXT
             )""")
+            # API keys are permanently removed when revoked. Clean up legacy soft-deleted rows.
+            db.execute("DELETE FROM workspace_api_keys WHERE revoked_at IS NOT NULL")
             db.execute("CREATE INDEX IF NOT EXISTS workspace_api_keys_workspace_idx ON workspace_api_keys(workspace_id, created_at)")
 
     def _connection(self) -> sqlite3.Connection:
@@ -337,16 +339,16 @@ class SQLiteWorkspaceAccessStore:
 
     def list_api_keys(self, workspace_id: str) -> list[dict]:
         with closing(self._connection()) as db:
-            rows = db.execute("""SELECT id, name, prefix, created_at, last_used_at, revoked_at
-                FROM workspace_api_keys WHERE workspace_id = ? ORDER BY created_at DESC, id""",
+            rows = db.execute("""SELECT id, name, prefix, created_at, last_used_at
+                FROM workspace_api_keys WHERE workspace_id = ? AND revoked_at IS NULL
+                ORDER BY created_at DESC, id""",
                               (workspace_id,)).fetchall()
         return [dict(row) for row in rows]
 
     def revoke_api_key(self, workspace_id: str, key_id: str) -> bool:
         with closing(self._connection()) as db, db:
-            result = db.execute("""UPDATE workspace_api_keys SET revoked_at = ?
-                WHERE workspace_id = ? AND id = ? AND revoked_at IS NULL""",
-                                (self._now(), workspace_id, key_id))
+            result = db.execute("DELETE FROM workspace_api_keys WHERE workspace_id = ? AND id = ?",
+                                (workspace_id, key_id))
             return result.rowcount == 1
 
     def api_key_valid(self, workspace_id: str, token: str) -> bool:

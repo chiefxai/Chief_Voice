@@ -71,6 +71,8 @@ Use the ChiefVoice title menu to switch or create workspaces. Workspace creation
 - **Recording** sets the default for future phone calls. Direct sessions choose their own recording mode.
 - **Post-call analysis** configures a LangChain evaluator with a prompt, criteria, JSON output schema, optional MCP tools, and an optional completion webhook. The backend needs a model endpoint to process jobs; successful results are sent with an idempotency key.
 
+Overview and platform analytics use [MUI X Charts](https://mui.com/x/react-charts/) for pie, line, bar, and scatter visualizations. Its SVG charts share the console's MUI styling and provide interactive tooltips. Revoking a workspace API key permanently deletes its record; legacy revoked rows are cleared when the access store starts.
+
 Platform super admins can open **Platform administration → Feature flags** to enable or hide individual workspace features. Settings are saved in the backend database and shared across workspaces. The flag list includes Overview, Call history, Inbound, Outbound, Usage, Agents, Workflows, Knowledge base, MCP servers, Phone numbers, WebSocket connections, Copilot, and Platform pricing.
 
 ## Voice runtime and telephony

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Building2, Clock3, PhoneCall, Users } from 'lucide-react';
 import { Alert, Button, Paper, TablePagination, Tooltip, Typography } from '@mui/material';
+import { LineChart, PieChart, ScatterChart } from '@mui/x-charts';
 import { useNavigate } from 'react-router-dom';
 import { errorMessage, getPlatformAnalytics, getPlatformCredits } from './api';
 import { ResizableTable } from './ResizableTable';
@@ -21,17 +22,8 @@ export default function PlatformAnalyticsPage() {
     queryFn: () => getPlatformAnalytics(userLimit, userPage * userLimit, dateRange.from, dateRange.to) });
   const creditQuery = useQuery({ queryKey: ['platform-credits'], queryFn: getPlatformCredits });
   const data = query.data;
-  const maxCalls = Math.max(1, ...(data?.daily_calls.map(day => day.calls) || []));
   const mixTotal = (data?.channel_mix || []).reduce((sum, row) => sum + row.calls, 0);
-  const mixColors = ['var(--cv-violet)', '#38c7a3', '#8b9bc0'];
-  const mixGradient = (data?.channel_mix || []).reduce<{ parts: string[]; current: number }>((result, row, index) => {
-    const next = result.current + (mixTotal ? row.calls / mixTotal * 100 : 0);
-    result.parts.push(`${mixColors[index % mixColors.length]} ${result.current}% ${next}%`);
-    result.current = next;
-    return result;
-  }, { parts: [], current: 0 }).parts.join(', ');
-  const scatterX = Math.max(1, ...(data?.user_usage.map(user => user.call_sessions) || []));
-  const scatterY = Math.max(1, ...(data?.user_usage.map(user => user.billable_seconds) || []));
+  const mixColors = ['#a78bfa', '#55c7a5', '#7d91b6'];
   const userRows = data?.user_usage || [];
   const creditTotals = creditQuery.data?.users.reduce((total, user) => ({
     allocated: total.allocated + user.allocated,
@@ -93,44 +85,42 @@ export default function PlatformAnalyticsPage() {
       <Paper className="platform-admin-panel platform-activity-panel" elevation={0}>
         <div className="platform-admin-panel-heading"><div><span className="eyebrow">Activity</span>
           <Typography component="h2">Call volume</Typography></div><span>{dateRange.from} – {dateRange.to}</span></div>
-        <div className="platform-call-chart-scroll" tabIndex={0} aria-label="Scrollable call volume chart">
-          <div className="platform-call-chart" role="img" aria-label={`Call sessions from ${dateRange.from} through ${dateRange.to}`}
-            style={{ gridTemplateColumns: `repeat(${Math.max(1, data.daily_calls.length)}, minmax(30px, 1fr))`, minWidth: `${Math.max(100, data.daily_calls.length * 38)}px` }}>
-            {data.daily_calls.map(day => <Tooltip key={day.date} title={`${day.calls} calls · ${new Date(`${day.date}T00:00:00`).toLocaleDateString()}`} arrow>
-              <div className="platform-call-chart-day" tabIndex={0}>
-                <div className="platform-call-chart-track"><span style={{ height: `${Math.max(day.calls ? 8 : 2, day.calls / maxCalls * 100)}%` }} /></div>
-                <small>{new Date(`${day.date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</small>
-                <strong>{day.calls}</strong>
-              </div>
-            </Tooltip>)}
-          </div>
-        </div>
+        <LineChart className="platform-mui-chart" height={260} hideLegend grid={{ horizontal: true }}
+          xAxis={[{ scaleType: 'point', data: data.daily_calls.map(day => new Date(`${day.date}T00:00:00`)),
+            valueFormatter: value => value.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), tickLabelStyle: { fontSize: 10 } }]}
+          yAxis={[{ min: 0, tickMinStep: 1, tickLabelStyle: { fontSize: 10 } }]}
+          series={[{ data: data.daily_calls.map(day => day.calls), label: 'Calls', color: '#a78bfa', showMark: true,
+            valueFormatter: value => `${value ?? 0} calls` }]}
+          margin={{ top: 12, right: 12, bottom: 30, left: 35 }} slotProps={{ tooltip: { trigger: 'axis' } }} />
       </Paper>
       <div className="platform-admin-analytics-widgets">
         <Paper className="platform-admin-panel platform-mix-panel" elevation={0}>
           <div className="platform-admin-panel-heading"><div><span className="eyebrow">Distribution</span>
             <Typography component="h2">Call channels</Typography></div><span>{mixTotal.toLocaleString()} total</span></div>
           <div className="platform-mix-content">
-            <div className="platform-mix-donut" role="img" aria-label={`Call channel mix: ${(data.channel_mix || []).map(row => `${row.label} ${row.calls}`).join(', ')}`}
-              style={{ background: mixTotal ? `conic-gradient(${mixGradient})` : 'var(--cv-border)' }} title="Share of calls by channel">
-              <span><strong>{mixTotal.toLocaleString()}</strong><small>calls</small></span>
+            <div className="platform-mix-chart-wrap" aria-label={`Call channel mix: ${(data.channel_mix || []).map(row => `${row.label} ${row.calls}`).join(', ')}`}>
+              <PieChart className="platform-mui-chart platform-mix-chart" height={205} hideLegend colors={mixColors}
+                series={[{ innerRadius: 48, outerRadius: 70, paddingAngle: 1.5,
+                  data: (data.channel_mix || []).map(row => ({ id: row.label, label: row.label, value: row.calls })),
+                  valueFormatter: (value, { dataIndex }) => `${data.channel_mix[dataIndex]?.label}: ${value.value.toLocaleString()} calls` }]}
+                slotProps={{ tooltip: { trigger: 'item' } }} />
+              <div className="platform-mix-chart-center" aria-hidden="true"><strong>{mixTotal.toLocaleString()}</strong><small>calls</small></div>
             </div>
-            <div className="platform-mix-legend">{(data.channel_mix || []).map((row, index) => <Tooltip key={row.label} title={`${row.calls} ${row.label.toLowerCase()} calls`} arrow><div tabIndex={0}>
-              <span style={{ background: mixColors[index % mixColors.length] }} />{row.label}<strong>{row.calls.toLocaleString()}</strong>
-            </div></Tooltip>)}</div>
           </div>
         </Paper>
         <Paper className="platform-admin-panel platform-scatter-panel" elevation={0}>
           <div className="platform-admin-panel-heading"><div><span className="eyebrow">Accounts</span>
             <Typography component="h2">Calls vs. billable time</Typography></div><span>Users</span></div>
-          <div className="platform-user-scatter" role="img" aria-label="Each point compares a user's call count and billable seconds">
-            {(data.user_usage || []).map((user, index) => <Tooltip key={user.user_id}
-              title={`${user.display_name}: ${user.call_sessions} calls · ${formatHours(user.billable_seconds)} billable`} arrow>
-              <span tabIndex={0} className="platform-user-scatter-point"
-                style={{ left: `${6 + user.call_sessions / scatterX * 86}%`, bottom: `${6 + user.billable_seconds / scatterY * 78}%`, animationDelay: `${index * 35}ms` }} />
-            </Tooltip>)}
-            <small className="platform-scatter-x-label">More calls</small><small className="platform-scatter-y-label">More billable time</small>
-          </div>
+          {userRows.length ? <ScatterChart className="platform-mui-chart" height={230} hideLegend grid={{ horizontal: true }}
+            xAxis={[{ min: 0, tickMinStep: 1, label: 'Calls', tickLabelStyle: { fontSize: 10 } }]}
+            yAxis={[{ min: 0, tickMinStep: 1, label: 'Billable time (s)', valueFormatter: (value: number) => formatHours(value), tickLabelStyle: { fontSize: 10 } }]}
+            series={[{ label: 'Users', markerSize: 8, color: '#a78bfa', data: userRows.map(user => ({ x: user.call_sessions, y: user.billable_seconds })),
+              valueFormatter: (value, { dataIndex }) => {
+                const user = userRows[dataIndex];
+                return `${user.display_name}: ${user.call_sessions} calls · ${formatHours(user.billable_seconds)} billable`;
+              } }]}
+            margin={{ top: 12, right: 15, bottom: 35, left: 55 }} slotProps={{ tooltip: { trigger: 'item' } }} />
+            : <div className="platform-chart-empty">No user call activity in this date range.</div>}
         </Paper>
       </div>
       <Paper className="platform-admin-panel platform-user-usage-panel" elevation={0}>

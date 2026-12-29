@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, LinearProgress, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, LinearProgress, Paper, Skeleton, Stack, Switch, TextField, Typography } from '@mui/material';
 import { AudioLines, Check, Copy, Gauge, KeyRound, Layers3, Settings2, Trash2 } from 'lucide-react';
 import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, getWorkspaceSubscriptionPlan, revokeWorkspaceApiKey, setPlatformRecordingDefault, setRecordingNoticeEnabled, setWorkspaceDefaultTestMode, WorkspaceTestMode } from './api';
-import { LoadingState } from './LoadingState';
 
 export default function SettingsPage({ workspaceId, canManage }: { workspaceId: string; canManage: boolean }) {
   const queryClient = useQueryClient();
@@ -42,7 +41,7 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
   });
 
   return <div className="workspace-settings-page">
-    {settings.isPending ? <LoadingState label="Loading workspace settings…" variant="section" />
+    {settings.isPending ? <SettingsSkeleton />
       : settings.isError ? <Alert severity="error">Could not load settings. {errorMessage(settings.error)}</Alert>
         : <Stack spacing={1.5} className="settings-layout">
           <Paper className="panel settings-card settings-subscription-card" elevation={0}>
@@ -50,7 +49,9 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
               <div><Typography variant="h6">Subscription plan</Typography>
                 <Typography variant="body2" color="text.secondary">One shared call allowance across all workspaces in this account.</Typography></div>
             </div>
-            {plan.isPending ? <LoadingState label="Loading plan…" variant="inline" /> : plan.isError
+            {plan.isPending ? <div className="settings-plan-loading-skeleton" role="status" aria-label="Loading subscription plan">
+              <Skeleton variant="rounded" height={42} /><div><Skeleton variant="rounded" height={74} /><Skeleton variant="rounded" height={74} /></div>
+            </div> : plan.isError
               ? <Alert severity="warning">Plan details are temporarily unavailable.</Alert>
               : <>
                 <div className="settings-plan-summary"><strong>{plan.data.label}</strong>
@@ -86,9 +87,9 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
                 <div className="settings-api-key-list">
                   {settings.data.api_keys.map(key => <div className="settings-api-key-row" key={key.id}>
                     <div className="settings-api-key-copy"><strong>{key.name}</strong><code>{key.prefix}…</code>
-                      <small>{key.revoked_at ? 'Revoked' : key.last_used_at ? `Last used ${new Date(key.last_used_at).toLocaleString()}` : 'Not used yet'}</small></div>
-                    {!key.revoked_at && <IconButton aria-label={`Revoke ${key.name}`} title="Revoke API key" size="small"
-                      disabled={!canManage || revokeKey.isPending} onClick={() => revokeKey.mutate(key.id)}><Trash2 size={17} /></IconButton>}
+                      <small>{key.last_used_at ? `Last used ${new Date(key.last_used_at).toLocaleString()}` : 'Not used yet'}</small></div>
+                    <IconButton aria-label={`Revoke ${key.name}`} title="Revoke API key" size="small"
+                      disabled={!canManage || revokeKey.isPending} onClick={() => revokeKey.mutate(key.id)}><Trash2 size={17} /></IconButton>
                   </div>)}
                 </div>
               </div> : <div className="settings-api-key-empty">No API keys created yet.</div>}
@@ -152,5 +153,27 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
         </DialogActions>
       </>}
     </Dialog>
+  </div>;
+}
+
+function SettingsSkeleton() {
+  return <div className="settings-layout settings-loading-layout" role="status" aria-label="Loading workspace settings">
+    <Paper className="panel settings-card settings-subscription-card settings-skeleton-card" elevation={0} aria-hidden="true">
+      <div className="settings-card-heading"><Skeleton variant="rounded" width={38} height={38} />
+        <div className="settings-skeleton-heading"><Skeleton width={150} height={25} /><Skeleton width={255} height={18} /></div>
+      </div>
+      <Skeleton className="settings-skeleton-block" variant="rounded" height={42} />
+      <div className="settings-skeleton-columns"><Skeleton variant="rounded" height={74} /><Skeleton variant="rounded" height={74} /></div>
+    </Paper>
+    <div className="settings-skeleton-grid">
+      {[0, 1].map(index => <Paper key={index} className="panel settings-card settings-skeleton-card" elevation={0} aria-hidden="true">
+        <div className="settings-card-heading"><Skeleton variant="rounded" width={38} height={38} />
+          <div className="settings-skeleton-heading"><Skeleton width={115} height={25} /><Skeleton width={220} height={18} /></div>
+        </div>
+        {index === 0 ? <><div className="settings-skeleton-columns"><Skeleton variant="rounded" height={42} /><Skeleton variant="rounded" height={42} /></div>
+          <Skeleton variant="rounded" height={35} /><Skeleton variant="rounded" height={48} /></>
+          : <><Skeleton variant="rounded" height={44} /><Skeleton variant="rounded" height={54} /><Skeleton variant="rounded" height={44} /></>}
+      </Paper>)}
+    </div>
   </div>;
 }

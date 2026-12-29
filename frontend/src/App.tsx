@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -33,7 +33,9 @@ import PlatformPricingPage from './PlatformPricingPage';
 import PlatformCreditsPage from './PlatformCreditsPage';
 import PlatformCallCapacityPage from './PlatformCallCapacityPage';
 import FeatureFlagsPage from './FeatureFlagsPage';
-import PlatformAnalyticsPage from './PlatformAnalyticsPage';
+const PlatformAnalyticsPage = lazy(() => import('./PlatformAnalyticsPage'));
+const OverviewCharts = lazy(() => import('./OverviewCharts'));
+import type { OverviewSegment } from './OverviewCharts';
 import PlatformCatalogPage, { type PlatformCatalogCategory } from './PlatformCatalogPage';
 import DocumentationPage from './DocumentationPage';
 import { useToast } from './ToastProvider';
@@ -522,128 +524,15 @@ function CapacityPanel({ routes, runtimeEnabled, loading = false }: { routes: Ro
     </div>)}</div> : routes.length ? routes.map((route, i) => {
       const limit = typeof route.customer.limit === 'number' ? route.customer.limit : null;
       const percent = limit ? Math.min(100, route.customer.used / limit * 100) : 0;
-      return <div className="capacity-row" key={i}><div className="capacity-label"><span>{route.channel === 'telephony' ? 'Telephony' : 'Direct WebSocket'}</span>
+      return <Tooltip key={i} arrow title={runtimeEnabled
+        ? `${route.customer.used} calls in use · ${route.available} available · customer limit ${limit ?? route.customer.limit}`
+        : 'No speech runtime is configured. Live calls are disabled.'}><div className="capacity-row" tabIndex={0}><div className="capacity-label"><span>{route.channel === 'telephony' ? 'Telephony' : 'Direct WebSocket'}</span>
         <strong>{runtimeEnabled ? `${route.available} available` : 'Unavailable'}</strong></div>
         {runtimeEnabled && limit !== null && <LinearProgress variant="determinate" value={percent} />}
         <div className="capacity-caption">{runtimeEnabled
           ? `${route.customer.used} in use · ${limit ?? route.customer.limit} customer limit`
-          : 'No speech runtime is configured. Live calls are disabled.'}{route.number_id ? ' · ' + route.number_id : ''}</div></div>;
+          : 'No speech runtime is configured. Live calls are disabled.'}{route.number_id ? ' · ' + route.number_id : ''}</div></div></Tooltip>;
     }) : <Typography variant="body2" color="text.secondary">Capacity data is unavailable.</Typography>}
-  </Paper>;
-}
-type OverviewSegment = { label: string; count: number; tone: 'inbound' | 'outbound' | 'direct' | 'completed' | 'active' | 'failed' | 'other' };
-function OverviewDonut({ total, segments }: { total: number; segments: OverviewSegment[] }) {
-  const radius = 43;
-  const circumference = 2 * Math.PI * radius;
-  let offset = 0;
-  return <Paper className="panel overview-chart-card overview-donut-card" elevation={0}>
-    <div className="overview-widget-heading"><div><div className="eyebrow">Call mix</div><h3>By direction</h3></div></div>
-    <div className="overview-donut-layout">
-      <svg className="overview-donut" viewBox="0 0 120 120" role="img"
-        aria-label={`Call direction mix: ${segments.map(segment => `${segment.label} ${segment.count}`).join(', ')}`}>
-        <circle className="overview-donut-track" cx="60" cy="60" r={radius} />
-        {total > 0 && segments.map(segment => {
-          const length = segment.count / total * circumference;
-          const currentOffset = offset;
-          offset += length;
-          return segment.count > 0 ? <Tooltip key={segment.label} title={`${segment.label}: ${segment.count} calls`} arrow>
-            <circle className={`overview-donut-segment ${segment.tone}`} cx="60" cy="60" r={radius}
-              strokeDasharray={`${length} ${circumference}`} strokeDashoffset={-currentOffset} />
-          </Tooltip> : null;
-        })}
-        <text className="overview-donut-value" x="60" y="57" textAnchor="middle">{total}</text>
-        <text className="overview-donut-caption" x="60" y="73" textAnchor="middle">calls</text>
-      </svg>
-      <div className="overview-chart-legend">
-        {segments.map(segment => <Tooltip key={segment.label} title={`${segment.count} ${segment.label.toLowerCase()} calls`} arrow><div className="overview-legend-row" tabIndex={0}>
-          <span className={`overview-legend-dot ${segment.tone}`} />
-          <span>{segment.label}</span><strong>{segment.count}</strong>
-        </div></Tooltip>)}
-      </div>
-    </div>
-  </Paper>;
-}
-function OverviewLine({ calls }: { calls: Call[] }) {
-  const timestamps = calls.map(call => call.answered_observed_at ? Date.parse(call.answered_observed_at) : NaN)
-    .filter(Number.isFinite);
-  const latest = timestamps.length ? new Date(Math.max(...timestamps)) : null;
-  const days = latest ? Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(latest);
-    date.setHours(0, 0, 0, 0);
-    date.setDate(date.getDate() - (6 - index));
-    const next = new Date(date);
-    next.setDate(next.getDate() + 1);
-    return { date, count: timestamps.filter(time => time >= date.getTime() && time < next.getTime()).length };
-  }) : [];
-  const top = 14;
-  const bottom = 100;
-  const points = days.map((day, index) => ({
-    x: 20 + index * 48,
-    y: bottom - day.count / Math.max(1, ...days.map(item => item.count)) * (bottom - top),
-  }));
-  return <Paper className="panel overview-chart-card overview-line-card" elevation={0}>
-    <div className="overview-widget-heading"><div><div className="eyebrow">Recent activity</div><h3>Call volume</h3></div>
-      <span className="overview-chart-caption">7 days</span></div>
-    <svg className="overview-line-chart" viewBox="0 0 340 126" role="img" aria-label={days.length
-      ? `Daily call volume for the seven days ending ${days[6].date.toLocaleDateString()}: ${days.map(day => day.count).join(', ')}`
-      : 'No timestamped calls to chart'}>
-      {[14, 57, 100].map(y => <line key={y} className="overview-line-grid" x1="20" x2="308" y1={y} y2={y} />)}
-      {points.length > 1 && <polyline className="overview-line-path" points={points.map(point => `${point.x},${point.y}`).join(' ')} />}
-      {points.map((point, index) => <Tooltip key={index} title={`${days[index].date.toLocaleDateString()}: ${days[index].count} calls`} arrow>
-        <circle className="overview-line-point" cx={point.x} cy={point.y} r="4" tabIndex={0}
-          aria-label={`${days[index].date.toLocaleDateString()}: ${days[index].count} calls`} />
-      </Tooltip>)}
-      {days.length > 0 && <>
-        <text className="overview-line-label" x="20" y="120" textAnchor="start">{days[0].date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</text>
-        <text className="overview-line-label" x="308" y="120" textAnchor="end">{days[6].date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</text>
-      </>}
-    </svg>
-  </Paper>;
-}
-function OverviewScatter({ calls }: { calls: Call[] }) {
-  const samples = calls.filter(call => call.duration_seconds != null && call.answered_observed_at)
-    .slice(0, 24).reverse();
-  const times = samples.map(call => Date.parse(call.answered_observed_at!));
-  const durations = samples.map(call => call.duration_seconds || 0);
-  const minTime = times.length ? Math.min(...times) : 0;
-  const maxTime = Math.max(...times, minTime + 1);
-  const maxDuration = Math.max(1, ...durations);
-  return <Paper className="panel overview-chart-card overview-scatter-card" elevation={0}>
-    <div className="overview-widget-heading"><div><div className="eyebrow">Call performance</div><h3>Duration by start time</h3></div>
-      <span className="overview-chart-caption">Recent calls</span></div>
-    <svg className="overview-scatter-chart" viewBox="0 0 340 126" role="img"
-      aria-label="Recent call duration by start time; hover or focus a point for call details">
-      {[14, 57, 100].map(y => <line key={y} className="overview-line-grid" x1="20" x2="308" y1={y} y2={y} />)}
-      {samples.map((call, index) => {
-        const x = 20 + (times[index] - minTime) / (maxTime - minTime) * 288;
-        const y = 100 - durations[index] / maxDuration * 86;
-        const label = `${call.provider || call.channel} · ${duration(call.duration_seconds)} · ${new Date(call.answered_observed_at!).toLocaleString()}`;
-        return <Tooltip key={call.session_id} title={label} arrow>
-          <circle className={`overview-scatter-point ${call.direction}`} cx={x} cy={y} r="4.2" tabIndex={0} aria-label={label} />
-        </Tooltip>;
-      })}
-      {!samples.length && <text className="overview-scatter-empty" x="164" y="66" textAnchor="middle">No completed calls to chart</text>}
-      {samples.length > 0 && <>
-        <text className="overview-line-label" x="20" y="120" textAnchor="start">Earlier</text>
-        <text className="overview-line-label" x="308" y="120" textAnchor="end">Later</text>
-      </>}
-    </svg>
-  </Paper>;
-}
-function OverviewStackedBar({ total, segments }: { total: number; segments: OverviewSegment[] }) {
-  return <Paper className="panel overview-chart-card overview-outcome-card" elevation={0}>
-    <div className="overview-widget-heading"><div><div className="eyebrow">Latest {total} sessions</div><h3>Call outcomes</h3></div>
-      <span className="overview-widget-total">{total}</span></div>
-    <div className="overview-stacked-bar" role="img" aria-label={`Call outcomes: ${segments.map(segment => `${segment.label} ${segment.count}`).join(', ')}`}>
-      {segments.map(segment => segment.count > 0 && total > 0 ? <Tooltip key={segment.label} title={`${segment.label}: ${segment.count} calls (${Math.round(segment.count / total * 100)}%)`} arrow>
-        <span className={segment.tone} tabIndex={0} style={{ width: `${segment.count / total * 100}%` }} />
-      </Tooltip> : null)}
-    </div>
-    <div className="overview-stacked-legend">
-      {segments.map(segment => <div className="overview-legend-row" key={segment.label}>
-        <span className={`overview-legend-dot ${segment.tone}`} /><span>{segment.label}</span><strong>{segment.count}</strong>
-      </div>)}
-    </div>
   </Paper>;
 }
 function OverviewPlanCard({ plan, loading, onOpenSettings }: {
@@ -792,12 +681,9 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
     <section className="overview-widgets" aria-label="Call analytics">
       {loading ? [0, 1, 2, 3].map(index => <Paper className="panel overview-chart-card overview-loading-chart" key={index} elevation={0}>
         <Skeleton width="35%" /><Skeleton width="48%" height={27} /><Skeleton variant="rounded" height={124} />
-      </Paper>) : <>
-        <OverviewDonut total={calls.length} segments={directions} />
-        <OverviewLine calls={calls} />
-        <OverviewStackedBar total={calls.length} segments={outcomes} />
-        <OverviewScatter calls={calls} />
-      </>}
+      </Paper>) : <Suspense fallback={[0, 1, 2, 3].map(index => <Paper className="panel overview-chart-card overview-loading-chart" key={index} elevation={0}>
+        <Skeleton width="35%" /><Skeleton width="48%" height={27} /><Skeleton variant="rounded" height={124} />
+      </Paper>)}><OverviewCharts calls={calls} directions={directions} outcomes={outcomes} /></Suspense>}
     </section>
     <div className="overview-grid"><Paper className="panel table-panel" elevation={0}>
       <div className="panel-heading"><div><div className="eyebrow">Session activity</div><h3>Recent calls</h3></div>
@@ -1517,7 +1403,8 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
       <Routes>
         <RouterRoute path="/platform/analytics" element={<Navigate to={platformAdminPaths.Analytics} replace />} />
         <RouterRoute path="/platform/" element={location.pathname === '/platform/'
-          ? <PlatformAnalyticsPage /> : <Navigate to={platformAdminPaths.Analytics} replace />} />
+          ? <Suspense fallback={<LoadingState label="Loading platform analytics…" variant="section" />}><PlatformAnalyticsPage /></Suspense>
+          : <Navigate to={platformAdminPaths.Analytics} replace />} />
         <RouterRoute path="/platform/pricing" element={<PlatformPricingPage />} />
         <RouterRoute path="/platform/credits" element={<PlatformCreditsPage />} />
         <RouterRoute path="/platform/call-capacity" element={<PlatformCallCapacityPage />} />
