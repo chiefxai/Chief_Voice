@@ -266,10 +266,14 @@ terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
 LEGACY_PROGRAMMATIC_ADDRESS='google_cloud_run_v2_service.services["programmatic"]'
 LEGACY_PROGRAMMATIC_NAME="$(sed -n 's/^[[:space:]]*programmatic_service_name[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p' "$TFVARS" | head -n 1)"
 LEGACY_PROGRAMMATIC_NAME="${LEGACY_PROGRAMMATIC_NAME:-chiefvoice-$ENVIRONMENT-programmatic}"
-if terraform -chdir="$TF_DIR" state list | grep -Fxq "$LEGACY_PROGRAMMATIC_ADDRESS"; then
+if terraform -chdir="$TF_DIR" state list | grep -Fx "$LEGACY_PROGRAMMATIC_ADDRESS" >/dev/null; then
   LEGACY_PROGRAMMATIC_NAME="$(terraform -chdir="$TF_DIR" state show -no-color "$LEGACY_PROGRAMMATIC_ADDRESS" \
     | sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p' | head -n 1)"
   terraform -chdir="$TF_DIR" state rm "$LEGACY_PROGRAMMATIC_ADDRESS"
+  if terraform -chdir="$TF_DIR" state list | grep -Fx "$LEGACY_PROGRAMMATIC_ADDRESS" >/dev/null; then
+    echo "Legacy programmatic service is still present in Terraform state after removal." >&2
+    exit 1
+  fi
 fi
 
 terraform_apply_gateway_retry -var-file="$TFVARS" -var="backend_image=$IMAGE" \
