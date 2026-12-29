@@ -6,7 +6,7 @@ import {
   InputAdornment, Menu as MuiMenu, MenuItem, Paper, Skeleton, Stack, TablePagination, TextField, Tooltip, Typography,
 } from '@mui/material';
 import {
-  Activity, AudioLines, Check, ChevronDown, ChevronRight,
+  Activity, AudioLines, BarChart3, Cable, Check, ChevronDown, ChevronRight,
   BookOpen, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
   CircleDollarSign, ExternalLink, Filter, Gauge, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, UsersRound, Waves, Wifi, X,
   Settings2, Trash2,
@@ -89,10 +89,10 @@ const groups: { title: string; items: { name: Page; icon: typeof Activity }[] }[
     { name: 'MCP servers', icon: MCPMark },
   ] },
   { title: 'Deploy', items: [
-    { name: 'Phone numbers', icon: Phone }, { name: 'WebSocket', icon: Wifi },
+    { name: 'Phone numbers', icon: Phone }, { name: 'WebSocket', icon: Cable },
   ] },
   { title: 'Workspace', items: [
-    { name: 'Usage', icon: Activity }, { name: 'Settings', icon: Settings2 },
+    { name: 'Usage', icon: BarChart3 }, { name: 'Settings', icon: Settings2 },
   ] },
 ];
 const featureForPage: Partial<Record<Page, string>> = {
@@ -1272,7 +1272,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     <MobileBottomNav active={page} onSelect={name => navigate(name as Page)} moreGroups={visibleSidebarGroups} showDocumentation
       onProfile={anchor => setProfileMenuAnchor(anchor)}
       items={[{ name: 'Overview', icon: LayoutDashboard }, { name: 'Call history', label: 'Calls', icon: List },
-        { name: 'Agents', icon: AudioLines }, { name: 'Usage', icon: Activity }]} />
+        { name: 'Agents', icon: AudioLines }, { name: 'Usage', icon: BarChart3 }]} />
     <Drawer anchor="right" open={Boolean(selectedCallId)} onClose={closeCallDetail}
       slotProps={{ paper: { className: 'call-detail-drawer-paper', style: { width: Math.min(callDetailWidth, window.innerWidth) } } }}>
       <div className="call-detail-drawer-shell">
