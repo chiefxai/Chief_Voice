@@ -740,7 +740,9 @@ function parseOutboundDestinations(value: string, csv: boolean) {
   return { destinations, invalid, duplicates };
 }
 
-function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?: boolean }) {
+function OutboundPage({ routes, credits, creditsLoading = false, readOnly = false }: {
+  routes: Route[]; credits?: WorkspaceCredits; creditsLoading?: boolean; readOnly?: boolean;
+}) {
   const notify = useToast();
   const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: getAgents });
   const numbers = routes.filter(r => r.number_id && r.direction !== 'inbound');
@@ -756,6 +758,7 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
   const [error, setError] = useState('');
   const outboundAttempt = useRef<{ signature: string; idempotencyKey: string } | null>(null);
   const chosen = number || numbers[0]?.number_id || '';
+  const balanceIsEmpty = credits != null && credits.balance <= 0;
   const parsedBulk = useMemo(() => parseOutboundDestinations(bulkDestinations, bulkIsCsv), [bulkDestinations, bulkIsCsv]);
   const singleNormalized = normalizeOutboundDestination(singleDestination);
   const eligibleAgents = (agentsQuery.data?.agents || []).filter((agent: AgentProfile) =>
@@ -783,6 +786,9 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
     }
   }
   const submit = useMutation({ mutationFn: async () => {
+    if (balanceIsEmpty) {
+      throw new Error('Insufficient balance. Add credits in Usage before starting a call.');
+    }
     const body = { number_id: chosen, agent_id: chosenAgentId,
       destinations: callDestinations, mode, prompt_variables: promptValues };
     const signature = JSON.stringify(body);
@@ -848,7 +854,8 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
       <TextField select label="Capacity handling" value={mode} disabled={readOnly} onChange={e => setMode(e.target.value)}>
         <MenuItem value="queue">Queue until capacity is available</MenuItem><MenuItem value="immediate">Immediate</MenuItem>
       </TextField>
-      <Button variant="contained" startIcon={<Send size={16} />} disabled={readOnly || !chosen || !chosenAgentId || !callDestinations.length || bulkInvalid || !variablesReady || agentsQuery.isPending || agentsQuery.isError || submit.isPending}
+      {balanceIsEmpty && <Alert severity="error">Insufficient balance. Add credits in Usage before starting a call.</Alert>}
+      <Button variant="contained" startIcon={<Send size={16} />} disabled={readOnly || balanceIsEmpty || creditsLoading || !chosen || !chosenAgentId || !callDestinations.length || bulkInvalid || !variablesReady || agentsQuery.isPending || agentsQuery.isError || submit.isPending}
         onClick={() => submit.mutate()}>{submit.isPending ? <LoadingState label="Submitting…" variant="compact" className="app-loading-button" /> : callType === 'single' ? 'Place call' : `Start bulk call · ${callDestinations.length}`}</Button>
       {error && <Alert severity="error">{error}</Alert>}
     </Stack></Paper>
@@ -1019,7 +1026,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     enabled: ['overview', 'phone_numbers', 'agents', 'websocket', 'inbound', 'outbound'].some(featureEnabled),
     staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
   const workspaceCredits = useQuery({ queryKey: ['workspace-credits'], queryFn: getWorkspaceCredits,
-    enabled: page === 'Overview' && featureEnabled('usage'), staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
+    enabled: (page === 'Overview' || page === 'Outbound') && featureEnabled('usage'), staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
   const workspacePlan = useQuery({ queryKey: ['workspace-subscription-plan', customer],
     queryFn: getWorkspaceSubscriptionPlan, enabled: page === 'Overview' || page === 'Settings',
     staleTime: PAGE_REFRESH_WINDOW_MS, refetchOnMount: false });
@@ -1251,7 +1258,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
           </>}
       </Paper></div>}
       {page === 'Outbound' && (capacity.isPending ? <LoadingState label="Loading call routes…" variant="page" />
-        : <OutboundPage routes={capacity.data?.routes || []} readOnly={!canWrite} />)}
+        : <OutboundPage routes={capacity.data?.routes || []} credits={featureEnabled('usage') ? workspaceCredits.data : undefined}
+          creditsLoading={featureEnabled('usage') && workspaceCredits.isPending} readOnly={!canWrite} />)}
       {page === 'WebSocket' && <WebSocketPage pageMode={websocketCreateMode ? 'create' : 'list'} />}
       {page === 'Agents' && <AgentsPage agentId={selectedAgentId} pageMode={agentPageMode} />}
       {page === 'Workflows' && <Paper className="panel workflow-placeholder" elevation={0}>
