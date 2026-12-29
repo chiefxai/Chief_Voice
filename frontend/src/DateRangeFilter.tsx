@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Popover, TextField } from '@mui/material';
+import { Button, Popover, TextField, useMediaQuery } from '@mui/material';
 import { CalendarDays, Check } from 'lucide-react';
 
 export type DateRange = { from: string; to: string };
@@ -40,6 +40,7 @@ export default function DateRangeFilter({ value, onApply }: { value: DateRange; 
   const [draft, setDraft] = useState(value);
   const [presetSelection, setPresetSelection] = useState('');
   const [error, setError] = useState('');
+  const mobile = useMediaQuery('(max-width: 600px)');
   useEffect(() => { if (!anchor) { setDraft(value); setPresetSelection(''); } }, [anchor, value]);
 
   function choosePreset(preset: Preset) {
@@ -68,8 +69,9 @@ export default function DateRangeFilter({ value, onApply }: { value: DateRange; 
       aria-expanded={Boolean(anchor)} startIcon={<CalendarDays size={16} />} onClick={event => setAnchor(event.currentTarget)}>
       <span>Date range</span><strong>{shortDate(value.from)} – {shortDate(value.to)}</strong>
     </Button>
-    <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+    <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)} marginThreshold={12}
+      anchorOrigin={{ vertical: 'bottom', horizontal: mobile ? 'center' : 'right' }}
+      transformOrigin={{ vertical: 'top', horizontal: mobile ? 'center' : 'right' }}>
       <section className="date-range-popover" role="dialog" aria-label="Choose date range">
         <header><div><span className="eyebrow">Analytics</span><h2>Time range</h2></div></header>
         <div className="date-range-fields">

@@ -3677,6 +3677,9 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .overview-page .table-panel.MuiPaper-root,
 .overview-page .capacity-panel.MuiPaper-root { padding: 20px; }
 .overview-page .overview-duration-skeleton.MuiSkeleton-root { transform: none; }
+.overview-page .overview-widgets,
+.overview-page .overview-chart-card.MuiPaper-root,
+.overview-page .overview-donut-layout { min-width: 0; max-width: 100%; }
 .overview-hero-skeleton { display: grid; align-content: center; gap: 8px; }
 .overview-metric-skeleton { display: grid; gap: 6px; }
 .overview-loading-chart.MuiPaper-root { display: grid; align-content: start; gap: 7px; }
@@ -3745,6 +3748,9 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 }
 @media (max-width: 760px) {
   .overview-page .hero { min-height: 0; padding: 18px; }
+  .overview-page .overview-widgets { grid-template-columns: minmax(0, 1fr); }
+  .overview-page .overview-donut-layout { min-height: 210px; }
+  .overview-page .overview-donut.MuiChartsSurface-root { width: 100%; max-width: 260px; }
   .overview-page .metric.MuiPaper-root { padding: 13px; border-right: 1px solid var(--cv-border); }
   .overview-page .metric.MuiPaper-root:first-child { padding-left: 13px; }
   .overview-page .metric.MuiPaper-root:last-child { border-right: 1px solid var(--cv-border); }
@@ -4041,7 +4047,7 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .date-range-trigger .MuiButton-startIcon { margin-right: 3px; color: var(--cv-violet); }
 .date-range-trigger > span { color: var(--cv-muted); font-size: 11px; font-weight: 500; }
 .date-range-trigger strong { font-size: 11px; font-weight: 600; }
-.date-range-popover { width: min(490px, calc(100vw - 24px)); display: grid; gap: 16px; padding: 18px; color: var(--cv-text); background: var(--cv-surface); }
+.date-range-popover { box-sizing: border-box; width: min(490px, calc(100vw - 24px)); display: grid; gap: 16px; padding: 18px; color: var(--cv-text); background: var(--cv-surface); }
 .date-range-popover header { display: flex; align-items: center; justify-content: space-between; }
 .date-range-popover header h2 { margin: 2px 0 0; font: 600 18px/1.25 "Space Grotesk", sans-serif; }
 .date-range-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -4098,11 +4104,15 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .date-range-trigger.MuiButton-root { gap: 2px; padding: 4px 6px; }
   .date-range-trigger > span { display: none; }
   .date-range-trigger strong { display: none; font-size: 10px; }
-  .date-range-popover { padding: 14px; }
+  .date-range-popover { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 14px; }
   .date-range-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .platform-admin-page-header { align-items: center; flex-direction: row; gap: 12px; }
   .platform-admin-page-actions { gap: 5px; }
   .platform-pricing-category-title { flex-direction: column; gap: 7px; }
+}
+@media (max-width: 380px) {
+  .date-range-fields { grid-template-columns: minmax(0, 1fr); }
+  .date-range-presets .MuiButton-root { min-width: 0; padding-inline: 7px; font-size: 10px; }
 }
 
 /* Billing and platform header interactions */
