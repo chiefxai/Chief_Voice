@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { broadcastQueryClient } from '@tanstack/query-broadcast-client-experimental';
 import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, LinearProgress,
   InputAdornment, Menu as MuiMenu, MenuItem, Paper, Skeleton, Stack, TablePagination, TextField, Tooltip, Typography,
@@ -1421,6 +1422,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
 
 export default function App() {
   const location = useLocation();
+  const queryClient = useQueryClient();
   const isDocumentationRoute = location.pathname === '/documentation' || location.pathname.startsWith('/documentation/');
   const auth = useQuery({ queryKey: ['auth-session'], queryFn: getAuthSession, retry: false, staleTime: 60_000,
     enabled: !isDocumentationRoute });
@@ -1428,6 +1430,14 @@ export default function App() {
   const featureFlags = useQuery({ queryKey: ['feature-flags'], queryFn: getFeatureFlags, retry: false,
     enabled: Boolean(session), staleTime: 0 });
   const workspace = session?.workspaces.find(item => item.id === customer);
+  useEffect(() => {
+    if (!session) return;
+    const scope = session.is_super_admin ? 'platform-admin' : customer;
+    return broadcastQueryClient({
+      queryClient,
+      broadcastChannel: `chiefvoice-query-v1:${session.user.id}:${scope}`,
+    });
+  }, [queryClient, session?.is_super_admin, session?.user.id]);
   useEffect(() => {
     if (session && !workspace && session.workspaces[0]) switchWorkspace(session.workspaces[0].id);
   }, [session, workspace]);
