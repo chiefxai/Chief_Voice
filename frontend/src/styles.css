@@ -4811,14 +4811,18 @@ body .MuiDialog-root .MuiDialogActions-root {
 
 .agent-editor-page-heading { margin-bottom: 20px; }
 .agent-editor-page-heading > .MuiTypography-body2 { display: none; }
+.agent-editor-page.MuiPaper-root { box-sizing: border-box; width: 100%; }
+.agent-editor-page-content { width: 100%; max-width: none; }
+.agent-editor-name-row { grid-template-columns: minmax(0, .4fr) minmax(0, .6fr); }
 .agent-wizard-stepper {
   display: grid;
-  width: min(100%, 560px);
+  width: 100%;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: start;
   gap: 0;
   margin-bottom: 19px;
 }
+html[data-theme="light"] .agent-editor-dialog .MuiDialog-paper { border: 0 !important; }
 .agent-wizard-step {
   position: relative;
   display: flex;
