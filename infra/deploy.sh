@@ -180,7 +180,8 @@ BOOTSTRAP_TARGETS=(
   -target=google_storage_bucket.cloud_build_source \
   -target=google_storage_bucket_iam_member.cloud_build_source_reader \
   -target=google_project_iam_member.cloud_build_log_writer \
-  -target=google_project_iam_member.cloud_build_image_writer
+  -target=google_project_iam_member.cloud_build_image_writer \
+  -target=google_project_iam_member.cloud_build_builder
 )
 if [[ -n "$TERRAFORM_DEPLOYER_EMAIL" ]]; then
   BOOTSTRAP_TARGETS+=(

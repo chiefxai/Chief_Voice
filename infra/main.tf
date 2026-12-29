@@ -192,6 +192,14 @@ resource "google_project_iam_member" "cloud_build_image_writer" {
   member  = "serviceAccount:${local.cloud_build_service_account}"
 }
 
+resource "google_project_iam_member" "cloud_build_builder" {
+  project = var.project_id
+  role    = "roles/cloudbuild.builds.builder"
+  member  = "serviceAccount:${local.cloud_build_service_account}"
+
+  depends_on = [google_project_service.required]
+}
+
 resource "google_project_iam_member" "terraform_deployer_secret_admin" {
   count   = var.terraform_deployer_email != "" ? 1 : 0
   project = var.project_id
@@ -1003,6 +1011,9 @@ resource "google_cloudfunctions2_function" "programmatic" {
   depends_on = [
     google_project_service.required,
     google_storage_bucket_iam_member.cloud_build_source_reader,
+    google_project_iam_member.cloud_build_log_writer,
+    google_project_iam_member.cloud_build_image_writer,
+    google_project_iam_member.cloud_build_builder,
     google_secret_manager_secret_iam_member.api_secrets,
     google_secret_manager_secret_version.database_url,
     google_secret_manager_secret_version.redis_url,
