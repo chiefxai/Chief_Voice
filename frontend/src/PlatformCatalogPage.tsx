@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, Cable, ChevronRight, KeyRound, Phone, Radio, Sparkles, X } from 'lucide-react';
-import { Alert, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, MenuItem, Paper, Switch, TextField, Typography } from '@mui/material';
+import { Alert, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, MenuItem, Paper, Skeleton, Switch, TextField, Typography } from '@mui/material';
 import { addPlatformModel, deletePlatformProviderCredentials, errorMessage, getPlatformCatalog,
   retirePlatformModel, saveLangChainCapabilities, savePlatformProviderCredentials,
   savePlatformModelLanguages, savePlatformTTSVoices, setPlatformModelDefault,
@@ -9,7 +9,6 @@ import { addPlatformModel, deletePlatformProviderCredentials, errorMessage, getP
   type PlatformAgentCapabilities, type PlatformCatalog, type PlatformCatalogAgent,
   type PlatformModelLanguage, type PlatformStage, type PlatformStageProvider,
   type PlatformTelephonyProvider, type PlatformTTSVoice } from './api';
-import { LoadingState } from './LoadingState';
 import { stageModelLabel } from './stageModelLabel';
 import { useToast } from './ToastProvider';
 
@@ -45,7 +44,16 @@ export default function PlatformCatalogPage({ category }: { category: PlatformCa
 
   return <div className="platform-admin-page platform-catalog-page">
     {query.isError && <Alert severity="error">Could not load the platform catalog. {errorMessage(query.error)}</Alert>}
-    {query.isPending ? <LoadingState label={`Loading ${category.toLowerCase()} catalog…`} variant="page" /> : <>
+    {query.isPending ? <div className="platform-catalog-grid platform-catalog-grid-skeleton" role="status" aria-label={`Loading ${category.toLowerCase()} catalog`}>
+      {Array.from({ length: category === 'Telephony' ? 2 : 3 }, (_, index) => <Paper key={index} className="platform-catalog-card platform-catalog-card-skeleton" elevation={0} aria-hidden="true">
+        <div className="platform-catalog-card-top"><Skeleton variant="rounded" width={30} height={30} /><Skeleton variant="rounded" width={72} height={21} /></div>
+        <Skeleton width={index % 2 === 0 ? 154 : 118} height={18} />
+        <Skeleton width={74} height={12} />
+        <div className="platform-catalog-skeleton-chips"><Skeleton variant="rounded" width={92} height={22} /><Skeleton variant="rounded" width={118} height={22} /></div>
+        <div className="platform-catalog-skeleton-footer"><Skeleton width={110} height={14} /><Skeleton width={15} height={15} /></div>
+      </Paper>)}
+      <div className="platform-catalog-note-skeleton" aria-hidden="true"><Skeleton variant="circular" width={15} height={15} /><Skeleton width={390} height={13} /></div>
+    </div> : <>
       <div className="platform-catalog-grid">
         {(entries || []).map(entry => category === 'Telephony'
           ? <TelephonyCard key={entry.id} provider={entry as PlatformTelephonyProvider}

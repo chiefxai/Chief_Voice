@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Paper, Switch, Typography } from '@mui/material';
+import { Alert, Paper, Skeleton, Switch, Typography } from '@mui/material';
 import { errorMessage, FeatureFlag, getFeatureFlags, saveFeatureFlags } from './api';
 import { useToast } from './ToastProvider';
-import { LoadingState } from './LoadingState';
 
 export default function FeatureFlagsPage() {
   const notify = useToast();
@@ -28,9 +27,15 @@ export default function FeatureFlagsPage() {
     <Paper className="feature-flags-panel" elevation={0}>
       <div className="feature-flags-panel-heading">
         <div><span className="eyebrow">Platform availability</span><Typography component="h2">Features</Typography></div>
-        <span>{query.data?.flags.filter(flag => flag.enabled).length ?? '—'} enabled</span>
+        <span>{query.isPending ? <Skeleton width={54} height={16} /> : `${query.data?.flags.filter(flag => flag.enabled).length ?? '—'} enabled`}</span>
       </div>
-      {query.isPending ? <LoadingState label="Loading feature flags…" variant="section" /> :
+      {query.isPending ? <div className="feature-flags-list-skeleton" role="status" aria-label="Loading feature flags">
+        {Array.from({ length: 11 }, (_, index) => <div className="feature-flag-row" key={index} aria-hidden="true">
+          <div><Skeleton width={`${index % 3 === 0 ? 136 : 102}px`} height={15} />
+            <Skeleton width={`${index % 2 === 0 ? 226 : 178}px`} height={12} /></div>
+          <Skeleton variant="rounded" width={38} height={22} />
+        </div>)}
+      </div> :
         <div className="feature-flags-list">{query.data?.flags.map(flag => <div className="feature-flag-row" key={flag.id}>
           <div><strong>{flag.label}</strong><small>{flag.description}</small></div>
           <Switch size="small" checked={flag.enabled} disabled={update.isPending}

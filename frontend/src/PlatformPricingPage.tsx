@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, IconButton, MenuItem, Paper, TablePagination, TextField, Typography } from '@mui/material';
+import { Alert, Button, IconButton, MenuItem, Paper, Skeleton, TablePagination, TextField, Typography } from '@mui/material';
 import { ArrowLeft, ChevronRight, RefreshCw, Save } from 'lucide-react';
 import { getPlatformPricing, PlatformPricingRate, savePlatformPricing, errorMessage } from './api';
 import { useToast } from './ToastProvider';
@@ -98,7 +98,7 @@ export default function PlatformPricingPage() {
   </div> : null;
 
   const headerActions = <div className="platform-admin-header-actions">
-        <TextField className="platform-pricing-currency" select size="small" label="Currency" value={currency}
+        <TextField className="platform-pricing-currency" select size="small" label="Currency" value={currency} disabled={pricing.isPending || pricing.isError}
           onChange={event => setCurrency(event.target.value)}>
           {currencies.map(code => <MenuItem value={code} key={code}>{code}</MenuItem>)}
         </TextField>
@@ -112,6 +112,18 @@ export default function PlatformPricingPage() {
     {breadcrumbTarget && headerBreadcrumb && createPortal(headerBreadcrumb, breadcrumbTarget)}
     <div className="platform-admin-page platform-pricing-page">
     {pricing.isError && <Alert severity="error">Could not load platform pricing. {errorMessage(pricing.error)}</Alert>}
+    {!selectedCategory && pricing.isPending && <>
+      <section className="platform-pricing-categories platform-pricing-categories-skeleton" role="status" aria-label="Loading pricing categories">
+        {Array.from({ length: 4 }, (_, index) => <div className="platform-pricing-category" key={index} aria-hidden="true">
+          <Skeleton variant="rounded" width={38} height={38} />
+          <span className="platform-pricing-category-copy"><Skeleton width={index % 2 ? 132 : 100} height={16} /><Skeleton width={174} height={12} /></span>
+          <Skeleton className="platform-pricing-skeleton-arrow" width={15} height={20} />
+        </div>)}
+      </section>
+      <Paper className="platform-pricing-panel platform-pricing-help-skeleton" elevation={0} aria-hidden="true">
+        <Skeleton width={188} height={20} /><Skeleton width="92%" height={14} /><Skeleton width="76%" height={14} />
+      </Paper>
+    </>}
     {!selectedCategory && !pricing.isPending && <section className="platform-pricing-categories" aria-label="Pricing categories">
       {(['telephony', 'stt', 'tts', 'llm'] as const).map(category => {
         const categoryRates = allRows.filter(rate => rate.category === category);
@@ -123,7 +135,7 @@ export default function PlatformPricingPage() {
         </button>;
       })}
     </section>}
-    {!selectedCategory && <Paper className="platform-pricing-panel" elevation={0}>
+    {!selectedCategory && !pricing.isPending && <Paper className="platform-pricing-panel" elevation={0}>
       <Typography component="h2">Customer pricing by model</Typography>
       <Typography variant="body2" color="text.secondary">
         Set a customer rate for each model and usage unit. STT is priced per audio minute, TTS per 1,000 characters,

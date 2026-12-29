@@ -2627,6 +2627,7 @@ html[data-theme="light"] .overview-donut-track { stroke: var(--cv-surface-soft);
 .feature-flag-row small { color: var(--cv-muted); font-size: 11px; line-height: 1.4; }
 .feature-flag-row .MuiSwitch-switchBase.Mui-checked { color: var(--cv-violet); }
 .feature-flag-row .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track { background: var(--cv-violet); opacity: .7; }
+.feature-flags-list-skeleton .MuiSkeleton-root { transform: none; }
 .feature-flags-note { padding: 12px 0 2px; border-top: 1px solid var(--cv-border); color: var(--cv-muted); font-size: 11px; line-height: 1.5; }
 .feature-flags-loading { padding: 22px 0; color: var(--cv-muted); font-size: 13px; }
 .features-disabled { display: grid; place-content: center; justify-items: center; gap: 10px; min-height: 50vh; color: var(--cv-muted); text-align: center; }
@@ -2767,6 +2768,11 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
 .platform-call-chart-day strong { color: var(--cv-text); font-size: 11px; font-weight: 550; }
 .platform-catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 340px)); align-content: start; gap: 14px; }
 .platform-catalog-card.MuiPaper-root { display: flex; min-width: 0; min-height: 190px; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; border: 1px solid var(--cv-border); border-radius: 14px; color: var(--cv-text); background: var(--cv-surface); }
+.platform-catalog-card-skeleton.MuiPaper-root { min-height: 190px; }
+.platform-catalog-skeleton-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.platform-catalog-skeleton-footer { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--cv-border); }
+.platform-catalog-note-skeleton { display: flex; grid-column: 1 / -1; align-items: center; gap: 8px; padding: 4px 2px; }
+.platform-catalog-note-skeleton .MuiSkeleton-root { transform: none; }
 .platform-catalog-card-top { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; }
 .platform-catalog-provider-icon { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid var(--cv-border); border-radius: 10px; color: var(--cv-violet); background: var(--cv-surface-raised); }
 .platform-catalog-card .MuiChip-root { max-width: 100%; color: var(--cv-muted); border-color: var(--cv-border); background: transparent; }
@@ -3760,7 +3766,8 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .platform-capacity-plan-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 11px; border-top: 1px solid var(--cv-border); }
 .platform-capacity-plan-footer > span { display: inline-flex; align-items: center; gap: 5px; color: var(--cv-muted); font-size: 11px; }
 .platform-capacity-plan-footer .MuiButton-root { white-space: nowrap; }
-.platform-capacity-plan-skeleton { display: grid; min-height: 150px; place-items: center; border: 1px solid var(--cv-border); border-radius: 15px; background: transparent; }
+.platform-capacity-plan-skeleton.MuiPaper-root { min-height: 150px; border: 1px solid var(--cv-border); }
+.platform-capacity-plan-skeleton .MuiSkeleton-root { transform: none; }
 .platform-call-capacity-workspaces.MuiPaper-root { display: grid; gap: 15px; margin-top: 22px; padding: 17px; }
 .platform-call-capacity-table { min-width: 900px; }
 .platform-call-capacity-table td { vertical-align: middle; }
@@ -3982,6 +3989,11 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .platform-pricing-categories { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .platform-pricing-category { display: flex; min-width: 0; min-height: 94px; align-items: center; gap: 13px; padding: 16px; border: 1px solid var(--cv-border); border-radius: 14px; color: var(--cv-text); background: transparent; text-align: left; cursor: pointer; transition: border-color .16s ease, transform .16s ease; }
 .platform-pricing-category:hover, .platform-pricing-category:focus-visible { border-color: var(--cv-violet); transform: translateY(-1px); outline: none; }
+.platform-pricing-categories-skeleton .platform-pricing-category { cursor: default; }
+.platform-pricing-categories-skeleton .platform-pricing-category:hover { border-color: var(--cv-border); transform: none; }
+.platform-pricing-categories-skeleton .MuiSkeleton-root { transform: none; }
+.platform-pricing-skeleton-arrow { margin-left: auto; }
+.platform-pricing-help-skeleton { display: grid; gap: 8px; }
 .platform-pricing-category-icon { display: grid; width: 38px; height: 38px; flex: 0 0 38px; place-items: center; border: 1px solid var(--cv-border); border-radius: 11px; color: var(--cv-violet); font-size: 11px; font-weight: 700; }
 .platform-pricing-category-copy { display: grid; min-width: 0; gap: 5px; }
 .platform-pricing-category-copy strong { font-size: 14px; font-weight: 600; }

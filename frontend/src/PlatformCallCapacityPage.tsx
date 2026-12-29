@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Skeleton,
   IconButton, MenuItem, Paper, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { Gauge, Layers3, Pencil, Plus, Trash2, Users } from 'lucide-react';
@@ -71,8 +71,8 @@ export default function PlatformCallCapacityPage() {
       <div className="platform-capacity-ceiling-icon"><Gauge size={19} /></div>
       <div className="platform-capacity-ceiling-copy"><strong>Service safeguards</strong>
         <span>Account plans apply within these platform-wide runtime limits.</span></div>
-      <div className="platform-capacity-ceiling-value"><strong>{ceilings?.platform_calls ?? '—'}</strong><span>Platform calls</span></div>
-      <div className="platform-capacity-ceiling-value"><strong>{ceilings?.runtime_calls ?? '—'}</strong><span>Runtime calls</span></div>
+      <div className="platform-capacity-ceiling-value"><strong>{capacity.isPending ? <Skeleton width={28} height={24} /> : ceilings?.platform_calls ?? '—'}</strong><span>Platform calls</span></div>
+      <div className="platform-capacity-ceiling-value"><strong>{capacity.isPending ? <Skeleton width={28} height={24} /> : ceilings?.runtime_calls ?? '—'}</strong><span>Runtime calls</span></div>
     </Paper>
     {exceedsCeiling && <Alert severity="info">Some plans exceed the current service safeguards. Those accounts can still be limited by the lower platform or runtime ceiling; raise service capacity before offering that concurrency.</Alert>}
 
@@ -80,9 +80,16 @@ export default function PlatformCallCapacityPage() {
       <div className="platform-capacity-section-heading"><div><span className="eyebrow">Reusable plans</span>
         <Typography component="h2">Concurrency tiers</Typography>
         <Typography variant="body2" color="text.secondary">Each account has one shared allowance across all its workspaces. New accounts receive the default plan.</Typography></div>
-        <Button variant="contained" startIcon={<Plus size={16} />} onClick={openNewPlan}>Create plan</Button></div>
+        <Button variant="contained" startIcon={<Plus size={16} />} onClick={openNewPlan} disabled={capacity.isPending}>Create plan</Button></div>
       {capacity.isPending ? <div className="platform-capacity-plan-grid">
-        {Array.from({ length: 3 }, (_, i) => <Paper key={i} className="platform-capacity-plan-skeleton" elevation={0}><LoadingState label="Loading plans…" variant="compact" /></Paper>)}
+        {Array.from({ length: 4 }, (_, i) => <Paper key={i} className="platform-capacity-plan platform-capacity-plan-skeleton" elevation={0} aria-hidden="true">
+          <div className="platform-capacity-plan-top"><Skeleton variant="rounded" width={38} height={38} />
+            <div className="platform-capacity-plan-name"><Skeleton width={96} height={17} /><Skeleton width={124} height={20} /></div>
+            <div className="platform-capacity-plan-actions"><Skeleton variant="circular" width={24} height={24} /><Skeleton variant="circular" width={24} height={24} /></div></div>
+          <div className="platform-capacity-plan-metrics"><div className="platform-capacity-plan-limit"><Skeleton width={36} height={28} /><Skeleton width={82} height={12} /></div>
+            <div className="platform-capacity-plan-limit"><Skeleton width={36} height={28} /><Skeleton width={112} height={12} /></div></div>
+          <div className="platform-capacity-plan-footer"><Skeleton width={80} height={15} /><Skeleton width={94} height={28} /></div>
+        </Paper>)}
       </div> : <div className="platform-capacity-plan-grid">
         {plans.map(plan => <Paper className={`platform-capacity-plan${plan.is_default ? ' is-default' : ''}`} elevation={0} key={plan.plan_id}>
           <div className="platform-capacity-plan-top"><span className="platform-capacity-plan-icon"><Layers3 size={18} /></span>
@@ -111,7 +118,7 @@ export default function PlatformCallCapacityPage() {
       <div className="platform-capacity-section-heading"><div><span className="eyebrow">Customer mapping</span>
         <Typography component="h2">Account assignments</Typography>
         <Typography variant="body2" color="text.secondary">Assign one shared plan to an account. Every workspace owned by that account uses the same limits.</Typography></div>
-        <Chip size="small" label={`${accounts.length} accounts`} /></div>
+        {capacity.isPending ? <Skeleton variant="rounded" width={84} height={24} /> : <Chip size="small" label={`${accounts.length} accounts`} />}</div>
       {capacity.isPending ? <TableLoadingSkeleton columns={4} rows={5} label="Loading account assignments" /> : accounts.length ?
         <ResizableTable id="platform-call-capacity" className="platform-call-capacity-table" minWidth={900} columns={[
           { id: 'account', label: 'Account · workspaces', width: 300, minWidth: 220 },
