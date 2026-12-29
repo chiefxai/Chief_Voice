@@ -1,6 +1,8 @@
 from pathlib import Path
+from io import BytesIO
 import tempfile
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from voice_platform.inbound_routing import (
@@ -132,6 +134,18 @@ class InboundRoutingTests(unittest.TestCase):
         self.assertEqual(adapter.detached, ["+14155550100"])
         self.assertIsNone(self.store.number_assignment("acct-a", "num-a"))
 
+    def test_release_detaches_when_vobiz_rejects_stale_previous_application(self):
+        adapter = FakeInboundRoutingAdapter("old-app")
+        self.service.assign("vobiz", adapter, "acct-a", "num-a", "+14155550100",
+                            "https://api.example/answer", "https://api.example/hangup", True)
+        adapter.restore_error = "vobiz_http_400"
+
+        self.service.release("vobiz", adapter, "acct-a", "num-a", "+14155550100")
+
+        self.assertIsNone(adapter.current)
+        self.assertEqual(adapter.detached, ["+14155550100"])
+        self.assertIsNone(self.store.number_assignment("acct-a", "num-a"))
+
     def test_vobiz_detach_uses_documented_delete_operation(self):
         captured = {}
 
@@ -160,6 +174,21 @@ class InboundRoutingTests(unittest.TestCase):
         self.assertEqual(captured["method"], "DELETE")
         self.assertTrue(captured["url"].endswith("/numbers/%2B14155550100/application"))
         self.assertIsNone(captured["body"])
+
+    def test_vobiz_http_error_logs_safe_operation_label(self):
+        class Opener:
+            def open(self, request, timeout):
+                raise HTTPError(request.full_url, 400, "Bad Request", {}, BytesIO(b"details"))
+
+        adapter = VobizInboundRouting("auth-id", "auth-token")
+        with patch("voice_platform.inbound_routing.build_opener", return_value=Opener()):
+            with self.assertLogs("voice.bridge", level="WARNING") as captured:
+                with self.assertRaises(InboundRoutingError) as error:
+                    adapter.detach_number("+14155550100")
+
+        self.assertEqual(error.exception.code, "vobiz_http_400")
+        self.assertIn("operation=detach_application", captured.output[0])
+        self.assertNotIn("+14155550100", captured.output[0])
 
 
 if __name__ == "__main__":

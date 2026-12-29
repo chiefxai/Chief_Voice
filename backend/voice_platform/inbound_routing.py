@@ -126,7 +126,7 @@ class VobizInboundRouting:
         self.auth_id, self.auth_token = auth_id, auth_token
         self.timeout_seconds = timeout_seconds
 
-    def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+    def _request(self, method: str, path: str, payload: dict | None = None, *, operation: str) -> dict:
         data = json.dumps(payload, separators=(",", ":")).encode() if payload is not None else None
         request = Request(
             f"{self.base_url}/Account/{quote(self.auth_id, safe='')}/{path}",
@@ -142,6 +142,10 @@ class VobizInboundRouting:
         except HTTPError as exc:
             status = exc.code
             exc.close()
+            # Keep the provider operation visible in logs without recording
+            # the phone number, credentials, or provider response body.
+            logger.warning("vobiz_api_request_failed operation=%s method=%s status=%s",
+                           operation, method, status)
             if status == 404:
                 raise InboundRoutingError("vobiz_number_or_application_not_found") from None
             raise InboundRoutingError(f"vobiz_http_{status}") from None
@@ -164,7 +168,7 @@ class VobizInboundRouting:
             "app_name": name[:100], "application_type": "XML",
             "answer_url": answer_url, "answer_method": "POST",
             "hangup_url": hangup_url, "hangup_method": "POST",
-        })
+        }, operation="create_application")
         application = response.get("application") if isinstance(response.get("application"), dict) else response
         application_id = application.get("app_id") or application.get("application_id")
         if not isinstance(application_id, (str, int)) or not str(application_id):
@@ -177,7 +181,8 @@ class VobizInboundRouting:
         offset = 0
         match = None
         for _ in range(100):
-            response = self._request("GET", f"numbers?limit=100&offset={offset}")
+            response = self._request("GET", f"numbers?limit=100&offset={offset}",
+                                     operation="list_numbers")
             items = response.get("items")
             if not isinstance(items, list):
                 raise InboundRoutingError("vobiz_invalid_number_inventory")
@@ -196,13 +201,14 @@ class VobizInboundRouting:
 
     def assign_number(self, number: str, application_id: str) -> None:
         self._request("POST", f"numbers/{quote(number, safe='')}/application",
-                      {"application_id": str(application_id)})
+                      {"application_id": str(application_id)}, operation="attach_application")
 
     def detach_number(self, number: str) -> None:
         # Vobiz's number API unlinks an application with DELETE on this
         # resource. The unlink_application flag belongs to its MCP wrapper,
         # not the underlying HTTP API.
-        self._request("DELETE", f"numbers/{quote(number, safe='')}/application")
+        self._request("DELETE", f"numbers/{quote(number, safe='')}/application",
+                      operation="detach_application")
 
     def restore_number(self, number: str, application_id: str | None) -> None:
         if application_id:
@@ -211,7 +217,8 @@ class VobizInboundRouting:
             self.detach_number(number)
 
     def delete_application(self, application_id: str) -> None:
-        self._request("DELETE", f"Application/{quote(application_id, safe='')}/")
+        self._request("DELETE", f"Application/{quote(application_id, safe='')}/",
+                      operation="delete_application")
 
 
 class InboundRoutingService:
@@ -255,11 +262,13 @@ class InboundRoutingService:
                 try:
                     adapter.restore_number(number, expected)
                 except InboundRoutingError as exc:
-                    if expected and exc.code == "vobiz_number_or_application_not_found":
+                    if expected and exc.code in {
+                        "vobiz_number_or_application_not_found", "vobiz_http_400",
+                    }:
                         # The prior application may have been removed in the
                         # Vobiz console since this assignment was recorded.
-                        # Do not leave ChiefVoice attached just because that
-                        # stale destination can no longer be restored.
+                        # Vobiz can report an unknown application as 400, so
+                        # clear our route instead of leaving it attached.
                         adapter.detach_number(number)
                         expected = None
                     elif not expected and exc.code == "vobiz_number_or_application_not_found":
