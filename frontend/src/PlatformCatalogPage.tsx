@@ -11,6 +11,7 @@ import { addPlatformModel, deletePlatformProviderCredentials, errorMessage, getP
   type PlatformTelephonyProvider, type PlatformTTSVoice } from './api';
 import { stageModelLabel } from './stageModelLabel';
 import { useToast } from './ToastProvider';
+import TruncatedCardTitle from './TruncatedCardTitle';
 
 export type PlatformCatalogCategory = 'Agents' | 'LLM' | 'STT' | 'TTS' | 'Telephony';
 
@@ -141,7 +142,7 @@ function StageCard({ provider, category, capabilitiesUpdating, providerDefaultUp
         <span className="platform-catalog-provider-icon">{category === 'Agents' ? <Sparkles size={18} /> : <Activity size={18} />}</span>
         <Chip size="small" label={provider.kind || category} />
       </div>
-      <div className="platform-provider-summary-title"><div><strong>{provider.label}</strong><small>{provider.id}</small></div><ChevronRight size={18} /></div>
+      <div className="platform-provider-summary-title"><div><TruncatedCardTitle>{provider.label}</TruncatedCardTitle><small>{provider.id}</small></div><ChevronRight size={18} /></div>
       <div className="platform-provider-summary-meta">
         {stage && <span>{provider.models.length} active {provider.models.length === 1 ? 'model' : 'models'}</span>}
         {stage && provider.default_provider && <Chip size="small" label="Default provider" />}
@@ -451,7 +452,7 @@ function TelephonyCard({ provider, disabled, onMakeDefault }: {
       aria-label={`Configure ${provider.label} telephony provider`}>
       <div className="platform-provider-summary-top"><span className="platform-catalog-provider-icon"><Phone size={18} /></span>
         <Chip size="small" label={provider.transports.join(', ') || 'Telephony'} /></div>
-      <div className="platform-provider-summary-title"><div><strong>{provider.label}</strong><small>{provider.id}</small></div><ChevronRight size={18} /></div>
+      <div className="platform-provider-summary-title"><div><TruncatedCardTitle>{provider.label}</TruncatedCardTitle><small>{provider.id}</small></div><ChevronRight size={18} /></div>
       <div className="platform-provider-summary-meta"><span>{capabilities.length} capabilities</span>
         {provider.default_provider && <Chip size="small" label="Default provider" />}</div>
       <span className="platform-provider-summary-action">Configure provider <ChevronRight size={15} /></span>

@@ -11,6 +11,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResourceGridSkeleton } from './ResourceGridSkeleton';
+import TruncatedCardTitle from './TruncatedCardTitle';
 
 type Draft = { name: string; transport: 'http' | 'sse'; url: string; token_env: string };
 const emptyDraft = (): Draft => ({ name: '', transport: 'http', url: '', token_env: '' });
@@ -49,7 +50,7 @@ export default function MCPServersPage({ createRequest, onCreateHandled }: {
       : query.data?.length ? <div className="resource-card-grid mcp-server-grid">{query.data.map(server => <Paper className="resource-card mcp-server-card" key={server.id} elevation={0}>
           <div className="mcp-server-heading">
             <span className="mcp-server-icon"><MCPMark size={25} /></span>
-            <div className="mcp-server-title"><h2>{server.name}</h2><span>Model Context Protocol server</span></div>
+            <div className="mcp-server-title"><h2><TruncatedCardTitle>{server.name}</TruncatedCardTitle></h2><span>Model Context Protocol server</span></div>
             <Chip size="small" label={server.transport === 'http' ? 'Streamable HTTP' : 'SSE'} />
           </div>
           <div className="mcp-server-endpoint"><span>Endpoint</span><strong title={server.url}>{server.url}</strong></div>

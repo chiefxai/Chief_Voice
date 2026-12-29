@@ -15,6 +15,7 @@ import { PromptVariableFields, promptVariableNames, usePromptVariableValues } fr
 import { stageModelLabel } from './stageModelLabel';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
+import TruncatedCardTitle from './TruncatedCardTitle';
 
 type AgentDraft = Omit<AgentProfile, 'id' | 'created_at' | 'updated_at' | 'core_engine' | 'post_call_webhook_url' | 'post_call_webhook_token_env' | 'post_call_mcp_servers'> & {
   post_call_webhook_url: string; post_call_webhook_token_env: string; post_call_mcp_servers: MCPServerProfile[];
@@ -602,6 +603,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     onError: error => notify(errorMessage(error), 'error') });
   const agents = query.data?.agents || [];
   const selectedAgent = agentId ? agents.find(agent => agent.id === agentId) || null : null;
+  const missingAgentNotice = useRef('');
   const activeTtsVoices: AgentTTSVoice[] = query.data?.tts_voices_by_model[form.tts_provider]?.[form.tts_model] || [];
   const activeTtsModelLanguages = query.data?.tts_languages_by_model[form.tts_provider]?.[form.tts_model] || [];
   const activeSttModelLanguages = query.data?.stt_languages_by_model[form.stt_provider]?.[form.stt_model] || [];
@@ -714,6 +716,14 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     if (pageMode === 'create') openEditor();
     else if (pageMode === 'edit' && selectedAgent) openEditor(selectedAgent);
   }, [pageMode, selectedAgent?.id]);
+  useEffect(() => {
+    if (!agentId || pageMode === 'create' || query.isPending || query.isError || selectedAgent) return;
+    const noticeKey = `${pageMode}:${agentId}`;
+    if (missingAgentNotice.current === noticeKey) return;
+    missingAgentNotice.current = noticeKey;
+    notify('This agent is unavailable in the current workspace.', 'warning');
+    navigate('/agents');
+  }, [agentId, navigate, notify, pageMode, query.isError, query.isPending, selectedAgent]);
   useEffect(() => {
     if (pageMode !== 'create' || editing !== null || !query.data) return;
     const initial = blankAgent();
@@ -839,7 +849,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     {query.isPending ? isEditorPage
       ? <LoadingState label="Preparing agent editor…" variant="page" />
       : <ResourceGridSkeleton className="agent-grid" label="Loading agents" />
-      : query.isError ? <div className="agent-query-unavailable">Agent data is unavailable. Check the notification and refresh.</div>
+      : query.isError ? null
         : isEditorPage ? null
         : agentId ? selectedAgent ? <Paper className="panel agent-detail-page" elevation={0}>
           <div className="agent-detail-page-heading">
@@ -923,9 +933,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
               <pre className="json-view">{JSON.stringify(selectedAgent.output_schema, null, 2)}</pre>
             </>}
           </section>
-        </Paper> : <Alert severity="warning" action={<Button onClick={() => navigate('/agents')}>Back to agents</Button>}>
-          This agent is unavailable in the current workspace.
-        </Alert>
+        </Paper> : null
         : agents.length ? <div className="resource-card-grid agent-grid">{agents.map(agent => <Paper key={agent.id} component="div"
           role="group" tabIndex={0} className="resource-card agent-card" elevation={0}
           onClick={() => navigate(`/agents/${encodeURIComponent(agent.id)}`)}
@@ -937,7 +945,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
           }}
           aria-label={`${agent.name} agent card. Press Enter to open configuration. Voice ${displayVoiceName(agent)}.`}>
           <div className="agent-card-head"><span className="setting-icon"><AudioLines size={19} /></span><div className="setting-main">
-            <strong>{agent.name}</strong><small>Voice agent</small></div>
+            <TruncatedCardTitle>{agent.name}</TruncatedCardTitle><small>Voice agent</small></div>
             {canWrite && <IconButton className="agent-card-test" size="small" aria-label={`Test ${agent.name}`}
               title="Test agent" onClick={event => { event.stopPropagation(); setActiveStudio(agent); }}><Play size={16} /></IconButton>}
             <Chip className={`agent-post-call-chip ${agent.post_call_enabled ? 'is-enabled' : ''}`} size="small"
@@ -986,10 +994,6 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       </Alert>}
     {canWrite && isEditorPage && pageMode === 'edit' && selectedAgent && editing === false &&
       <LoadingState label="Preparing agent editor…" variant="page" />}
-    {canWrite && isEditorPage && pageMode === 'edit' && !selectedAgent && !query.isPending && !query.isError &&
-      <Alert severity="warning" action={<Button onClick={() => navigate('/agents')}>Back to agents</Button>}>
-        This agent is unavailable in the current workspace.
-      </Alert>}
     {canWrite && isEditorPage && !query.isPending && !query.isError &&
       (pageMode === 'create' || (selectedAgent && editing !== false)) && <Dialog open fullWidth maxWidth="xl"
         className="form-overlay-dialog agent-editor-dialog" onClose={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>

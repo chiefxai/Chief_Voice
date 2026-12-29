@@ -7,6 +7,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResourceGridSkeleton } from './ResourceGridSkeleton';
+import TruncatedCardTitle from './TruncatedCardTitle';
 import { useNavigate } from 'react-router-dom';
 
 export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list' | 'create' }) {
@@ -134,7 +135,7 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
       {profiles.map(profile => <Paper className="resource-card provider-card websocket-card" key={profile.id} elevation={0}>
         <div className="provider-card-heading"><span className="setting-icon"><Wifi size={20} /></span>
           <span className="websocket-status"><i /> Configured</span></div>
-        <div className="provider-card-name"><strong>{profile.label}</strong><span>{providerName(profile)}</span></div>
+        <div className="provider-card-name"><TruncatedCardTitle>{profile.label}</TruncatedCardTitle><span>{providerName(profile)}</span></div>
         <div className="provider-card-facts">
           <div><small>Connection type</small><strong>Direct WebSocket</strong></div>
           <div><small>Client support</small><strong>Web and mobile</strong></div>
