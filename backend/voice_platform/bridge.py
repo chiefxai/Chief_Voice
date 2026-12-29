@@ -130,6 +130,9 @@ class Bridge:
         self.writer_lock = asyncio.Lock()
         self.clock = asyncio.get_running_loop().time
         self.started_at = self.clock()
+        self.first_caller_frame_at: float | None = None
+        self.max_inbound_queue_depth = 0
+        self.max_caller_forward_ms = 0.0
 
     def event(self, name: str, **fields: object) -> None:
         self.event_no += 1
@@ -210,6 +213,8 @@ class Bridge:
                 interruptions=self.interruptions,
                 pending_checkpoints=len(self.checkpoints),
                 duplicate_runtime_events=getattr(self.runtime, "duplicate_audio_events", 0),
+                queue_depth=self.max_inbound_queue_depth,
+                duration_ms=round(self.max_caller_forward_ms),
             )
         return reason
 
@@ -217,6 +222,13 @@ class Bridge:
         while True:
             event = await self.media.receive()
             if isinstance(event, CallerAudio):
+                if self.first_caller_frame_at is None:
+                    self.first_caller_frame_at = self.clock()
+                    elapsed_ms = max(0, round((self.first_caller_frame_at - self.started_at) * 1000))
+                    self.event("first_caller_frame_received", elapsed_ms=elapsed_ms)
+                    observe("voice.media.first_frame.duration", elapsed_ms, attributes={
+                        "voice.channel": self.channel, "voice.audio.direction": "caller_to_agent",
+                    })
                 if self.capture is not None:
                     self.capture("caller", event.pcm)
                 incoming_ms = max(1, round(len(event.pcm) / BYTES_PER_MS))
@@ -242,6 +254,7 @@ class Bridge:
                 self.input_bytes += len(event.pcm)
                 self.max_input_bytes = max(self.max_input_bytes, self.input_bytes)
                 self.inbound.put_nowait((event.pcm, self.clock()))
+                self.max_inbound_queue_depth = max(self.max_inbound_queue_depth, self.inbound.qsize())
             elif isinstance(event, PlaybackMark):
                 started = self.checkpoints.pop(event.name, None)
                 if started is not None:
@@ -271,8 +284,14 @@ class Bridge:
             if audio_age_ms > self.input_limit / BYTES_PER_MS:
                 self._log_dropped_input(len(pcm), 1, reason="stale_frame", audio_age_ms=audio_age_ms)
                 continue
+            forward_started = self.clock()
             async with asyncio.timeout(1):
                 await self.runtime.send_audio(pcm)
+            forward_ms = max(0, (self.clock() - forward_started) * 1000)
+            self.max_caller_forward_ms = max(self.max_caller_forward_ms, forward_ms)
+            observe("voice.bridge.caller_forward.duration", forward_ms, attributes={
+                "voice.channel": self.channel, "voice.provider": self.provider,
+            })
             self.input_frames += 1
             if self.input_frames == 1:
                 self.event("first_caller_audio_forwarded")

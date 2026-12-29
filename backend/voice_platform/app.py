@@ -603,7 +603,15 @@ class DeploymentRoleMiddleware:
             await send({"type": "websocket.close", "code": 1008})
             return
         if self.role == "media":
-            if scope_type == "http" and path not in {"/health", "/readyz"}:
+            inbound_callback = (
+                path in {ANSWER_PATH, HANGUP_PATH, RECORDING_PATH}
+                or re.fullmatch(r"/vobiz/accounts/[^/]+/(answer|hangup|recording-ready)", path)
+            )
+            allowed_http = (
+                path in {"/health", "/readyz"}
+                or (scope.get("method") == "POST" and inbound_callback)
+            )
+            if scope_type == "http" and not allowed_http:
                 body = b"Not found"
                 await send({"type": "http.response.start", "status": 404,
                             "headers": [(b"content-type", b"text/plain; charset=utf-8"),
@@ -4700,6 +4708,8 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                     with span("voice.recording.finalize", {"voice.session.id": sid, "voice.recording.mode": "platform"}):
                         recording_started = time.monotonic()
                         duration_ms, failure = await recorder.finish() if recorder else (None, "media_unavailable")
+                        if failure:
+                            log_event("recording_capture_failed", session_id=sid, failure=failure)
                         storage_key = None
                         if failure is None and state.recording_storage is not None:
                             path = recording_path(settings.recording_directory, sid)

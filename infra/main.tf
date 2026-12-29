@@ -49,6 +49,10 @@ locals {
       var.environment == "prod" ? 40 : var.cloud_run_concurrency
     )
   }
+  cloud_run_min_instances_by_service = {
+    api   = var.cloud_run_api_min_instances != null ? var.cloud_run_api_min_instances : (var.environment == "prod" ? 1 : 0)
+    media = var.cloud_run_media_min_instances != null ? var.cloud_run_media_min_instances : (var.environment == "prod" ? 1 : 0)
+  }
   programmatic_function_environment = merge({
     VOICE_PUBLIC_ORIGIN                   = local.public_api_origin
     VOICE_MEDIA_ORIGIN                    = local.media_origin
@@ -91,6 +95,9 @@ locals {
     stt = var.environment == "prod" ? 3 : 1
   }
   speech_max_instances = var.environment == "prod" ? 10 : 1
+  speech_min_instances = var.cloud_run_speech_min_instances != null ? var.cloud_run_speech_min_instances : (
+    var.environment == "prod" ? 1 : 0
+  )
   speech_stt_memory    = var.environment == "prod" ? "3584Mi" : "2Gi"
 }
 
@@ -703,6 +710,7 @@ resource "google_cloud_run_v2_service" "services" {
     timeout                          = "3600s"
     max_instance_request_concurrency = local.cloud_run_concurrency_by_service[each.key]
     scaling {
+      min_instance_count = local.cloud_run_min_instances_by_service[each.key]
       max_instance_count = var.cloud_run_max_instances
     }
 
@@ -1042,6 +1050,7 @@ resource "google_cloud_run_v2_service" "speech" {
     timeout                          = "120s"
     max_instance_request_concurrency = local.speech_concurrency_by_service[each.key]
     scaling {
+      min_instance_count = local.speech_min_instances
       max_instance_count = local.speech_max_instances
     }
     containers {
@@ -1148,6 +1157,7 @@ resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
 locals {
   api_gateway_openapi = templatefile("${path.module}/api-gateway.yaml.tftpl", {
     backend_url             = google_cloud_run_v2_service.services["api"].uri
+    media_backend_url       = google_cloud_run_v2_service.services["media"].uri
     programmatic_backend_url = google_cloudfunctions2_function.programmatic.service_config[0].uri
   })
   api_gateway_config_id = "${local.name_prefix}-api-${substr(sha256(local.api_gateway_openapi), 0, 12)}"

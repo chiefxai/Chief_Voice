@@ -167,6 +167,39 @@ variable "cloud_run_api_concurrency" {
   }
 }
 
+variable "cloud_run_api_min_instances" {
+  description = "Optional minimum instances for the API Cloud Run service. Production defaults to one warm instance; non-production defaults to zero."
+  type        = number
+  default     = null
+  nullable    = true
+  validation {
+    condition     = var.cloud_run_api_min_instances == null ? true : try(floor(var.cloud_run_api_min_instances) == var.cloud_run_api_min_instances && var.cloud_run_api_min_instances >= 0 && var.cloud_run_api_min_instances <= 100, false)
+    error_message = "cloud_run_api_min_instances must be an integer from 0 to 100 when set."
+  }
+}
+
+variable "cloud_run_media_min_instances" {
+  description = "Optional minimum instances for the media Cloud Run service. Production defaults to one warm instance; non-production defaults to zero."
+  type        = number
+  default     = null
+  nullable    = true
+  validation {
+    condition     = var.cloud_run_media_min_instances == null ? true : try(floor(var.cloud_run_media_min_instances) == var.cloud_run_media_min_instances && var.cloud_run_media_min_instances >= 0 && var.cloud_run_media_min_instances <= 100, false)
+    error_message = "cloud_run_media_min_instances must be an integer from 0 to 100 when set."
+  }
+}
+
+variable "cloud_run_speech_min_instances" {
+  description = "Optional minimum instances for each managed STT and TTS Cloud Run service. Production defaults to one warm instance per service; non-production defaults to zero."
+  type        = number
+  default     = null
+  nullable    = true
+  validation {
+    condition     = var.cloud_run_speech_min_instances == null ? true : try(floor(var.cloud_run_speech_min_instances) == var.cloud_run_speech_min_instances && var.cloud_run_speech_min_instances >= 0 && var.cloud_run_speech_min_instances <= 100, false)
+    error_message = "cloud_run_speech_min_instances must be an integer from 0 to 100 when set."
+  }
+}
+
 variable "cloud_run_media_concurrency" {
   description = "Optional concurrency override for the media Cloud Run service. Production defaults to 40; non-production environments use cloud_run_concurrency."
   type        = number

@@ -107,9 +107,9 @@ paths:
           description: Carrier callback acknowledged.
   /vobiz/accounts/{account_ref}/answer:
     post:
-      operationId: programmaticInboundAnswerCallback
+      operationId: mediaInboundAnswerCallback
       x-google-backend:
-        address: "${backend_url}"
+        address: "${media_backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       parameters:
@@ -122,9 +122,9 @@ paths:
           description: Inbound call answer instructions.
   /vobiz/accounts/{account_ref}/hangup:
     post:
-      operationId: programmaticInboundHangupCallback
+      operationId: mediaInboundHangupCallback
       x-google-backend:
-        address: "${backend_url}"
+        address: "${media_backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       parameters:
@@ -137,9 +137,9 @@ paths:
           description: Inbound call hangup callback acknowledged.
   /vobiz/accounts/{account_ref}/recording-ready:
     post:
-      operationId: programmaticInboundRecordingCallback
+      operationId: mediaInboundRecordingCallback
       x-google-backend:
-        address: "${backend_url}"
+        address: "${media_backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       parameters:
@@ -152,9 +152,9 @@ paths:
           description: Provider recording callback acknowledged.
   /vobiz/answer:
     post:
-      operationId: programmaticLegacyInboundAnswerCallback
+      operationId: mediaLegacyInboundAnswerCallback
       x-google-backend:
-        address: "${backend_url}"
+        address: "${media_backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       responses:
@@ -162,9 +162,9 @@ paths:
           description: Legacy inbound call answer instructions.
   /vobiz/hangup:
     post:
-      operationId: programmaticLegacyInboundHangupCallback
+      operationId: mediaLegacyInboundHangupCallback
       x-google-backend:
-        address: "${backend_url}"
+        address: "${media_backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       responses:
@@ -172,9 +172,9 @@ paths:
           description: Legacy inbound call hangup callback acknowledged.
   /vobiz/recording-ready:
     post:
-      operationId: programmaticLegacyInboundRecordingCallback
+      operationId: mediaLegacyInboundRecordingCallback
       x-google-backend:
-        address: "${backend_url}"
+        address: "${media_backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       responses:

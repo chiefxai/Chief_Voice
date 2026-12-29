@@ -50,6 +50,7 @@ _PRE_ROLL_FRAMES = 10
 _MAX_UTTERANCE_FRAMES = 750
 _AUDIO_FRAME_BYTES = 960
 _TTS_FRAME_BYTES = 960
+_MANAGED_STARTUP_RETRY_DELAYS = (0.25, 0.5)
 _MAX_HISTORY_MESSAGES = 20
 _VAD_RMS_THRESHOLD = 420
 # Require 100 ms of sustained energy before treating input as speech. The
@@ -360,6 +361,7 @@ class ManagedRealtimeRuntime:
         self.response_task = asyncio.create_task(self._respond(
             "Start with the opening greeting requested by the system instructions. Do not mention this instruction.",
             add_to_history=False,
+            retry_managed_speech=True,
         ))
         try:
             await asyncio.gather(stt_warmup, self.startup_ready)
@@ -377,7 +379,7 @@ class ManagedRealtimeRuntime:
         silence = bytes(24_000)  # 500 ms of mono PCM16 at 24 kHz.
         if self.stt_adapter is None:
             raise ProtocolError("runtime_stt_adapter_unavailable")
-        result = await self._run_stage(
+        result = await self._run_managed_startup_stage(
             f"{self.stt_provider}.ready_check", self.stt_provider, model,
             lambda: self.stt_adapter.transcribe(
                 pcm=silence, model=model, service_url=self.stt_url, credentials=self.stt_credentials,
@@ -703,7 +705,8 @@ class ManagedRealtimeRuntime:
     async def _respond(self, initial_instruction: str | None = None, *,
                        add_to_history: bool = True,
                        end_call_after_response: bool = False,
-                       draft: ReplyDraft | None = None) -> None:
+                       draft: ReplyDraft | None = None,
+                       retry_managed_speech: bool = False) -> None:
         generation = self.response_generation
         response_id = str(uuid.uuid4())
         llm_provider = str(self.profile.get("llm_provider") or "gcp").lower()
@@ -782,9 +785,13 @@ class ManagedRealtimeRuntime:
             )
 
             async def synthesize_candidate(candidate: str) -> bytes:
+                operation = lambda: self._synthesize(candidate)
+                if retry_managed_speech:
+                    return await self._run_managed_startup_stage(
+                        f"{tts_provider}.synthesize", tts_provider, tts_model, operation,
+                    )
                 return await self._run_stage(
-                    f"{tts_provider}.synthesize", tts_provider, tts_model,
-                    lambda: self._synthesize(candidate),
+                    f"{tts_provider}.synthesize", tts_provider, tts_model, operation,
                 )
 
             def report_tts_recovery() -> None:
@@ -967,6 +974,30 @@ class ManagedRealtimeRuntime:
             self._emit_event("runtime_stage_completed", stage=stage, provider=provider, model=model,
                              duration_ms=max(0, round((time.perf_counter() - started) * 1000)),
                              outcome=outcome, **extra)
+
+    async def _run_managed_startup_stage(self, stage: str, provider: str, model: str,
+                                         operation: Callable[[], object], **start_fields: object):
+        """Retry only our managed speech services during initial readiness."""
+        if provider not in {"sherpa", "chiefvoice"}:
+            return await self._run_stage(stage, provider, model, operation, **start_fields)
+        retry_delays = _MANAGED_STARTUP_RETRY_DELAYS
+        attempts = len(retry_delays) + 1
+        for attempt in range(1, attempts + 1):
+            try:
+                return await self._run_stage(stage, provider, model, operation,
+                                             attempt=attempt, **start_fields)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                exhausted = attempt == attempts
+                self._emit_event(
+                    "runtime_stage_retry_exhausted" if exhausted else "runtime_stage_retry",
+                    stage=stage, provider=provider, model=model, attempt=attempt,
+                    error_type=type(exc).__name__, outcome="exhausted" if exhausted else "retrying",
+                )
+                if exhausted:
+                    raise
+                await asyncio.sleep(retry_delays[attempt - 1])
 
     def _emit(self, event: object) -> None:
         try:
