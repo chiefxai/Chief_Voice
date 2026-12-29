@@ -3657,9 +3657,9 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .settings-plan-loading-skeleton > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .settings-skeleton-block { width: 100%; }
 .overview-page .overview-donut-card.MuiPaper-root { display: grid; align-content: start; }
-.overview-donut-layout { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 190px; place-items: center; }
+.overview-donut-layout { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 235px; place-items: center; }
 .overview-mui-chart { width: 100%; min-width: 0; }
-.overview-donut.MuiChartsSurface-root { max-width: 220px; }
+.overview-donut.MuiChartsSurface-root { max-width: 280px; }
 .overview-donut-center { position: absolute; top: 50%; left: 50%; display: grid; justify-items: center; gap: 0; transform: translate(-50%, -50%); pointer-events: none; }
 .overview-donut-center strong { color: var(--cv-text); font: 650 20px/1.05 "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
 .overview-donut-center span { color: var(--cv-muted); font-size: 10px; }
@@ -3671,7 +3671,8 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .overview-line-chart.MuiChartsSurface-root,
 .overview-scatter-chart.MuiChartsSurface-root { min-height: 0; }
 .overview-outcome-card.MuiPaper-root { align-self: start; }
-.overview-outcome-chart.MuiChartsSurface-root { height: 150px; }
+.overview-outcome-chart.MuiChartsSurface-root { height: 190px; }
+.overview-duration-chart.MuiChartsSurface-root { display: block; width: 100%; height: 96px; min-width: 0; }
 .overview-stacked-legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 2px; }
 .overview-legend-row { cursor: help; }
 .overview-chart-empty { display: grid; min-height: 160px; place-items: center; color: var(--cv-muted); font-size: 12px; }

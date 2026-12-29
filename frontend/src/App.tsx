@@ -35,6 +35,7 @@ import PlatformCallCapacityPage from './PlatformCallCapacityPage';
 import FeatureFlagsPage from './FeatureFlagsPage';
 const PlatformAnalyticsPage = lazy(() => import('./PlatformAnalyticsPage'));
 const OverviewCharts = lazy(() => import('./OverviewCharts'));
+const OverviewDurationChart = lazy(() => import('./OverviewCharts').then(module => ({ default: module.OverviewDurationChart })));
 import type { OverviewSegment } from './OverviewCharts';
 import PlatformCatalogPage, { type PlatformCatalogCategory } from './PlatformCatalogPage';
 import DocumentationPage from './DocumentationPage';
@@ -390,25 +391,6 @@ function CopilotDrawer({ open, page, onClose, onNavigate }: {
     </section>}
   </>;
 }
-function DurationChart({ calls, loading = false }: { calls: Call[]; loading?: boolean }) {
-  const samples = calls.filter(c => c.duration_seconds != null).slice(0, 12).reverse();
-  const max = Math.max(1, ...samples.map(c => c.duration_seconds || 0));
-  return <div className="duration-chart">
-    <div className="chart-heading"><span>Recent call duration</span>{loading ? <Skeleton width={56} /> : <span>{samples.length ? 'Max ' + max + 's' : 'No samples'}</span>}</div>
-    {loading ? <Skeleton className="overview-duration-skeleton" variant="rounded" height={96} /> : <div className="chart-plot" role="img" aria-label={samples.length
-      ? 'Recent call durations in seconds, oldest to latest: ' + samples.map(c => c.duration_seconds).join(', ')
-      : 'No completed calls to display'}>
-      <div className="chart-grid" aria-hidden="true"><i /><i /><i /></div>
-      {samples.length ? <div className="chart-bars" aria-hidden="true">{samples.map(c =>
-        <Tooltip key={c.session_id} title={`${c.provider || c.channel} · ${duration(c.duration_seconds)} · ${c.answered_observed_at ? new Date(c.answered_observed_at).toLocaleString() : 'Start time unavailable'}`} arrow>
-          <span tabIndex={0} aria-label={`${c.provider || c.channel} call, ${duration(c.duration_seconds)}`}
-            style={{ height: Math.max(3, (c.duration_seconds || 0) / max * 100) + '%' }} />
-        </Tooltip>)}</div>
-        : <span className="chart-empty">No completed calls to display</span>}
-    </div>}
-    {!loading && samples.length > 0 && <div className="chart-axis"><span>Oldest</span><span>Latest</span></div>}
-  </div>;
-}
 function Status({ value }: { value: string | null | undefined }) {
   const label = value || 'unknown';
   const tone = ['active', 'completed', 'ready', 'ended', 'answered'].includes(label) ? 'good'
@@ -671,7 +653,9 @@ function Overview({ calls, routes, connected, recording, runtimeEnabled, navigat
       <div className="hero-actions"><Button variant="contained" onClick={() => navigate('Voice studio')} startIcon={<Mic size={17} />}>Open voice studio</Button>
         <Button className="hero-secondary" onClick={() => navigate('Call history')}>Call history <ChevronRight size={16} /></Button></div>
       </>}
-    </div><DurationChart calls={calls} loading={loading} /></section>
+    </div><Suspense fallback={<div className="duration-chart"><div className="chart-heading">Recent call duration</div><Skeleton className="overview-duration-skeleton" variant="rounded" height={96} /></div>}>
+      <OverviewDurationChart calls={calls} loading={loading} />
+    </Suspense></section>
     <section className="metrics">{metrics.map(({ label, value, note }) =>
       <Paper className="metric" key={label} elevation={0}>{loading ? <div className="overview-metric-skeleton"><Skeleton width="58%" /><Skeleton variant="text" width="72%" height={42} /><Skeleton width="45%" /></div> : <>
         <div className="metric-top">{label}</div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></>}</Paper>)}</section>
