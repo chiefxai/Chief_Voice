@@ -105,6 +105,18 @@ class OutboundService:
             )
             if previous is not None:
                 return previous
+            agent = await asyncio.to_thread(self.state.agents.get, request.customer_id, request.agent_id)
+            try:
+                await ensure_call_credit(
+                    self.state, request.customer_id, agent,
+                    telephony_provider=(binding.account.capacity.provider
+                                        if binding.account.owner_customer_id is None else None),
+                    telephony_direction="outbound",
+                )
+            except InsufficientCallBalance as exc:
+                log_event("call_credit_admission_rejected", channel="telephony", direction="outbound",
+                          reason="insufficient_credits", currency=exc.currency)
+                raise
             if request.scheduled_at and request.scheduled_at <= datetime.now(timezone.utc):
                 raise ValueError("Scheduled time must be in the future")
             if request.mode == "immediate":

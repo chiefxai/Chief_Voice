@@ -76,17 +76,19 @@ def estimated_customer_call_minute(pricing: dict, agent: dict | None, *,
 async def ensure_call_credit(state, workspace_id: str, agent: dict | None, *,
                              telephony_provider: str | None = None,
                              telephony_direction: str | None = None) -> None:
-    """Require twice the configured one-minute customer price before admission."""
+    """Require a positive account balance, plus two minutes of priced call usage.
+
+    Calls with only post-call token/character pricing cannot be estimated up
+    front, but an empty or negative account must never be admitted on that
+    basis. The smallest supported ledger amount is the fallback threshold.
+    """
     pricing = await asyncio.to_thread(state.platform_pricing.get)
     minute_price = estimated_customer_call_minute(
         pricing, agent, telephony_provider=telephony_provider,
         telephony_direction=telephony_direction,
     )
-    if minute_price <= 0:
-        return
-
     currency = str(pricing.get("currency") or "USD").upper()
-    required_balance = minute_price * 2
+    required_balance = max(Decimal("0.00000001"), minute_price * 2)
     account_id = await asyncio.to_thread(
         state.workspace_access.credit_account_for_workspace, workspace_id,
     )

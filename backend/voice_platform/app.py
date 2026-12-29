@@ -1711,9 +1711,11 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
         try:
             await ensure_call_credit(state, customer_id, profile)
         except InsufficientCallBalance as exc:
+            log_event("call_credit_admission_rejected", channel=body.channel, direction="direct",
+                      reason="insufficient_credits", currency=exc.currency)
             raise HTTPException(
                 402,
-                {"reason": "insufficient_credits", "message": "Add credits before starting a paid call",
+                {"reason": "insufficient_credits", "message": "Add credits before starting a call",
                  "balance": str(exc.balance), "required_balance": str(exc.required_balance),
                  "currency": exc.currency},
             ) from exc
@@ -2645,6 +2647,12 @@ async def create_outbound(customer_id: str, body: OutboundBody, request: Request
         raise HTTPException(409, "Idempotency key already used for different request") from exc
     except OutboundRateLimited as exc:
         raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
+    except InsufficientCallBalance as exc:
+        raise HTTPException(402, {
+            "reason": "insufficient_credits", "message": "Add credits before starting a call",
+            "balance": str(exc.balance), "required_balance": str(exc.required_balance),
+            "currency": exc.currency,
+        }) from exc
     except LookupError as exc:
         raise HTTPException(404, "Customer number unavailable") from exc
     except ValueError as exc:
@@ -2714,6 +2722,12 @@ async def create_programmatic_outbound(
         raise HTTPException(409, "Idempotency key already used for a different request") from exc
     except OutboundRateLimited as exc:
         raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
+    except InsufficientCallBalance as exc:
+        raise HTTPException(402, {
+            "reason": "insufficient_credits", "message": "Add credits before starting a call",
+            "balance": str(exc.balance), "required_balance": str(exc.required_balance),
+            "currency": exc.currency,
+        }) from exc
     except LookupError as exc:
         raise HTTPException(404, "Workspace phone number unavailable") from exc
     except ValueError as exc:
