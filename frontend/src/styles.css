@@ -2735,6 +2735,18 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.truncated-card-description {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  margin-top: 7px;
+  color: var(--cv-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .agent-card-head .setting-main .truncated-card-title { color: #f4f0ff; font: 600 18px/1.25 "Space Grotesk", sans-serif; }
 .provider-card-name .truncated-card-title { color: #f2effb; font: 600 19px/1.25 "Space Grotesk", sans-serif; }
 .knowledge-card-main .truncated-card-title { font: inherit; }

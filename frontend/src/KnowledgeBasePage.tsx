@@ -11,6 +11,7 @@ import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResourceGridSkeleton } from './ResourceGridSkeleton';
 import TruncatedCardTitle from './TruncatedCardTitle';
+import TruncatedCardDescription from './TruncatedCardDescription';
 
 function encodeFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -84,7 +85,8 @@ export default function KnowledgeBasePage({ createRequest, onCreateHandled }: {
       : query.data?.length ? <div className="resource-card-grid knowledge-grid">{query.data.map(base => <Paper key={base.id} className="resource-card knowledge-card" elevation={0}>
         <div className="knowledge-card-heading">
           <span className="knowledge-card-icon"><BookOpen size={20} /></span>
-          <div className="knowledge-card-main"><h2><TruncatedCardTitle>{base.name}</TruncatedCardTitle></h2><p>{base.description || 'Add a description to help your team understand this collection.'}</p></div>
+          <div className="knowledge-card-main"><h2><TruncatedCardTitle>{base.name}</TruncatedCardTitle></h2>
+            <TruncatedCardDescription>{base.description || 'Add a description to help your team understand this collection.'}</TruncatedCardDescription></div>
           <div className="knowledge-card-tools">
             <IconButton aria-label={`Edit ${base.name}`} title="Edit" disabled={!canWrite} onClick={() => openCreate(base)}><span className="knowledge-edit-mark">✎</span></IconButton>
             <IconButton aria-label={`Delete ${base.name}`} title="Delete" color="error" disabled={!canWrite || remove.isPending}
