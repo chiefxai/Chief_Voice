@@ -3657,7 +3657,7 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .settings-plan-loading-skeleton > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .settings-skeleton-block { width: 100%; }
 .overview-page .overview-donut-card.MuiPaper-root { display: grid; align-content: start; }
-.overview-donut-layout { position: relative; display: grid; min-height: 190px; place-items: center; }
+.overview-donut-layout { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 190px; place-items: center; }
 .overview-mui-chart { width: 100%; min-width: 0; }
 .overview-donut.MuiChartsSurface-root { max-width: 220px; }
 .overview-donut-center { position: absolute; top: 50%; left: 50%; display: grid; justify-items: center; gap: 0; transform: translate(-50%, -50%); pointer-events: none; }
