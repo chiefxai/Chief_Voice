@@ -65,13 +65,13 @@ variable "service_name" {
 }
 
 variable "programmatic_service_name" {
-  description = "Optional isolated Cloud Run service used only by the experimental programmatic outbound-call API."
+  description = "Optional Cloud Run function name for programmatic outbound calls and Vobiz inbound callbacks."
   type        = string
   default     = ""
 }
 
 variable "programmatic_service_url" {
-  description = "Direct URL of the isolated programmatic Cloud Run service, persisted by deploy.sh after service creation."
+  description = "Direct URL of the programmatic Cloud Run function, persisted by deploy.sh after function creation."
   type        = string
   default     = ""
 }

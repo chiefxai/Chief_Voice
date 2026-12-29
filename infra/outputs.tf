@@ -4,8 +4,8 @@ output "api_service_url" {
 }
 
 output "programmatic_service_url" {
-  value       = google_cloud_run_v2_service.services["programmatic"].uri
-  description = "Direct URL for the isolated experimental programmatic outbound-call service."
+  value       = google_cloudfunctions2_function.programmatic.service_config[0].uri
+  description = "Direct URL for the programmatic outbound and Vobiz inbound Cloud Function."
 }
 
 output "media_service_url" {

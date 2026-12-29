@@ -246,8 +246,37 @@ fi
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE" \
   -target=google_cloud_run_v2_service.speech \
-  -target=google_cloud_run_v2_service.services
+  '-target=google_cloud_run_v2_service.services["api"]' \
+  '-target=google_cloud_run_v2_service.services["media"]'
+
+# Create the replacement function and point API Gateway at it before removing
+# the protected legacy programmatic Cloud Run service.
+terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
+  -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE" \
+  -target=google_cloudfunctions2_function.programmatic \
+  -target=google_cloud_run_v2_service_iam_member.programmatic_function_public_invoker \
+  -target=google_cloud_run_v2_service_iam_member.programmatic_function_task_invoker
+
 persist_available_origins
+terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
+  -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE" \
+  -target=google_cloudfunctions2_function.programmatic
+terraform_apply_gateway_retry -var-file="$TFVARS" -var="backend_image=$IMAGE" \
+  -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE" \
+  -target=google_api_gateway_api_config.backend \
+  -target=google_api_gateway_gateway.backend
+
+LEGACY_PROGRAMMATIC_ADDRESS='google_cloud_run_v2_service.services["programmatic"]'
+if terraform -chdir="$TF_DIR" state list | grep -Fxq "$LEGACY_PROGRAMMATIC_ADDRESS"; then
+  LEGACY_PROGRAMMATIC_NAME="$(terraform -chdir="$TF_DIR" state show -no-color "$LEGACY_PROGRAMMATIC_ADDRESS" \
+    | sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p' | head -n 1)"
+  if [[ -n "$LEGACY_PROGRAMMATIC_NAME" ]] && gcloud run services describe "$LEGACY_PROGRAMMATIC_NAME" \
+    --project "$PROJECT_ID" --region "$REGION" --format='value(name)' >/dev/null 2>&1; then
+    gcloud run services delete "$LEGACY_PROGRAMMATIC_NAME" --project "$PROJECT_ID" --region "$REGION" --quiet
+  fi
+  terraform -chdir="$TF_DIR" state rm "$LEGACY_PROGRAMMATIC_ADDRESS"
+fi
+
 terraform_apply_gateway_retry -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE"
 

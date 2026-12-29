@@ -2,7 +2,7 @@ locals {
   name_prefix                 = "chiefvoice-${var.environment}"
   artifact_repository         = var.artifact_repository != "" ? var.artifact_repository : local.name_prefix
   service_name                = var.service_name != "" ? var.service_name : "${local.name_prefix}-api"
-  programmatic_service_name   = var.programmatic_service_name != "" ? var.programmatic_service_name : "${local.name_prefix}-programmatic"
+  programmatic_function_name  = var.programmatic_service_name != "" ? var.programmatic_service_name : "${local.name_prefix}-programmatic-function"
   media_service_name          = var.media_service_name != "" ? var.media_service_name : "${local.name_prefix}-media"
   backend_image               = var.backend_image != "" ? var.backend_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/voice-platform:latest"
   speech_tts_image            = var.speech_tts_image != "" ? var.speech_tts_image : "${var.region}-docker.pkg.dev/${var.project_id}/${local.artifact_repository}/chiefvoice-indic-tts:latest"
@@ -26,6 +26,7 @@ locals {
     "artifactregistry.googleapis.com",
     "apigateway.googleapis.com",
     "cloudbuild.googleapis.com",
+    "cloudfunctions.googleapis.com",
     "cloudtasks.googleapis.com",
     "compute.googleapis.com",
     "aiplatform.googleapis.com",
@@ -37,9 +38,8 @@ locals {
     "vpcaccess.googleapis.com",
   ])
   services                    = {
-    api          = local.service_name
-    media        = local.media_service_name
-    programmatic = local.programmatic_service_name
+    api   = local.service_name
+    media = local.media_service_name
   }
   cloud_run_concurrency_by_service = {
     api = var.cloud_run_api_concurrency != null ? var.cloud_run_api_concurrency : (
@@ -48,14 +48,64 @@ locals {
     media = var.cloud_run_media_concurrency != null ? var.cloud_run_media_concurrency : (
       var.environment == "prod" ? 40 : var.cloud_run_concurrency
     )
-    programmatic = 10
   }
+  programmatic_function_environment = merge({
+    VOICE_PUBLIC_ORIGIN                   = local.public_api_origin
+    VOICE_MEDIA_ORIGIN                    = local.media_origin
+    VOICE_SERVICE_ROLE                    = "programmatic"
+    VOICE_CLOUD_TASKS_ENABLED             = "true"
+    VOICE_CLOUD_TASKS_PROJECT              = var.project_id
+    VOICE_CLOUD_TASKS_LOCATION             = var.region
+    VOICE_CLOUD_TASKS_QUEUE                = google_cloud_tasks_queue.postcall.name
+    VOICE_CLOUD_TASKS_TARGET_URL           = local.cloud_tasks_api_origin
+    VOICE_CLOUD_TASKS_AUDIENCE             = local.cloud_tasks_api_origin
+    VOICE_CLOUD_TASKS_INVOKER_EMAIL        = google_service_account.task_invoker.email
+    VOICE_OUTBOUND_TASKS_ENABLED           = "true"
+    VOICE_OUTBOUND_TASKS_PROJECT           = var.project_id
+    VOICE_OUTBOUND_TASKS_LOCATION          = var.region
+    VOICE_OUTBOUND_TASKS_QUEUE             = google_cloud_tasks_queue.programmatic_outbound.name
+    VOICE_OUTBOUND_TASKS_TARGET_URL        = var.programmatic_service_url != "" ? trimsuffix(var.programmatic_service_url, "/") : "https://programmatic-service-not-ready.invalid"
+    VOICE_OUTBOUND_TASKS_AUDIENCE          = var.programmatic_service_url != "" ? trimsuffix(var.programmatic_service_url, "/") : "https://programmatic-service-not-ready.invalid"
+    VOICE_OUTBOUND_TASKS_INVOKER_EMAIL     = google_service_account.task_invoker.email
+    VOICE_OUTBOUND_CALLBACK_ORIGIN         = "${local.public_api_origin}/programmatic-callbacks"
+    VOICE_CORS_ORIGINS                     = var.frontend_origin
+    VOICE_AUTH_COOKIE_DOMAIN               = var.auth_cookie_domain
+    VOICE_RECORDING_GCS_BUCKET             = local.recording_bucket
+    VOICE_RECORDING_GCS_PREFIX             = "voice-recordings"
+    VOICE_CAPACITY_NAMESPACE               = local.name_prefix
+    VOICE_RECORDING_MODE                   = "platform"
+    VOICE_AUTH_PROVIDER                    = "local"
+    VOICE_AUTH_COOKIE_SECURE               = "true"
+    VOICE_RUNTIME_PROVIDER                 = var.runtime_provider
+    VOICE_SPEECH_STT_URL                   = google_cloud_run_v2_service.speech["stt"].uri
+    VOICE_SPEECH_TTS_URL                   = google_cloud_run_v2_service.speech["tts"].uri
+    VOICE_RUNTIME_MAX_CALLS                = tostring(var.runtime_max_calls)
+    VOICE_MAX_CALLS                        = tostring(var.max_calls)
+    VOICE_SUPER_ADMIN_EMAILS               = join(",", var.super_admin_emails)
+    VOICE_OTEL_ENABLED                     = "true"
+    OTEL_SERVICE_NAME                      = "${local.name_prefix}-programmatic-function"
+  }, var.runtime_url != "" ? { VOICE_RUNTIME_URL = var.runtime_url } : {},
+     var.runtime_audience != "" ? { VOICE_RUNTIME_AUDIENCE = var.runtime_audience } : {})
   speech_concurrency_by_service = {
     tts = var.environment == "prod" ? 2 : 1
     stt = var.environment == "prod" ? 3 : 1
   }
   speech_max_instances = var.environment == "prod" ? 10 : 1
   speech_stt_memory    = var.environment == "prod" ? "3584Mi" : "2Gi"
+}
+
+data "archive_file" "programmatic_function_source" {
+  type        = "zip"
+  source_dir  = "${path.module}/../backend"
+  output_path = "${path.root}/.terraform/programmatic-function.zip"
+  excludes    = [".venv/**", "tests/**", "**/__pycache__/**", "**/*.pyc"]
+}
+
+resource "google_storage_bucket_object" "programmatic_function_source" {
+  name       = "functions/programmatic-${data.archive_file.programmatic_function_source.output_md5}.zip"
+  bucket     = google_storage_bucket.cloud_build_source.name
+  source     = data.archive_file.programmatic_function_source.output_path
+  source_md5 = data.archive_file.programmatic_function_source.output_md5
 }
 
 # Preserve an existing AWS recording bucket during the storage migration. These
@@ -646,7 +696,6 @@ resource "google_cloud_run_v2_service" "services" {
     timeout                          = "3600s"
     max_instance_request_concurrency = local.cloud_run_concurrency_by_service[each.key]
     scaling {
-      min_instance_count = each.key == "programmatic" ? 0 : null
       max_instance_count = var.cloud_run_max_instances
     }
 
@@ -704,62 +753,6 @@ resource "google_cloud_run_v2_service" "services" {
       env {
         name  = "VOICE_CLOUD_TASKS_INVOKER_EMAIL"
         value = google_service_account.task_invoker.email
-      }
-      dynamic "env" {
-        for_each = each.key == "programmatic" ? [1] : []
-        content {
-          name  = "VOICE_OUTBOUND_TASKS_ENABLED"
-          value = "true"
-        }
-      }
-      dynamic "env" {
-        for_each = each.key == "programmatic" ? [1] : []
-        content {
-          name  = "VOICE_OUTBOUND_TASKS_PROJECT"
-          value = var.project_id
-        }
-      }
-      dynamic "env" {
-        for_each = each.key == "programmatic" ? [1] : []
-        content {
-          name  = "VOICE_OUTBOUND_TASKS_LOCATION"
-          value = var.region
-        }
-      }
-      dynamic "env" {
-        for_each = each.key == "programmatic" ? [1] : []
-        content {
-          name  = "VOICE_OUTBOUND_TASKS_QUEUE"
-          value = google_cloud_tasks_queue.programmatic_outbound.name
-        }
-      }
-      dynamic "env" {
-        for_each = each.key == "programmatic" ? [1] : []
-        content {
-          name  = "VOICE_OUTBOUND_TASKS_TARGET_URL"
-          value = var.programmatic_service_url != "" ? trimsuffix(var.programmatic_service_url, "/") : "https://programmatic-service-not-ready.invalid"
-        }
-      }
-      dynamic "env" {
-        for_each = each.key == "programmatic" ? [1] : []
-        content {
-          name  = "VOICE_OUTBOUND_TASKS_AUDIENCE"
-          value = var.programmatic_service_url != "" ? trimsuffix(var.programmatic_service_url, "/") : "https://programmatic-service-not-ready.invalid"
-        }
-      }
-      dynamic "env" {
-        for_each = each.key == "programmatic" ? [1] : []
-        content {
-          name  = "VOICE_OUTBOUND_TASKS_INVOKER_EMAIL"
-          value = google_service_account.task_invoker.email
-        }
-      }
-      dynamic "env" {
-        for_each = each.key == "programmatic" ? [1] : []
-        content {
-          name  = "VOICE_OUTBOUND_CALLBACK_ORIGIN"
-          value = "${local.public_api_origin}/programmatic-callbacks"
-        }
       }
       env {
         name  = "VOICE_CORS_ORIGINS"
@@ -936,6 +929,90 @@ resource "google_cloud_run_v2_service" "services" {
   ]
 }
 
+resource "google_cloudfunctions2_function" "programmatic" {
+  project     = var.project_id
+  name        = local.programmatic_function_name
+  location    = var.region
+  description = "HTTP function for programmatic outbound and Vobiz inbound callbacks."
+
+  build_config {
+    runtime     = "python312"
+    entry_point = "programmatic_handler"
+    source {
+      storage_source {
+        bucket     = google_storage_bucket_object.programmatic_function_source.bucket
+        object     = google_storage_bucket_object.programmatic_function_source.name
+        generation = google_storage_bucket_object.programmatic_function_source.generation
+      }
+    }
+  }
+
+  service_config {
+    service_account_email            = google_service_account.api.email
+    available_cpu                    = "2"
+    available_memory                 = "1Gi"
+    timeout_seconds                  = 3600
+    max_instance_count               = var.cloud_run_max_instances
+    min_instance_count               = 0
+    max_instance_request_concurrency = 10
+    ingress_settings                 = "ALLOW_ALL"
+    vpc_connector                    = google_vpc_access_connector.cloud_run.id
+    vpc_connector_egress_settings    = "PRIVATE_RANGES_ONLY"
+    environment_variables            = local.programmatic_function_environment
+
+    secret_environment_variables {
+      key        = "VOICE_DATABASE_URL"
+      project_id = var.project_id
+      secret     = google_secret_manager_secret.database_url.secret_id
+      version    = "latest"
+    }
+    secret_environment_variables {
+      key        = "VOICE_CAPACITY_REDIS_URL"
+      project_id = var.project_id
+      secret     = google_secret_manager_secret.redis_url.secret_id
+      version    = "latest"
+    }
+    secret_environment_variables {
+      key        = "VOICE_MEDIA_SECRET"
+      project_id = var.project_id
+      secret     = google_secret_manager_secret.media_secret.secret_id
+      version    = "latest"
+    }
+    secret_environment_variables {
+      key        = "VOICE_OPERATOR_TOKEN"
+      project_id = var.project_id
+      secret     = google_secret_manager_secret.operator_token.secret_id
+      version    = "latest"
+    }
+    secret_environment_variables {
+      key        = "VOICE_PROVIDER_CREDENTIAL_KEY"
+      project_id = var.project_id
+      secret     = google_secret_manager_secret.provider_credential_key.secret_id
+      version    = "latest"
+    }
+    dynamic "secret_environment_variables" {
+      for_each = local.vobiz_auth_token_configured ? [1] : []
+      content {
+        key        = "VOBIZ_AUTH_TOKEN"
+        project_id = var.project_id
+        secret     = google_secret_manager_secret.vobiz_auth_token[0].secret_id
+        version    = "latest"
+      }
+    }
+  }
+
+  depends_on = [
+    google_project_service.required,
+    google_storage_bucket_iam_member.cloud_build_source_reader,
+    google_secret_manager_secret_iam_member.api_secrets,
+    google_secret_manager_secret_version.database_url,
+    google_secret_manager_secret_version.redis_url,
+    google_secret_manager_secret_version.media_secret,
+    google_secret_manager_secret_version.operator_token,
+    google_secret_manager_secret_version.provider_credential_key,
+  ]
+}
+
 resource "google_cloud_run_v2_service" "speech" {
   for_each            = local.speech_services
   project             = var.project_id
@@ -1026,8 +1103,28 @@ resource "google_cloud_run_v2_service_iam_member" "public_invoker" {
   member   = "allUsers"
 }
 
+resource "google_cloud_run_v2_service_iam_member" "programmatic_function_public_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = local.programmatic_function_name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+
+  depends_on = [google_cloudfunctions2_function.programmatic]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "programmatic_function_task_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = local.programmatic_function_name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.task_invoker.email}"
+
+  depends_on = [google_cloudfunctions2_function.programmatic]
+}
+
 resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
-  for_each = toset(["api", "programmatic"])
+  for_each = toset(["api"])
   project  = var.project_id
   location = google_cloud_run_v2_service.services[each.value].location
   name     = google_cloud_run_v2_service.services[each.value].name
@@ -1038,7 +1135,7 @@ resource "google_cloud_run_v2_service_iam_member" "task_invoker" {
 locals {
   api_gateway_openapi = templatefile("${path.module}/api-gateway.yaml.tftpl", {
     backend_url             = google_cloud_run_v2_service.services["api"].uri
-    programmatic_backend_url = google_cloud_run_v2_service.services["programmatic"].uri
+    programmatic_backend_url = google_cloudfunctions2_function.programmatic.service_config[0].uri
   })
   api_gateway_config_id = "${local.name_prefix}-api-${substr(sha256(local.api_gateway_openapi), 0, 12)}"
 }

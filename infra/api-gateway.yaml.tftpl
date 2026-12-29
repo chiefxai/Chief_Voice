@@ -1,7 +1,7 @@
 swagger: "2.0"
 info:
   title: ChiefVoice REST API
-  description: REST requests are passed to the Mumbai Cloud Run API service. Media WebSockets connect directly to Cloud Run.
+  description: REST requests are passed to Cloud Run services. Media WebSockets connect directly to Cloud Run.
   version: "1.0.0"
 x-google-allow: all
 schemes:
@@ -105,3 +105,78 @@ paths:
           description: Carrier callback processed.
         "204":
           description: Carrier callback acknowledged.
+  /vobiz/accounts/{account_ref}/answer:
+    post:
+      operationId: programmaticInboundAnswerCallback
+      x-google-backend:
+        address: "${programmatic_backend_url}"
+        path_translation: APPEND_PATH_TO_ADDRESS
+        disable_auth: true
+      parameters:
+        - name: account_ref
+          in: path
+          required: true
+          type: string
+      responses:
+        "200":
+          description: Inbound call answer instructions.
+  /vobiz/accounts/{account_ref}/hangup:
+    post:
+      operationId: programmaticInboundHangupCallback
+      x-google-backend:
+        address: "${programmatic_backend_url}"
+        path_translation: APPEND_PATH_TO_ADDRESS
+        disable_auth: true
+      parameters:
+        - name: account_ref
+          in: path
+          required: true
+          type: string
+      responses:
+        "204":
+          description: Inbound call hangup callback acknowledged.
+  /vobiz/accounts/{account_ref}/recording-ready:
+    post:
+      operationId: programmaticInboundRecordingCallback
+      x-google-backend:
+        address: "${programmatic_backend_url}"
+        path_translation: APPEND_PATH_TO_ADDRESS
+        disable_auth: true
+      parameters:
+        - name: account_ref
+          in: path
+          required: true
+          type: string
+      responses:
+        "204":
+          description: Provider recording callback acknowledged.
+  /vobiz/answer:
+    post:
+      operationId: programmaticLegacyInboundAnswerCallback
+      x-google-backend:
+        address: "${programmatic_backend_url}"
+        path_translation: APPEND_PATH_TO_ADDRESS
+        disable_auth: true
+      responses:
+        "200":
+          description: Legacy inbound call answer instructions.
+  /vobiz/hangup:
+    post:
+      operationId: programmaticLegacyInboundHangupCallback
+      x-google-backend:
+        address: "${programmatic_backend_url}"
+        path_translation: APPEND_PATH_TO_ADDRESS
+        disable_auth: true
+      responses:
+        "204":
+          description: Legacy inbound call hangup callback acknowledged.
+  /vobiz/recording-ready:
+    post:
+      operationId: programmaticLegacyInboundRecordingCallback
+      x-google-backend:
+        address: "${programmatic_backend_url}"
+        path_translation: APPEND_PATH_TO_ADDRESS
+        disable_auth: true
+      responses:
+        "204":
+          description: Legacy provider recording callback acknowledged.

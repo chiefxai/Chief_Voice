@@ -579,6 +579,8 @@ class DeploymentRoleMiddleware:
             path.startswith("/programmatic/customers/")
             or path.startswith("/programmatic-callbacks/vobiz/outbound/")
             or path.startswith("/internal/tasks/programmatic-outbound/")
+            or path in {ANSWER_PATH, HANGUP_PATH, RECORDING_PATH}
+            or re.fullmatch(r"/vobiz/accounts/[^/]+/(answer|hangup|recording-ready)", path)
         ):
             body = b"Not found"
             await send({"type": "http.response.start", "status": 404,
