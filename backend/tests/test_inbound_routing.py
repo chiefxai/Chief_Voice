@@ -3,7 +3,7 @@ import tempfile
 import unittest
 
 from voice_platform.inbound_routing import (
-    InboundRoutingConflict, InboundRoutingService, InboundRoutingStore,
+    InboundRoutingConflict, InboundRoutingError, InboundRoutingService, InboundRoutingStore,
 )
 
 
@@ -14,6 +14,7 @@ class FakeInboundRoutingAdapter:
         self.assigned = []
         self.detached = []
         self.deleted_applications = []
+        self.restore_error = None
 
     def create_application(self, name, answer_url, hangup_url):
         self.created += 1
@@ -34,6 +35,9 @@ class FakeInboundRoutingAdapter:
         self.current = None
 
     def restore_number(self, number, application_id):
+        if self.restore_error:
+            code, self.restore_error = self.restore_error, None
+            raise InboundRoutingError(code)
         if application_id:
             self.assign_number(number, application_id)
         else:
@@ -113,6 +117,18 @@ class InboundRoutingTests(unittest.TestCase):
         self.assertEqual(adapter.detached, [])
         self.assertIsNone(self.store.number_assignment("acct-a", "num-a"))
         self.assertEqual(adapter.deleted_applications, ["cv-app-1"])
+
+    def test_release_detaches_when_previous_application_was_deleted(self):
+        adapter = FakeInboundRoutingAdapter("old-app")
+        self.service.assign("vobiz", adapter, "acct-a", "num-a", "+14155550100",
+                            "https://api.example/answer", "https://api.example/hangup", True)
+        adapter.restore_error = "vobiz_number_or_application_not_found"
+
+        self.service.release("vobiz", adapter, "acct-a", "num-a", "+14155550100")
+
+        self.assertIsNone(adapter.current)
+        self.assertEqual(adapter.detached, ["+14155550100"])
+        self.assertIsNone(self.store.number_assignment("acct-a", "num-a"))
 
 
 if __name__ == "__main__":

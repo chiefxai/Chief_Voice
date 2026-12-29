@@ -250,7 +250,23 @@ class InboundRoutingService:
         if assignment:
             expected = assignment.get("previous_application_id")
             if current == assignment["managed_application_id"]:
-                adapter.restore_number(number, expected)
+                try:
+                    adapter.restore_number(number, expected)
+                except InboundRoutingError as exc:
+                    if expected and exc.code == "vobiz_number_or_application_not_found":
+                        # The prior application may have been removed in the
+                        # Vobiz console since this assignment was recorded.
+                        # Do not leave ChiefVoice attached just because that
+                        # stale destination can no longer be restored.
+                        adapter.detach_number(number)
+                        expected = None
+                    elif not expected and exc.code == "vobiz_number_or_application_not_found":
+                        # Treat an already-detached route as success only when
+                        # a fresh inventory read confirms the number has no app.
+                        if adapter.current_application_id(number) is not None:
+                            raise
+                    else:
+                        raise
             elif current != expected:
                 # Another Vobiz change happened after ChiefVoice assigned the
                 # number. Preserve that external route instead of overwriting it.
