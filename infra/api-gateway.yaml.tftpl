@@ -109,7 +109,7 @@ paths:
     post:
       operationId: programmaticInboundAnswerCallback
       x-google-backend:
-        address: "${programmatic_backend_url}"
+        address: "${backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       parameters:
@@ -124,7 +124,7 @@ paths:
     post:
       operationId: programmaticInboundHangupCallback
       x-google-backend:
-        address: "${programmatic_backend_url}"
+        address: "${backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       parameters:
@@ -139,7 +139,7 @@ paths:
     post:
       operationId: programmaticInboundRecordingCallback
       x-google-backend:
-        address: "${programmatic_backend_url}"
+        address: "${backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       parameters:
@@ -154,7 +154,7 @@ paths:
     post:
       operationId: programmaticLegacyInboundAnswerCallback
       x-google-backend:
-        address: "${programmatic_backend_url}"
+        address: "${backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       responses:
@@ -164,7 +164,7 @@ paths:
     post:
       operationId: programmaticLegacyInboundHangupCallback
       x-google-backend:
-        address: "${programmatic_backend_url}"
+        address: "${backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       responses:
@@ -174,7 +174,7 @@ paths:
     post:
       operationId: programmaticLegacyInboundRecordingCallback
       x-google-backend:
-        address: "${programmatic_backend_url}"
+        address: "${backend_url}"
         path_translation: APPEND_PATH_TO_ADDRESS
         disable_auth: true
       responses:
