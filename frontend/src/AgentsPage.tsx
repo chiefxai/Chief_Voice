@@ -11,7 +11,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResourceGridSkeleton } from './ResourceGridSkeleton';
-import { PromptVariableFields, promptVariableNames } from './PromptVariables';
+import { PromptVariableFields, promptVariableNames, usePromptVariableValues } from './PromptVariables';
 import { stageModelLabel } from './stageModelLabel';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
@@ -84,7 +84,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
     you: Array.from({ length: 24 }, () => 0.035), agent: Array.from({ length: 24 }, () => 0.035),
   }));
   const [message, setMessage] = useState('');
-  const [promptValues, setPromptValues] = useState<Record<string, string>>({});
+  const { values: promptValues, setValue: setPromptValue } = usePromptVariableValues(agent.id);
   const variableNames = promptVariableNames(agent.live_prompt, agent.post_call_enabled ? agent.post_call_prompt : '');
   const variablesReady = variableNames.every(name => promptValues[name]?.trim());
   const [mode, setMode] = useState<'web' | 'phone'>('web');
@@ -111,7 +111,6 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   useEffect(() => {
     onSessionActivityChange?.(phase === 'idle' ? 'idle' : mode);
   }, [mode, onSessionActivityChange, phase]);
-  useEffect(() => setPromptValues({}), [agent.id]);
   useEffect(() => {
     if (workspaceSettings.data?.default_test_mode) setMode(workspaceSettings.data.default_test_mode);
   }, [workspaceSettings.data?.default_test_mode]);
@@ -329,8 +328,8 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
           <CircleDot size={15} /><span>{String(Math.floor(recordingElapsed / 60)).padStart(2, '0')}:{String(recordingElapsed % 60).padStart(2, '0')}</span>
         </div>}
       </div>
-      <PromptVariableFields names={variableNames} values={promptValues}
-        onChange={(name, value) => setPromptValues(current => ({ ...current, [name]: value }))} disabled={phase !== 'idle'} />
+      <PromptVariableFields key={agent.id} storageKey={agent.id} names={variableNames} values={promptValues}
+        onChange={setPromptValue} disabled={phase !== 'idle'} />
       {mode === 'phone' ? <>
         <div className="studio-phone-form">
           <Autocomplete<StudioContact, false, false, true>

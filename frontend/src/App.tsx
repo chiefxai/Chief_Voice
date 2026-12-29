@@ -20,7 +20,7 @@ import PhoneNumbersPage from './PhoneNumbersPage';
 import WebSocketPage from './WebSocketPage';
 import UsagePage from './UsagePage';
 import { LoadingState } from './LoadingState';
-import { PromptVariableFields, promptVariableNames } from './PromptVariables';
+import { PromptVariableFields, promptVariableNames, usePromptVariableValues } from './PromptVariables';
 import { ResizableTable } from './ResizableTable';
 import { DEFAULT_TABLE_PAGE_SIZE } from './pagination';
 import DateRangeFilter, { defaultDateRange, type DateRange } from './DateRangeFilter';
@@ -736,7 +736,6 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
   const numbers = routes.filter(r => r.number_id && r.direction !== 'inbound');
   const [number, setNumber] = useState('');
   const [agentId, setAgentId] = useState('');
-  const [promptValues, setPromptValues] = useState<Record<string, string>>({});
   const [callType, setCallType] = useState<OutboundCallType>('single');
   const [singleDestination, setSingleDestination] = useState('');
   const [bulkDestinations, setBulkDestinations] = useState('');
@@ -753,10 +752,10 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
     agent.connection_type === 'telephony' && agent.outbound_number_id === chosen);
   const chosenAgentId = eligibleAgents.some(agent => agent.id === agentId) ? agentId : '';
   const chosenAgent = eligibleAgents.find(agent => agent.id === chosenAgentId);
+  const { values: promptValues, setValue: setPromptValue } = usePromptVariableValues(chosenAgentId);
   const variableNames = promptVariableNames(chosenAgent?.live_prompt,
     chosenAgent?.post_call_enabled ? chosenAgent.post_call_prompt : '');
   const variablesReady = variableNames.every(name => promptValues[name]?.trim());
-  useEffect(() => setPromptValues({}), [chosenAgentId]);
   const callDestinations = callType === 'single'
     ? (singleNormalized ? [singleNormalized] : []) : parsedBulk.destinations;
   const bulkInvalid = callType === 'bulk' && (parsedBulk.invalid > 0 || callDestinations.length > MAX_OUTBOUND_DESTINATIONS);
@@ -815,8 +814,8 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
         {eligibleAgents.map(agent => <MenuItem key={agent.id} value={agent.id}>{agent.name}</MenuItem>)}
       </TextField> : agentsQuery.isPending ? <LoadingState label="Loading agents…" variant="compact" />
         : <Alert severity="warning">No outbound agent is assigned to this phone number. Assign an agent to this number before placing a call.</Alert>}
-      <PromptVariableFields names={variableNames} values={promptValues}
-        onChange={(name, value) => setPromptValues(current => ({ ...current, [name]: value }))} disabled={readOnly} title="Call variables" />
+      <PromptVariableFields key={chosenAgentId} storageKey={chosenAgentId} names={variableNames} values={promptValues}
+        onChange={setPromptValue} disabled={readOnly} title="Call variables" />
       {callType === 'single' ? <TextField label="Destination phone number" type="tel" placeholder="+14155550123"
         disabled={readOnly} value={singleDestination} onChange={e => setSingleDestination(e.target.value)}
         error={!!singleDestination && !singleNormalized} helperText="Use an international phone number in E.164 format." /> : <>
