@@ -84,7 +84,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
     you: Array.from({ length: 24 }, () => 0.035), agent: Array.from({ length: 24 }, () => 0.035),
   }));
   const [message, setMessage] = useState('');
-  const { values: promptValues, setValue: setPromptValue } = usePromptVariableValues(agent.id);
+  const { values: promptValues, setValue: setPromptValue, saveValues, hasUnsavedChanges, hasSavedValues } = usePromptVariableValues(agent.id);
   const variableNames = promptVariableNames(agent.live_prompt, agent.post_call_enabled ? agent.post_call_prompt : '');
   const variablesReady = variableNames.every(name => promptValues[name]?.trim());
   const [mode, setMode] = useState<'web' | 'phone'>('web');
@@ -329,6 +329,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
         </div>}
       </div>
       <PromptVariableFields key={agent.id} storageKey={agent.id} names={variableNames} values={promptValues}
+        onSave={saveValues} hasUnsavedChanges={hasUnsavedChanges} hasSavedValues={hasSavedValues}
         onChange={setPromptValue} disabled={phase !== 'idle'} />
       {mode === 'phone' ? <>
         <div className="studio-phone-form">

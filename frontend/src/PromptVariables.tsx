@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Accordion, AccordionDetails, AccordionSummary, Stack, TextField, Typography } from '@mui/material';
-import { ChevronDown } from 'lucide-react';
+import { Accordion, AccordionDetails, AccordionSummary, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Check, ChevronDown, Save } from 'lucide-react';
 
 const VARIABLE_PATTERN = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 
@@ -30,22 +30,33 @@ function readValues(agentId: string): Record<string, string> {
 }
 
 export function usePromptVariableValues(agentId: string) {
-  const [valuesByAgent, setValuesByAgent] = useState<Record<string, Record<string, string>>>({});
-  const values = valuesByAgent[agentId] ?? readValues(agentId);
+  const [savedByAgent, setSavedByAgent] = useState<Record<string, Record<string, string>>>({});
+  const [draftsByAgent, setDraftsByAgent] = useState<Record<string, Record<string, string>>>({});
+  const savedValues = savedByAgent[agentId] ?? readValues(agentId);
+  const values = draftsByAgent[agentId] ?? savedValues;
   const setValue = (name: string, value: string) => {
     const next = { ...values, [name]: value };
-    setValuesByAgent(current => ({ ...current, [agentId]: next }));
+    setDraftsByAgent(current => ({ ...current, [agentId]: next }));
+  };
+  const hasUnsavedChanges = Object.keys({ ...savedValues, ...values })
+    .some(name => (savedValues[name] || '') !== (values[name] || ''));
+  const saveValues = () => {
     try {
-      localStorage.setItem(storageKey(agentId), JSON.stringify(next));
+      localStorage.setItem(storageKey(agentId), JSON.stringify(values));
+      setSavedByAgent(current => ({ ...current, [agentId]: values }));
+      return true;
     } catch {
       // Keep the live form usable when browser storage is unavailable or full.
+      return false;
     }
   };
-  return { values, setValue };
+  return { values, setValue, saveValues, hasUnsavedChanges, hasSavedValues: Object.values(savedValues).some(value => Boolean(value.trim())) };
 }
 
-export function PromptVariableFields({ names, values, onChange, disabled = false, title = 'Variables', storageKey: key }: {
+export function PromptVariableFields({ names, values, onChange, onSave, hasUnsavedChanges, hasSavedValues,
+  disabled = false, title = 'Variables', storageKey: key }: {
   names: string[]; values: Record<string, string>; onChange: (name: string, value: string) => void;
+  onSave: () => boolean; hasUnsavedChanges: boolean; hasSavedValues: boolean;
   disabled?: boolean; title?: string; storageKey: string;
 }) {
   if (!names.length) return null;
@@ -54,6 +65,14 @@ export function PromptVariableFields({ names, values, onChange, disabled = false
     <AccordionSummary expandIcon={<ChevronDown size={17} />} aria-controls="prompt-variable-values" id="prompt-variable-heading">
       <Typography variant="subtitle2" fontWeight={700}>{title}</Typography>
       <Typography className="prompt-variable-count" variant="caption">{names.length} {names.length === 1 ? 'value' : 'values'}</Typography>
+      {hasUnsavedChanges ? <Tooltip title="Save these values for future tests" arrow>
+        <IconButton className="prompt-variable-save" size="small" aria-label="Save prompt variable values" disabled={disabled}
+          onClick={event => { event.stopPropagation(); onSave(); }}>
+          <Save size={15} />
+        </IconButton>
+      </Tooltip> : hasSavedValues ? <Tooltip title="Saved for future tests" arrow>
+        <span className="prompt-variable-saved" aria-label="Prompt variable values saved"><Check size={14} /></span>
+      </Tooltip> : null}
     </AccordionSummary>
     <AccordionDetails>
       <Typography variant="caption" color="text.secondary">Values are kept with this call and inserted only into prompts that reference them.</Typography>

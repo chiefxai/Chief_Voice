@@ -2022,8 +2022,12 @@ html[data-theme="light"] .overview-breakdown-track i { background: #7552c7; }
 .overview-plan-title span { padding: 4px 8px; border: 1px solid var(--cv-border); border-radius: 999px; color: var(--cv-muted); font-size: 10px; }
 .overview-plan-limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .overview-plan-limits > div { display: grid; gap: 7px; min-width: 0; }
+.overview-plan-limits > .overview-plan-limit { padding: 13px 14px; border: 1px solid var(--cv-border); border-radius: 12px; background: transparent; transition: border-color .16s ease; }
+.overview-plan-limits > .overview-plan-limit:hover, .overview-plan-limits > .overview-plan-limit:focus-visible { border-color: color-mix(in srgb, var(--cv-violet) 55%, var(--cv-border)); outline: none; }
 .overview-plan-limits > div > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--cv-muted); font-size: 11px; }
 .overview-plan-limits strong { color: var(--cv-text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.overview-plan-limits small { color: var(--cv-muted); font-size: 10px; }
+.overview-plan-title .overview-plan-source { padding: 4px 8px; }
 .overview-plan-limits .MuiLinearProgress-root, .settings-plan-limits .MuiLinearProgress-root { height: 5px; border-radius: 999px; background: var(--cv-surface-raised); }
 .overview-plan-skeleton { display: grid; gap: 9px; }
 .settings-plan-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--cv-border); border-radius: 12px; background: var(--cv-surface-soft); }
@@ -3645,6 +3649,9 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .prompt-variable-fields.MuiAccordion-root::before { display: none; }
 .prompt-variable-fields .MuiAccordionSummary-root { min-height: 42px; padding: 0 12px; }
 .prompt-variable-fields .MuiAccordionSummary-content { display: flex; align-items: center; gap: 9px; margin: 9px 0; }
+.prompt-variable-save.MuiIconButton-root { margin-left: auto; color: var(--cv-violet-bright); }
+.prompt-variable-save.MuiIconButton-root:hover { background: color-mix(in srgb, var(--cv-violet) 12%, transparent); }
+.prompt-variable-saved { display: inline-flex; align-items: center; justify-content: center; margin-left: auto; color: #55c7a5; }
 .prompt-variable-fields .MuiAccordionDetails-root { display: grid; gap: 11px; padding: 0 12px 12px; }
 .prompt-variable-count { padding: 2px 7px; border: 1px solid var(--cv-border); border-radius: 999px; color: var(--cv-muted); }
 .settings-loading-layout { display: grid; gap: 14px; }
@@ -4057,14 +4064,21 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
 .overview-billing-card .overview-widget-heading .MuiButton-root { flex: 0 0 auto; }
 .overview-billing-totals { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(240px, 1.35fr); align-items: stretch; gap: 16px; }
 .overview-billing-balance { display: grid; align-content: center; gap: 5px; padding: 16px; border: 1px solid color-mix(in srgb, var(--cv-violet) 25%, var(--cv-border)); border-radius: 13px; background: color-mix(in srgb, var(--cv-violet) 8%, transparent); }
+.overview-billing-balance.is-negative { border-color: color-mix(in srgb, #e0778c 45%, var(--cv-border)); background: color-mix(in srgb, #e0778c 7%, transparent); }
+.overview-billing-balance-label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.overview-billing-balance-label .overview-billing-status { padding: 3px 7px; border: 1px solid color-mix(in srgb, #e0778c 35%, var(--cv-border)); border-radius: 999px; color: #e0778c; font-size: 9px; font-weight: 650; }
 .overview-billing-balance small, .overview-billing-stats small { color: var(--cv-muted); font-size: 11px; }
 .overview-billing-balance strong { color: var(--cv-text); font: 600 25px/1.15 "Space Grotesk", sans-serif; }
+.overview-billing-balance.is-negative strong { color: #e0778c; }
 .overview-billing-balance span { color: var(--cv-muted); font-size: 10px; }
 .overview-billing-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .overview-billing-stats > div { display: grid; align-content: center; gap: 8px; padding: 14px; border: 1px solid var(--cv-border); border-radius: 12px; }
 .overview-billing-stats strong { color: var(--cv-text); font-size: 16px; }
 .overview-billing-meter, .platform-billing-meter { height: 9px; overflow: hidden; border-radius: 999px; background: var(--cv-surface-raised); }
 .overview-billing-meter span, .platform-billing-meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #8b5cf6, #54c6ab); transition: width .25s ease; }
+.overview-billing-usage { display: grid; gap: 8px; }
+.overview-billing-usage-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--cv-muted); font-size: 10px; }
+.overview-billing-usage-label strong { color: var(--cv-text); font-size: 11px; font-variant-numeric: tabular-nums; }
 .overview-billing-activity-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .overview-billing-activity-heading strong { color: var(--cv-text); font-size: 12px; }
 .overview-billing-activity-heading small { color: var(--cv-muted); font-size: 10px; }
@@ -4075,7 +4089,7 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
 .overview-billing-entry-mark.usage { color: #e0778c; background: color-mix(in srgb, #e0778c 12%, transparent); }
 .overview-billing-entry-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
 .overview-billing-entry-copy strong { overflow: hidden; color: var(--cv-text); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.overview-billing-entry-copy small { color: var(--cv-muted); font-size: 10px; }
+.overview-billing-entry-copy small { overflow: hidden; color: var(--cv-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .overview-billing-entry > strong { flex: 0 0 auto; font-size: 11px; }
 .overview-billing-entry > strong.debit { color: #e0778c; }
 .overview-billing-entry > strong.credit { color: #55c7a5; }

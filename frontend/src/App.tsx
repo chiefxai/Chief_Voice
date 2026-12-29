@@ -524,21 +524,25 @@ function OverviewPlanCard({ plan, loading, onOpenSettings }: {
     ? Math.min(100, plan.open_calls / plan.concurrent_calls * 100) : 0;
   const ratePercent = plan?.call_starts_per_minute
     ? Math.min(100, plan.call_starts_this_minute / plan.call_starts_per_minute * 100) : 0;
+  const concurrentRemaining = plan ? Math.max(0, plan.concurrent_calls - plan.open_calls) : 0;
+  const rateRemaining = plan ? Math.max(0, plan.call_starts_per_minute - plan.call_starts_this_minute) : 0;
   return <Paper className="panel overview-plan-card" elevation={0}>
     <div className="overview-widget-heading"><div><div className="eyebrow">Account plan</div><h3>Subscription & call limits</h3></div>
       <Button size="small" onClick={onOpenSettings}>Plan details <ChevronRight size={15} /></Button></div>
     {loading ? <div className="overview-plan-skeleton"><Skeleton width="32%" /><Skeleton variant="rounded" height={55} /></div>
       : plan ? <>
-        <div className="overview-plan-title"><strong>{plan.label}</strong><span>{plan.assignment_source === 'subscription' ? 'Subscription entitlement'
+        <div className="overview-plan-title"><strong>{plan.label}</strong><span className="overview-plan-source">{plan.assignment_source === 'subscription' ? 'Subscription entitlement'
           : plan.assignment_source === 'manual' ? 'Assigned by your provider' : 'Default account plan'}</span></div>
         <div className="overview-plan-limits">
           <Tooltip title={`${plan.open_calls} active calls out of ${plan.concurrent_calls} concurrent calls allowed`} arrow>
-            <div tabIndex={0}><div><span>Concurrent calls</span><strong>{plan.open_calls} / {plan.concurrent_calls}</strong></div>
-              <LinearProgress variant="determinate" value={concurrencyPercent} /></div>
+            <div className="overview-plan-limit" tabIndex={0}><div><span>Concurrent calls</span><strong>{plan.open_calls} / {plan.concurrent_calls}</strong></div>
+              <LinearProgress variant="determinate" value={concurrencyPercent} />
+              <small>{concurrentRemaining} {concurrentRemaining === 1 ? 'slot' : 'slots'} available</small></div>
           </Tooltip>
           <Tooltip title={`${plan.call_starts_this_minute} new call starts in the rolling 60-second window; plan allows ${plan.call_starts_per_minute}`} arrow>
-            <div tabIndex={0}><div><span>Call starts / minute</span><strong>{plan.call_starts_this_minute} / {plan.call_starts_per_minute}</strong></div>
-              <LinearProgress variant="determinate" value={ratePercent} /></div>
+            <div className="overview-plan-limit" tabIndex={0}><div><span>Call starts / minute</span><strong>{plan.call_starts_this_minute} / {plan.call_starts_per_minute}</strong></div>
+              <LinearProgress variant="determinate" value={ratePercent} />
+              <small>{rateRemaining} starts available in this minute</small></div>
           </Tooltip>
         </div>
       </> : <Typography variant="body2" color="text.secondary">Plan details are unavailable.</Typography>}
@@ -553,6 +557,7 @@ function OverviewBillingCard({ credits, loading, visible, onOpenUsage }: {
   const used = credits?.used || 0;
   const balance = credits?.balance || 0;
   const usedPercent = allocated > 0 ? Math.min(100, used / allocated * 100) : 0;
+  const usedPercentLabel = allocated > 0 ? `${Math.round(usedPercent)}%` : 'No allocation';
   const money = (value: number, currencyCode = currency) => {
     try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(value); }
     catch { return `${currencyCode} ${value.toFixed(2)}`; }
@@ -567,7 +572,10 @@ function OverviewBillingCard({ credits, loading, visible, onOpenUsage }: {
       : credits ? <>
         <div className="overview-billing-totals">
           <Tooltip title="Credits currently available to this workspace" arrow>
-          <div className="overview-billing-balance" tabIndex={0}><small>Available</small><strong>{money(balance)}</strong><span>Current balance</span></div>
+          <div className={`overview-billing-balance${balance < 0 ? ' is-negative' : ''}`} tabIndex={0}>
+            <div className="overview-billing-balance-label"><small>Available balance</small>{balance < 0 && <span className="overview-billing-status">Below zero</span>}</div>
+            <strong>{money(balance)}</strong><span>{balance < 0 ? 'Usage is above allocated credits' : 'Ready for platform usage'}</span>
+          </div>
           </Tooltip>
           <div className="overview-billing-stats">
             <Tooltip title={`Total credits allocated in ${currency}`} arrow>
@@ -578,12 +586,15 @@ function OverviewBillingCard({ credits, loading, visible, onOpenUsage }: {
             </Tooltip>
           </div>
         </div>
-        <Tooltip title={`${money(used)} used from ${money(allocated)} allocated`} arrow>
-          <div className="overview-billing-meter" role="img" tabIndex={0}
-            aria-label={`${usedPercent.toFixed(0)} percent of allocated credits used`}>
-            <span style={{ width: `${usedPercent}%` }} />
-          </div>
-        </Tooltip>
+        <div className="overview-billing-usage">
+          <div className="overview-billing-usage-label"><span>Allocated credits used</span><strong>{usedPercentLabel}</strong></div>
+          <Tooltip title={`${money(used)} used from ${money(allocated)} allocated`} arrow>
+            <div className="overview-billing-meter" role="img" tabIndex={0}
+              aria-label={`${usedPercent.toFixed(0)} percent of allocated credits used`}>
+              <span style={{ width: `${usedPercent}%` }} />
+            </div>
+          </Tooltip>
+        </div>
         <div className="overview-billing-activity-heading"><strong>Recent billing activity</strong><small>Latest ledger entries</small></div>
         {recentEntries.length ? <div className="overview-billing-activity">
           {recentEntries.map(entry => {
@@ -593,7 +604,7 @@ function OverviewBillingCard({ credits, loading, visible, onOpenUsage }: {
             return <Tooltip key={entry.entry_id} title={`${entry.source} · ${entry.description}`} arrow>
               <div className="overview-billing-entry" tabIndex={0}>
                 <span className={`overview-billing-entry-mark ${entry.entry_type}`}><CircleDollarSign size={15} /></span>
-                <span className="overview-billing-entry-copy"><strong>{label}</strong><small>{new Date(entry.created_at).toLocaleDateString()}</small></span>
+                <span className="overview-billing-entry-copy"><strong>{label}</strong><small>{new Date(entry.created_at).toLocaleDateString()} · {entry.source}</small></span>
                 <strong className={amount < 0 ? 'debit' : 'credit'}>{signed}</strong>
               </div>
             </Tooltip>;
@@ -752,7 +763,7 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
     agent.connection_type === 'telephony' && agent.outbound_number_id === chosen);
   const chosenAgentId = eligibleAgents.some(agent => agent.id === agentId) ? agentId : '';
   const chosenAgent = eligibleAgents.find(agent => agent.id === chosenAgentId);
-  const { values: promptValues, setValue: setPromptValue } = usePromptVariableValues(chosenAgentId);
+  const { values: promptValues, setValue: setPromptValue, saveValues, hasUnsavedChanges, hasSavedValues } = usePromptVariableValues(chosenAgentId);
   const variableNames = promptVariableNames(chosenAgent?.live_prompt,
     chosenAgent?.post_call_enabled ? chosenAgent.post_call_prompt : '');
   const variablesReady = variableNames.every(name => promptValues[name]?.trim());
@@ -815,7 +826,8 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
       </TextField> : agentsQuery.isPending ? <LoadingState label="Loading agents…" variant="compact" />
         : <Alert severity="warning">No outbound agent is assigned to this phone number. Assign an agent to this number before placing a call.</Alert>}
       <PromptVariableFields key={chosenAgentId} storageKey={chosenAgentId} names={variableNames} values={promptValues}
-        onChange={setPromptValue} disabled={readOnly} title="Call variables" />
+        onChange={setPromptValue} onSave={saveValues} hasUnsavedChanges={hasUnsavedChanges} hasSavedValues={hasSavedValues}
+        disabled={readOnly} title="Call variables" />
       {callType === 'single' ? <TextField label="Destination phone number" type="tel" placeholder="+14155550123"
         disabled={readOnly} value={singleDestination} onChange={e => setSingleDestination(e.target.value)}
         error={!!singleDestination && !singleNormalized} helperText="Use an international phone number in E.164 format." /> : <>
