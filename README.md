@@ -103,6 +103,12 @@ Open **Connections → WebSocket** to configure reusable direct connections for 
 
 Each WebSocket connection can restrict session creation and media upgrades to allowed origins and client IPs/CIDR ranges. Empty lists allow all values; when either list is configured, every configured rule set must match. Domain wildcards such as `*.example.com` match subdomains only. If the backend sits behind a trusted reverse proxy, set `VOICE_TRUSTED_PROXY_CIDRS` to its comma-separated IP/CIDR ranges so the backend can safely resolve the original client IP from the right side of `X-Forwarded-For`.
 
+## Prompt templates and call variables
+
+Agent live instructions and the post-call system prompt support named placeholders in `{{variable_name}}` form. Variable names start with a letter or underscore and may contain letters, digits, and underscores. When starting a browser test, phone test, or outbound call, the console extracts the placeholders from the live prompt and enabled post-call prompt and asks for the values. With no placeholders, it shows no variable inputs. Outbound batches use the same supplied values for each destination.
+
+Values are inserted as plain text; templates do not evaluate expressions. The API rejects missing or unknown values, accepts at most 50 distinct variables, and limits each value to 4,000 characters. Each value is inserted only in prompts that reference its name. A value referenced only by the post-call prompt is omitted from the live agent instructions. Queued outbound requests retain their values until dispatch; call responses do not return them.
+
 ## Provider registries
 
 The core-engine registry tracks the Hugging Face conversation runtime. Agent profiles separately select STT, TTS and LLM providers and model IDs, with Sherpa Tamil/English and ChiefVoice Indic STT/TTS services available for live calls. Bilingual Tamil/English agents can list both supported languages; the connected TTS stage selects by response script, while STT uses the model selected on the agent. Sarvam and Google Cloud (GCP) remain in the provider catalog; their live stage adapters still need to be connected. Post-call profiles select a provider and model; provider-specific OpenAI-compatible endpoints can be set with `VOICE_POSTCALL_SARVAM_URL` or `VOICE_POSTCALL_GCP_URL`, with the existing `VOICE_POSTCALL_URL` endpoint retained as a fallback. The telephony provider registry tracks carrier capabilities and adapters, with Vobiz implemented. See [provider integration guidance](backend/README.md#adding-a-telephony-provider).

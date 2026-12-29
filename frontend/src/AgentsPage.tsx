@@ -11,6 +11,7 @@ import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
 import { LoadingState } from './LoadingState';
 import { ResourceGridSkeleton } from './ResourceGridSkeleton';
+import { PromptVariableFields, promptVariableNames } from './PromptVariables';
 import { stageModelLabel } from './stageModelLabel';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
@@ -83,6 +84,9 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
     you: Array.from({ length: 24 }, () => 0.035), agent: Array.from({ length: 24 }, () => 0.035),
   }));
   const [message, setMessage] = useState('');
+  const [promptValues, setPromptValues] = useState<Record<string, string>>({});
+  const variableNames = promptVariableNames(agent.live_prompt, agent.post_call_enabled ? agent.post_call_prompt : '');
+  const variablesReady = variableNames.every(name => promptValues[name]?.trim());
   const [mode, setMode] = useState<'web' | 'phone'>('web');
   const [destination, setDestination] = useState('');
   const [contactName, setContactName] = useState('');
@@ -107,6 +111,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
   useEffect(() => {
     onSessionActivityChange?.(phase === 'idle' ? 'idle' : mode);
   }, [mode, onSessionActivityChange, phase]);
+  useEffect(() => setPromptValues({}), [agent.id]);
   useEffect(() => {
     if (workspaceSettings.data?.default_test_mode) setMode(workspaceSettings.data.default_test_mode);
   }, [workspaceSettings.data?.default_test_mode]);
@@ -200,7 +205,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
         setMessage('Pipeline ready. Placing your test call…');
         const result = await api.post<Outbound>(customerPath + '/outbound', {
           number_id: agent.outbound_number_id, agent_id: agent.id, destinations: [validDestination],
-          mode: 'immediate', recording_mode: recording,
+          mode: 'immediate', recording_mode: recording, prompt_variables: promptValues,
         }, { headers: { 'Idempotency-Key': crypto.randomUUID() } });
         if (generation !== startGeneration.current) {
           const job = result.data.jobs[0];
@@ -222,7 +227,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
     try {
       const response = await api.post<{ session_id: string; websocket_url: string; runtime_ready_signal?: boolean }>(customerPath + '/direct-sessions', {
         channel: 'web', agent_id: agent.id, websocket_connection_id: agent.websocket_connection_id, recording,
-        test_mode: agent.connection_type === 'telephony',
+        test_mode: agent.connection_type === 'telephony', prompt_variables: promptValues,
       });
       if (generation !== startGeneration.current) return;
       const url = new URL(response.data.websocket_url);
@@ -324,6 +329,8 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
           <CircleDot size={15} /><span>{String(Math.floor(recordingElapsed / 60)).padStart(2, '0')}:{String(recordingElapsed % 60).padStart(2, '0')}</span>
         </div>}
       </div>
+      <PromptVariableFields names={variableNames} values={promptValues}
+        onChange={(name, value) => setPromptValues(current => ({ ...current, [name]: value }))} disabled={phase !== 'idle'} />
       {mode === 'phone' ? <>
         <div className="studio-phone-form">
           <Autocomplete<StudioContact, false, false, true>
@@ -372,7 +379,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
           </Button> : <div className="studio-start-row"><div className="studio-recording-control">{recordingControl}</div>
             <Button variant="contained" startIcon={<Phone size={17} />} onClick={() => void start()}
               disabled={readOnly || workspaceSettings.isPending || recordingSettings.isPending && recordingChoice === 'default'
-                || !canPhoneTest || !validDestination}>Start call</Button>
+                || !canPhoneTest || !validDestination || !variablesReady}>Start call</Button>
           </div>}
           {phoneBatch && <div className="studio-progress-note"><Typography variant="body2">{message}</Typography>
             {phase === 'live' && <Button size="small" startIcon={<RefreshCw size={14} />}
@@ -394,7 +401,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
         </div> : phase === 'connecting' ? <Button variant="outlined" onClick={() => void stop()}>Cancel</Button>
           : <div className="studio-start-row"><div className="studio-recording-control">{recordingControl}</div>
             <Button variant="contained" startIcon={<Mic size={17} />} onClick={() => void start()}
-              disabled={readOnly || workspaceSettings.isPending || recordingSettings.isPending && recordingChoice === 'default'}>Start</Button>
+              disabled={readOnly || workspaceSettings.isPending || recordingSettings.isPending && recordingChoice === 'default' || !variablesReady}>Start</Button>
           </div>}
       </>}
     </>
@@ -1246,6 +1253,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 <Typography variant="body2" color="text.secondary">Set its role, tone, and how it should respond during a call.</Typography></div></div>
               <TextField className="agent-live-prompt-field" label="Live agent instructions" multiline minRows={4} value={form.live_prompt}
                 onChange={e => setForm({ ...form, live_prompt: e.target.value })} />
+              <Typography variant="caption" color="text.secondary">Use placeholders such as {'{{first_name}}'} or {'{{account_note}}'}. Values are requested before test and outbound calls.</Typography>
             </div>
           </div>
           <Stack className="agent-editor-section agent-editor-post-call-section" spacing={1.5}>
@@ -1280,6 +1288,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                   <Typography variant="body2" color="text.secondary">Tell the after-call agent what to extract and how to summarize it.</Typography></div></div>
                 <TextField label="Instructions for the after-call agent" multiline minRows={5} value={form.post_call_prompt}
                   onChange={e => setForm({ ...form, post_call_prompt: e.target.value })} />
+                <Typography variant="caption" color="text.secondary">After-call-only placeholders stay private from the live agent. Use the same {'{{variable_name}}'} format.</Typography>
               </section>
               <section className="agent-editor-field-panel">
                 <div className="agent-editor-panel-heading"><div><span>KNOWLEDGE</span>

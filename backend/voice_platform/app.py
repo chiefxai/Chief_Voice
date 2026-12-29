@@ -78,6 +78,7 @@ from .inbound_routing import (
 from .outbound import MAX_BATCH_SIZE, IdempotencyConflict, OutboundConflict, OutboundRequest, OutboundStore
 from .outbound_service import OutboundDispatchModeRegistry, OutboundRateLimited, OutboundService
 from .postcall import PostCallConfig, PostCallStore, run_one_job
+from .prompt_templates import render_prompt, validate_prompt_values
 from .postcall_service import postcall_worker, postcall_webhook_worker, ProviderAwareEvaluator
 from .cloud_tasks import CloudTasksDispatcher
 from .recording import PlatformRecording, recording_path
@@ -977,11 +978,18 @@ async def _answer_call(
                 agent_id = await asyncio.to_thread(request.app.state.outbound.agent_id_for_job, job_id)
                 if agent_id:
                     assigned_agent = await asyncio.to_thread(request.app.state.agents.get, record.customer_id, agent_id)
+                    if assigned_agent:
+                        assigned_agent = dict(assigned_agent)
+                        assigned_agent["prompt_variables"] = await asyncio.to_thread(
+                            request.app.state.outbound.prompt_variables_for_job, job_id,
+                        )
             else:
                 assigned_agent = await asyncio.to_thread(
                     request.app.state.agents.get_inbound_for_number, record.customer_id, binding.number_id,
                 )
             agent_config = await agent_post_call_config(request.app.state, record.customer_id, assigned_agent)
+            if assigned_agent:
+                assigned_agent = materialize_live_prompt(assigned_agent)
             await asyncio.to_thread(
                 postcall.start_session, record.customer_id, record.session_id,
                 assigned_agent["id"] if assigned_agent else None, agent_config, assigned_agent,
@@ -1655,6 +1663,7 @@ class DirectSessionRequest(BaseModel):
     agent_id: str | None = None
     websocket_connection_id: str | None = None
     test_mode: bool = False
+    prompt_variables: dict[str, str] = Field(default_factory=dict)
 
 
 @app.post("/customers/{customer_id}/direct-sessions")
@@ -1674,6 +1683,18 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
             raise HTTPException(422, "This agent is configured for telephony and cannot start a direct WebSocket session")
         if body.websocket_connection_id and body.websocket_connection_id != profile.get("websocket_connection_id"):
             raise HTTPException(422, "Choose the WebSocket connection configured for this agent")
+    if profile:
+        try:
+            profile = dict(profile)
+            profile["prompt_variables"] = validate_prompt_values(
+                profile.get("live_prompt", ""),
+                profile.get("post_call_prompt", "") if profile.get("post_call_enabled") else "",
+                body.prompt_variables,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    elif body.prompt_variables:
+        raise HTTPException(422, "Prompt variables require an agent")
     websocket_profile_id = (profile.get("websocket_connection_id") if profile else body.websocket_connection_id) or None
     if websocket_profile_id:
         websocket_profile = await asyncio.to_thread(state.provider_profiles.get, customer_id, websocket_profile_id)
@@ -1716,8 +1737,9 @@ async def create_direct_session(customer_id: str, body: DirectSessionRequest, re
             raise HTTPException(409, {"reason": "capacity_unavailable", "scope": blocked})
         await asyncio.to_thread(state.store.configure_recording, record.session_id, body.recording)
         config = await agent_post_call_config(state, customer_id, profile)
+        session_profile = materialize_live_prompt(profile) if profile else None
         await asyncio.to_thread(state.postcall.start_session, customer_id, record.session_id,
-                                profile["id"] if profile else None, config, profile)
+                                profile["id"] if profile else None, config, session_profile)
     settings: Settings = state.settings
     origin = settings.media_origin.replace("https://", "wss://", 1)
     return {
@@ -2570,6 +2592,7 @@ class OutboundBody(BaseModel):
     mode: str
     scheduled_at: datetime | None = None
     recording_mode: str | None = None
+    prompt_variables: dict[str, str] = Field(default_factory=dict)
 
 
 class ProgrammaticOutboundBody(BaseModel):
@@ -2605,9 +2628,14 @@ async def create_outbound(customer_id: str, body: OutboundBody, request: Request
         if (not agent or agent.get("connection_type") != "telephony"
                 or agent.get("outbound_number_id") != body.number_id):
             raise ValueError("Choose an agent configured for outbound calls from this phone number")
+        prompt_values = validate_prompt_values(
+            agent.get("live_prompt", ""),
+            agent.get("post_call_prompt", "") if agent.get("post_call_enabled") else "",
+            body.prompt_variables,
+        )
         intent = OutboundRequest(
             customer_id, body.number_id, tuple(body.destinations), body.mode,
-            body.scheduled_at, body.recording_mode, body.agent_id,
+            body.scheduled_at, body.recording_mode, body.agent_id, prompt_values,
         )
         batch = await request.app.state.outbound_dispatcher.submit(
             intent, request.headers.get("Idempotency-Key", ""),
@@ -3993,7 +4021,9 @@ async def agent_post_call_config(state, customer_id: str, profile: dict | None) 
             state.knowledge_bases.post_call_context, customer_id, knowledge_base_ids,
         )
     return PostCallConfig(
-        customer_id, 1, profile["post_call_enabled"], profile["post_call_prompt"],
+        customer_id, 1, profile["post_call_enabled"], render_prompt(
+            profile["post_call_prompt"], profile.get("prompt_variables"),
+        ),
         profile["output_schema"], profile["criteria"], profile["updated_at"],
         profile.get("post_call_webhook_url"), profile.get("post_call_webhook_token_env"), configured,
         post_call_knowledge_base_ids=knowledge_base_ids, knowledge_context=knowledge_context,
@@ -4300,7 +4330,7 @@ async def direct_media(socket: WebSocket, session_id: UUID, ticket: str) -> None
 def _agent_live_instructions(profile: dict | None) -> str | None:
     if not profile or not profile.get("live_prompt"):
         return None
-    prompt = profile["live_prompt"]
+    prompt = render_prompt(profile["live_prompt"], profile.get("prompt_variables"))
     languages = profile.get("languages") or [profile.get("language")]
     languages = [language for language in languages if language]
     if not languages:
@@ -4311,6 +4341,14 @@ def _agent_live_instructions(profile: dict | None) -> str | None:
         f"Support these languages: {', '.join(languages)}. Match the caller's language when possible."
     )
     return f"{language_instruction}\n\n{prompt}"
+
+
+def materialize_live_prompt(profile: dict) -> dict:
+    """Keep only live prompt substitutions in the session snapshot."""
+    snapshot = dict(profile)
+    snapshot["live_prompt"] = render_prompt(snapshot.get("live_prompt"), snapshot.get("prompt_variables"))
+    snapshot.pop("prompt_variables", None)
+    return snapshot
 
 
 async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, attach,

@@ -4589,6 +4589,9 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
 .websocket-create-rule-note { display: flex; align-items: center; gap: 9px; color: var(--cv-muted); font-size: 11px; }
 .websocket-create-rule-note svg { flex: 0 0 auto; color: var(--cv-violet-bright); }
 .websocket-create-actions { display: flex; flex: 0 0 auto; gap: 9px; }
+/* WebSocket entries sit directly on the workspace canvas. */
+.websocket-page .websocket-card.MuiPaper-root { background: transparent; box-shadow: none; }
+.overview-page .overview-plan-card.MuiPaper-root { margin-top: 20px; }
 @media (max-width: 900px) {
   .websocket-create-details-grid, .websocket-allowlist-grid { grid-template-columns: minmax(0, 1fr); gap: 15px; margin-left: 0; }
   .websocket-create-form-card.MuiPaper-root { padding: 22px; }

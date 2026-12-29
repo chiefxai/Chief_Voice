@@ -66,6 +66,7 @@ class OutboundRequest:
     scheduled_at: datetime | None = None
     recording_mode: str | None = None
     agent_id: str | None = None
+    prompt_variables: dict[str, str] | None = None
 
     def __post_init__(self) -> None:
         if any(not isinstance(value, str) or not IDENTIFIER.fullmatch(value)
@@ -96,6 +97,7 @@ class OutboundRequest:
                 "scheduled_at": _timestamp(self.scheduled_at) if self.scheduled_at is not None else None,
                 "recording_mode": self.recording_mode,
                 "agent_id": self.agent_id,
+                "prompt_variables": self.prompt_variables or {},
             },
             sort_keys=True, separators=(",", ":"),
         )
@@ -357,6 +359,14 @@ class OutboundStore:
                 "ON b.batch_id = j.batch_id WHERE j.job_id = ?", (job_id,),
             ).fetchone()
             return json.loads(row["request_json"]).get("agent_id") if row else None
+
+    def prompt_variables_for_job(self, job_id: str) -> dict[str, str]:
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT b.request_json FROM outbound_jobs AS j JOIN outbound_batches AS b "
+                "ON b.batch_id = j.batch_id WHERE j.job_id = ?", (job_id,),
+            ).fetchone()
+            return json.loads(row["request_json"]).get("prompt_variables", {}) if row else {}
 
     def next_due(self, now: datetime | None = None, limit: int = 100,
                  dispatch_lane: str = "api") -> tuple[OutboundBatch, ...]:
