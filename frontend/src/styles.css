@@ -2652,6 +2652,38 @@ html[data-theme="light"] .platform-pricing-table-wrap .data-table thead th { bac
 }
 .app-loading .MuiCircularProgress-root { flex: 0 0 auto; color: var(--cv-violet); }
 .app-loading-screen { min-height: 100vh; }
+.app-loading-branded-screen {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  align-content: center;
+  justify-items: center;
+  gap: 18px;
+  padding: 32px 20px;
+  color: var(--cv-text);
+  background: radial-gradient(ellipse at 50% 43%, color-mix(in srgb, var(--cv-violet) 10%, transparent), transparent 34%), var(--cv-bg);
+}
+.app-loading-brand-animation { position: relative; display: grid; width: 132px; height: 132px; place-items: center; }
+.app-loading-logo-halo { position: absolute; inset: 29px; border-radius: 50%; background: color-mix(in srgb, var(--cv-violet) 16%, transparent); filter: blur(15px); animation: app-loading-halo 2.2s ease-in-out infinite; }
+.app-loading-logo { position: relative; z-index: 1; width: 58px; height: 58px; object-fit: contain; filter: drop-shadow(0 0 16px color-mix(in srgb, var(--cv-violet) 38%, transparent)); animation: app-loading-logo 2.2s ease-in-out infinite; }
+.app-loading-orbit { position: absolute; inset: 10px; border: 1px solid color-mix(in srgb, var(--cv-violet) 24%, transparent); border-radius: 50%; }
+.app-loading-orbit-one { transform: rotate(-32deg) scaleY(.44); animation: app-loading-orbit 4s linear infinite; }
+.app-loading-orbit-two { inset: 19px 1px; border-color: color-mix(in srgb, var(--cv-violet) 14%, transparent); transform: rotate(38deg) scaleY(.5); animation: app-loading-orbit 5.5s linear infinite reverse; }
+.app-loading-orbit-dot { position: absolute; z-index: 2; top: 18px; right: 24px; width: 7px; height: 7px; border-radius: 50%; background: var(--cv-violet); box-shadow: 0 0 14px var(--cv-violet); animation: app-loading-dot 1.8s ease-in-out infinite; }
+.app-loading-screen-copy { display: grid; justify-items: center; gap: 7px; }
+.app-loading-screen-copy strong { color: var(--cv-text); font: 600 17px/1.2 "Space Grotesk", sans-serif; letter-spacing: -.02em; }
+.app-loading-screen-copy > span { color: var(--cv-muted); font-size: 12px; }
+.app-loading-progress { position: relative; width: 148px; height: 3px; overflow: hidden; margin-top: 7px; border-radius: 999px; background: color-mix(in srgb, var(--cv-violet) 13%, transparent); }
+.app-loading-progress > span { position: absolute; inset: 0 auto 0 -42%; width: 42%; border-radius: inherit; background: linear-gradient(90deg, transparent, var(--cv-violet), #b995ff, transparent); animation: app-loading-progress 1.45s ease-in-out infinite; }
+@keyframes app-loading-halo { 0%, 100% { opacity: .55; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.12); } }
+@keyframes app-loading-logo { 0%, 100% { transform: scale(.96); } 50% { transform: scale(1.04); } }
+@keyframes app-loading-orbit { to { rotate: 360deg; } }
+@keyframes app-loading-dot { 0%, 100% { opacity: .45; scale: .8; } 50% { opacity: 1; scale: 1.2; } }
+@keyframes app-loading-progress { to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) {
+  .app-loading-logo-halo, .app-loading-logo, .app-loading-orbit-one, .app-loading-orbit-two, .app-loading-orbit-dot, .app-loading-progress > span { animation: none; }
+  .app-loading-progress > span { left: 0; width: 100%; opacity: .55; }
+}
 .app-loading-page { flex: 1; min-height: 260px; }
 .app-loading-section { min-height: 190px; padding: 20px; }
 .app-loading-inline,
