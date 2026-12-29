@@ -515,15 +515,21 @@ async def refresh_directory(state) -> Directory:
         directory = Directory(
             list(base.customers.values()), list(base.accounts.values()), list(base.numbers.values()),
         )
-        for workspace in await asyncio.to_thread(state.workspace_store.list):
-            if workspace["id"] in directory.customers:
-                raise ValueError("Console workspace conflicts with a configured workspace")
+        workspaces = await asyncio.to_thread(state.workspace_store.list)
+        async def load_workspace(workspace):
             account_id = await asyncio.to_thread(
                 state.capacity_entitlements.account_id_for_workspace, workspace["id"],
             )
+            limit = await asyncio.to_thread(state.platform_call_capacity.plan_limit, account_id)
+            return workspace, account_id, limit
+
+        workspace_rows = await asyncio.gather(*(load_workspace(workspace) for workspace in workspaces))
+        for workspace, account_id, limit in workspace_rows:
+            if workspace["id"] in directory.customers:
+                raise ValueError("Console workspace conflicts with a configured workspace")
             directory.customers[workspace["id"]] = Customer(
                 workspace["id"], "unlimited", capacity_account_id=account_id,
-                capacity_account_limit=await asyncio.to_thread(state.platform_call_capacity.plan_limit, account_id),
+                capacity_account_limit=limit,
             )
         accounts = await asyncio.to_thread(state.provider_profiles.customer_vobiz_accounts)
         for stored_account in accounts:
@@ -547,7 +553,12 @@ async def refresh_shared_provider_directory(request: Request, call_next):
             or path.startswith("/programmatic/")
             or path.startswith("/programmatic-callbacks/")
             or path.startswith("/internal/tasks/programmatic-outbound/")):
+        refresh_started = time.perf_counter()
         await refresh_directory(request.app.state)
+        if path.startswith("/vobiz/") or path.startswith("/programmatic-callbacks/"):
+            log_event("provider_directory_refresh_completed", duration_ms=round(
+                (time.perf_counter() - refresh_started) * 1000),
+            )
     return await call_next(request)
 
 

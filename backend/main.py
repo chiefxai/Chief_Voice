@@ -8,7 +8,9 @@ invocation into the existing FastAPI application without duplicating routes.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
+import time
 from concurrent.futures import Future
 
 import functions_framework
@@ -20,6 +22,7 @@ from voice_platform.app import app
 
 _loop = asyncio.new_event_loop()
 _loop_ready = threading.Event()
+_logger = logging.getLogger("voice.programmatic.function")
 
 
 def _run_loop() -> None:
@@ -52,6 +55,7 @@ async def _dispatch(method: str, url: str, headers: list[tuple[str, str]], body:
 @functions_framework.http
 def programmatic_handler(request):
     """Forward HTTP requests to the existing programmatic FastAPI role."""
+    started = time.perf_counter()
     path = request.full_path
     if path.endswith("?"):
         path = path[:-1]
@@ -60,7 +64,15 @@ def programmatic_handler(request):
     future: Future = asyncio.run_coroutine_threadsafe(
         _dispatch(request.method, path, headers, body), _loop,
     )
-    upstream = future.result(timeout=3600)
+    try:
+        upstream = future.result(timeout=3600)
+    except Exception:
+        _logger.exception("programmatic_function_request_failed path=%s", request.path)
+        raise
+    _logger.info(
+        "programmatic_function_request_completed path=%s status=%s duration_ms=%d",
+        request.path, upstream.status_code, round((time.perf_counter() - started) * 1000),
+    )
     response_headers = [
         (key, value) for key, value in upstream.headers.multi_items()
         if key.lower() not in {"content-length", "transfer-encoding", "connection"}

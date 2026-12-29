@@ -960,7 +960,10 @@ resource "google_cloudfunctions2_function" "programmatic" {
     available_memory                 = "1Gi"
     timeout_seconds                  = 3600
     max_instance_count               = var.cloud_run_max_instances
-    min_instance_count               = 0
+    # Vobiz answer callbacks have a 15 second gateway deadline. The app's
+    # lifespan performs database-backed initialization and takes longer than
+    # that on a cold start, so keep one callback instance ready.
+    min_instance_count               = 1
     max_instance_request_concurrency = 10
     ingress_settings                 = "ALLOW_ALL"
     vpc_connector                    = google_vpc_access_connector.cloud_run.id
