@@ -262,20 +262,24 @@ persist_available_origins
 terraform_apply -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE" \
   -target=google_cloudfunctions2_function.programmatic
+
+LEGACY_PROGRAMMATIC_ADDRESS='google_cloud_run_v2_service.services["programmatic"]'
+LEGACY_PROGRAMMATIC_NAME="$(sed -n 's/^[[:space:]]*programmatic_service_name[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p' "$TFVARS" | head -n 1)"
+LEGACY_PROGRAMMATIC_NAME="${LEGACY_PROGRAMMATIC_NAME:-chiefvoice-$ENVIRONMENT-programmatic}"
+if terraform -chdir="$TF_DIR" state list | grep -Fxq "$LEGACY_PROGRAMMATIC_ADDRESS"; then
+  LEGACY_PROGRAMMATIC_NAME="$(terraform -chdir="$TF_DIR" state show -no-color "$LEGACY_PROGRAMMATIC_ADDRESS" \
+    | sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p' | head -n 1)"
+  terraform -chdir="$TF_DIR" state rm "$LEGACY_PROGRAMMATIC_ADDRESS"
+fi
+
 terraform_apply_gateway_retry -var-file="$TFVARS" -var="backend_image=$IMAGE" \
   -var="speech_tts_image=$TTS_IMAGE" -var="speech_stt_image=$STT_IMAGE" \
   -target=google_api_gateway_api_config.backend \
   -target=google_api_gateway_gateway.backend
 
-LEGACY_PROGRAMMATIC_ADDRESS='google_cloud_run_v2_service.services["programmatic"]'
-if terraform -chdir="$TF_DIR" state list | grep -Fxq "$LEGACY_PROGRAMMATIC_ADDRESS"; then
-  LEGACY_PROGRAMMATIC_NAME="$(terraform -chdir="$TF_DIR" state show -no-color "$LEGACY_PROGRAMMATIC_ADDRESS" \
-    | sed -n 's/^[[:space:]]*name[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p' | head -n 1)"
-  if [[ -n "$LEGACY_PROGRAMMATIC_NAME" ]] && gcloud run services describe "$LEGACY_PROGRAMMATIC_NAME" \
-    --project "$PROJECT_ID" --region "$REGION" --format='value(name)' >/dev/null 2>&1; then
-    gcloud run services delete "$LEGACY_PROGRAMMATIC_NAME" --project "$PROJECT_ID" --region "$REGION" --quiet
-  fi
-  terraform -chdir="$TF_DIR" state rm "$LEGACY_PROGRAMMATIC_ADDRESS"
+if [[ -n "$LEGACY_PROGRAMMATIC_NAME" ]] && gcloud run services describe "$LEGACY_PROGRAMMATIC_NAME" \
+  --project "$PROJECT_ID" --region "$REGION" --format='value(name)' >/dev/null 2>&1; then
+  gcloud run services delete "$LEGACY_PROGRAMMATIC_NAME" --project "$PROJECT_ID" --region "$REGION" --quiet
 fi
 
 terraform_apply_gateway_retry -var-file="$TFVARS" -var="backend_image=$IMAGE" \
