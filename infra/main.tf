@@ -105,7 +105,6 @@ resource "google_storage_bucket_object" "programmatic_function_source" {
   name       = "functions/programmatic-${data.archive_file.programmatic_function_source.output_md5}.zip"
   bucket     = google_storage_bucket.cloud_build_source.name
   source     = data.archive_file.programmatic_function_source.output_path
-  source_md5 = data.archive_file.programmatic_function_source.output_md5
 }
 
 # Preserve an existing AWS recording bucket during the storage migration. These
