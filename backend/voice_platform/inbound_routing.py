@@ -199,10 +199,10 @@ class VobizInboundRouting:
                       {"application_id": str(application_id)})
 
     def detach_number(self, number: str) -> None:
-        # Vobiz's number-routing API unlinks applications through its update
-        # operation. DELETE on this resource is rejected with HTTP 400.
-        self._request("POST", f"numbers/{quote(number, safe='')}/application",
-                      {"unlink_application": True})
+        # Vobiz's number API unlinks an application with DELETE on this
+        # resource. The unlink_application flag belongs to its MCP wrapper,
+        # not the underlying HTTP API.
+        self._request("DELETE", f"numbers/{quote(number, safe='')}/application")
 
     def restore_number(self, number: str, application_id: str | None) -> None:
         if application_id:

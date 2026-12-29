@@ -132,7 +132,7 @@ class InboundRoutingTests(unittest.TestCase):
         self.assertEqual(adapter.detached, ["+14155550100"])
         self.assertIsNone(self.store.number_assignment("acct-a", "num-a"))
 
-    def test_vobiz_detach_uses_number_update_unlink_operation(self):
+    def test_vobiz_detach_uses_documented_delete_operation(self):
         captured = {}
 
         class Response:
@@ -157,9 +157,9 @@ class InboundRoutingTests(unittest.TestCase):
         with patch("voice_platform.inbound_routing.build_opener", return_value=Opener()):
             adapter.detach_number("+14155550100")
 
-        self.assertEqual(captured["method"], "POST")
+        self.assertEqual(captured["method"], "DELETE")
         self.assertTrue(captured["url"].endswith("/numbers/%2B14155550100/application"))
-        self.assertEqual(captured["body"], b'{"unlink_application":true}')
+        self.assertIsNone(captured["body"])
 
 
 if __name__ == "__main__":
