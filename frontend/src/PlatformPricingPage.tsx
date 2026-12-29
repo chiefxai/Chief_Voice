@@ -113,7 +113,6 @@ export default function PlatformPricingPage() {
     {headerTarget && createPortal(headerActions, headerTarget)}
     {breadcrumbTarget && createPortal(headerBreadcrumb, breadcrumbTarget)}
     <div className="platform-admin-page platform-pricing-page">
-    {pricing.isError && <Alert severity="error">Could not load platform pricing. {errorMessage(pricing.error)}</Alert>}
     {!selectedCategory && pricing.isPending && <>
       <section className="platform-pricing-categories platform-pricing-categories-skeleton" role="status" aria-label="Loading pricing categories">
         {Array.from({ length: 4 }, (_, index) => <div className="platform-pricing-category" key={index} aria-hidden="true">

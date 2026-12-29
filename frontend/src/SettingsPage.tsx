@@ -42,7 +42,7 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
 
   return <div className="workspace-settings-page">
     {settings.isPending ? <SettingsSkeleton />
-      : settings.isError ? <Alert severity="error">Could not load settings. {errorMessage(settings.error)}</Alert>
+      : settings.isError ? <Typography color="text.secondary">Settings are unavailable. Check the notification and refresh.</Typography>
         : <Stack spacing={1.5} className="settings-layout">
           <Paper className="panel settings-card settings-subscription-card" elevation={0}>
             <div className="settings-card-heading"><div className="settings-card-icon"><Layers3 size={19} /></div>
@@ -79,7 +79,6 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
                 <Button variant="contained" startIcon={<KeyRound size={16} />} disabled={!canManage || createKey.isPending || !keyName.trim() || Boolean(newKey)}
                   onClick={() => createKey.mutate()}>{createKey.isPending ? 'Generating…' : 'Generate API key'}</Button>
               </Stack>
-              {createKey.isError && <Alert severity="error" sx={{ mt: 1.5 }}>{errorMessage(createKey.error)}</Alert>}
             </div>
             <div className="settings-api-key-list-section">
               <div className="settings-api-key-list-heading"><strong>Saved API keys</strong><span>{settings.data.api_keys.length}</span></div>
@@ -94,7 +93,6 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
                 </div>
               </div> : <div className="settings-api-key-empty">No API keys created yet.</div>}
             </div>
-            {revokeKey.isError && <Alert severity="error" sx={{ mt: 1.5 }}>{errorMessage(revokeKey.error)}</Alert>}
           </Paper>
 
           <Paper className="panel settings-card settings-defaults-card" elevation={0}>
@@ -105,7 +103,6 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
             <FormControlLabel className="settings-recording-toggle" control={<Switch checked={settings.data.platform_recording_enabled}
               disabled={!canManage || saveRecording.isPending} onChange={event => saveRecording.mutate(event.target.checked)} />}
               label={<span><strong>Platform recording</strong><small>Enabled by default for new calls</small></span>} />
-            {saveRecording.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecording.error)}</Alert>}
             <div className="settings-test-mode">
               <div className="settings-test-mode-copy"><strong>Default live test</strong><small>Choose how to test calls by default.</small></div>
               <Stack direction="row" spacing={1} className="settings-test-mode-toggle">
@@ -116,7 +113,6 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
                   disabled={!canManage || saveDefaultTestMode.isPending}
                   onClick={() => saveDefaultTestMode.mutate('phone')}>Phone call</Button>
               </Stack>
-              {saveDefaultTestMode.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveDefaultTestMode.error)}</Alert>}
             </div>
             <div className="settings-notice-row">
               <div className="settings-notice-row-heading"><span className="settings-card-icon"><AudioLines size={18} /></span>
@@ -125,7 +121,6 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
                 disabled={!canManage || saveRecordingNotice.isPending}
                 onChange={event => saveRecordingNotice.mutate(event.target.checked)} />
             </div>
-            {saveRecordingNotice.isError && <Alert severity="error" sx={{ mt: 1 }}>{errorMessage(saveRecordingNotice.error)}</Alert>}
           </Paper>
           {!canManage && <Alert severity="info">Only workspace owners and admins can change these settings.</Alert>}
         </Stack>}

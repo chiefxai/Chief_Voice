@@ -231,7 +231,6 @@ function WorkspaceSwitcher({ compact = false, sidebar = false }: { compact?: boo
       <DialogContent><TextField autoFocus fullWidth label="Workspace name" value={name} sx={{ mt: 1 }}
         onChange={e => setName(e.target.value)} slotProps={{ htmlInput: { maxLength: 80 } }}
         onKeyDown={e => { if (e.key === 'Enter' && name.trim() && !create.isPending) create.mutate(); }} />
-        {create.isError && <Alert severity="error" sx={{ mt: 2 }}>{errorMessage(create.error)}</Alert>}
       </DialogContent>
       <DialogActions><Button onClick={() => setCreating(false)} disabled={create.isPending}>Cancel</Button>
         <Button variant="contained" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
@@ -244,7 +243,6 @@ function WorkspaceSwitcher({ compact = false, sidebar = false }: { compact?: boo
         <Typography>
           Delete <strong>{deletingWorkspace?.label}</strong>? All workspace members will lose access, and its saved setup and API keys will be removed. Historical calls and usage records are retained.
         </Typography>
-        {remove.isError && <Alert severity="error" sx={{ mt: 2 }}>{errorMessage(remove.error)}</Alert>}
       </DialogContent>
       <DialogActions>
         <Button onClick={() => setDeletingWorkspace(null)} disabled={remove.isPending}>Cancel</Button>
@@ -819,7 +817,7 @@ function OutboundPage({ routes, readOnly = false }: { routes: Route[]; readOnly?
         {!numbers.length && <MenuItem value="">No number configured</MenuItem>}
         {numbers.map(r => <MenuItem key={r.number_id!} value={r.number_id!}>{r.number || r.number_id}</MenuItem>)}
       </TextField>
-      {agentsQuery.isError ? <Alert severity="error">Could not load outbound agents: {errorMessage(agentsQuery.error)}</Alert>
+      {agentsQuery.isError ? <Typography variant="caption" color="text.secondary">Agent choices are unavailable. Check the notification and refresh.</Typography>
         : eligibleAgents.length > 0 ? <TextField select required label="Agent" value={chosenAgentId}
         onChange={event => setAgentId(event.target.value)} disabled={readOnly}>
         <MenuItem value="" disabled>Select an agent for this call</MenuItem>
@@ -1200,7 +1198,6 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       </Button>}
       <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><Menu size={22} /></IconButton></div></header>
     <div className="content">
-      {capacity.isError && <Alert severity="warning" sx={{ mb: 2 }}>Backend unavailable. {errorMessage(capacity.error)}</Alert>}
       {incomingCall && <div className="incoming-banner" role="status">
         <div className="incoming-icon"><PhoneIncoming size={20} /></div>
         <div className="incoming-copy"><strong>{incomingCall.state === 'active' ? 'Inbound call in progress' : 'Incoming call'}</strong>
@@ -1221,7 +1218,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
             channel={callChannelFilter} onChannelChange={setCallChannelFilter} status={callStatusFilter}
             onStatusChange={setCallStatusFilter} onRefresh={() => { void historyCalls.refetch(); }}
             onClearFilters={() => { setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all'); }} />
-          {historyCalls.isError ? <Alert severity="error">{errorMessage(historyCalls.error)}</Alert>
+          {historyCalls.isError ? <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>Call history is unavailable. Check the notification and refresh.</Typography>
             : <>
               <CallTable calls={filterCallRows(historyCalls.data?.items || [])} loading={historyCalls.isPending}
                   onSelect={select} scrollClassName="call-list-scroll"
@@ -1232,7 +1229,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
                     ? 'Try another search or filter.' : 'Completed and active sessions will appear here.'} />
             </>}
         </Paper></div>)}
-      {page === 'Usage' && (usageCalls.isError ? <Alert severity="error">{errorMessage(usageCalls.error)}</Alert>
+      {page === 'Usage' && (usageCalls.isError ? <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>Usage data is unavailable. Check the notification and refresh.</Typography>
         : <UsagePage calls={usageCalls.data?.items || []} pagination={usageCalls.data?.pagination}
           offset={usageOffset} limit={usageLimit} onPageChange={setUsageOffset}
           onLimitChange={value => { setUsageLimit(value); setUsageOffset(0); }}
@@ -1242,7 +1239,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
           channel={callChannelFilter} onChannelChange={setCallChannelFilter} status={callStatusFilter}
           onStatusChange={setCallStatusFilter} onRefresh={() => { void inboundHistoryCalls.refetch(); }}
           onClearFilters={() => { setFilter(''); setCallChannelFilter('all'); setCallStatusFilter('all'); }} />
-        {inboundHistoryCalls.isError ? <Alert severity="error">{errorMessage(inboundHistoryCalls.error)}</Alert>
+        {inboundHistoryCalls.isError ? <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>Inbound activity is unavailable. Check the notification and refresh.</Typography>
           : <>
             <CallTable calls={filterCallRows(inboundHistoryCalls.data?.items || [])} loading={inboundHistoryCalls.isPending}
                 onSelect={select} scrollClassName="call-list-scroll"

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import axios from 'axios';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, IconButton, Menu as MuiMenu,
@@ -107,7 +106,6 @@ function NumberEditor({ item, accounts, initialAccountId, initialNumber, onClose
       <LimitField label="Number concurrency" value={limit} onChange={setLimit} />
       <LimitField label="Route concurrency" value={routeLimit} onChange={setRouteLimit} />
       <Typography variant="body2" color="text.secondary">Zero pauses new calls. Existing calls continue.</Typography>
-      {save.isError && <Alert severity="error">{errorMessage(save.error)}</Alert>}
     </Stack></DialogContent>
     <DialogActions><Button onClick={onClose} disabled={save.isPending}>Cancel</Button>
       <Button variant="contained" disabled={save.isPending || !account || !/^\+[1-9]\d{6,14}$/.test(number.trim()) ||
@@ -304,11 +302,9 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
   if (query.isPending) return <div className="phone-numbers-page"><Paper className="phone-number-table-panel table-panel" elevation={0}>
     <TableLoadingSkeleton columns={7} rows={7} label="Loading phone numbers" />
   </Paper></div>;
-  if (query.isError || !query.data) return <Alert severity="error">{
-    axios.isAxiosError(query.error) && query.error.response?.status === 404
-      ? 'Phone number settings are unavailable on this backend. Restart the local backend to load the current version.'
-      : errorMessage(query.error)
-  }</Alert>;
+  if (query.isError || !query.data) return <div className="phone-numbers-page">
+    <Typography color="text.secondary">Phone number settings are unavailable. Check the notification and refresh.</Typography>
+  </div>;
 
   const directionLabel = (direction?: CallDirection) => !direction ? 'Not configured'
     : direction === 'inbound' ? 'Inbound only'
@@ -383,12 +379,6 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
       </div>
       {query.data.accounts.length === 0 && <Alert severity="info" sx={{ mb: 1.5 }}>
         Connect a telephony provider before adding phone numbers.
-      </Alert>}
-      {providerNumberQueries.some(result => result.isError) && <Alert severity="warning" sx={{ mb: 1.5 }}
-        action={<Button size="small" onClick={() => providerNumberQueries.forEach(result => { void result.refetch(); })}>
-          Retry
-        </Button>}>
-        Some provider phone numbers could not be loaded. Your saved routing settings are still available.
       </Alert>}
       <div className="table-frame table-frame-data phone-number-table-frame">
         <div className="phone-number-table-scroll" aria-busy={providerInventoryLoading}>
@@ -482,7 +472,7 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
                 value={providerSearch} onChange={event => setProviderSearch(event.target.value)}
                 slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search size={17} /></InputAdornment> } }} />
               {providerQuery.isPending ? <LoadingState label="Loading providers…" variant="inline" />
-                : providerQuery.isError ? <Alert severity="error">{errorMessage(providerQuery.error)}</Alert>
+                : providerQuery.isError ? <Typography variant="body2" color="text.secondary">Provider choices are unavailable. Check the notification and refresh.</Typography>
                   : <div className="phone-connect-provider-list">
                     {providerOptions.map(option => <button type="button" key={option.id}
                       className={'phone-connect-provider ' + (connectionProvider === option.id ? 'selected' : '')}
@@ -522,7 +512,6 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
                 </>}
               {existingConnection && !(connectionSource === 'customer' && selectedProvider?.id === 'vobiz') &&
                 <Alert severity="success">This account is already connected as “{existingConnection.label}”.</Alert>}
-              {connect.isError && <Alert severity="error">{errorMessage(connect.error)}</Alert>}
             </section>
           </div>
         </div>}
@@ -581,7 +570,6 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
               {providerNumbers.isFetching ? <LoadingState label="Fetching…" variant="compact" className="app-loading-button" /> : providerNumbers.data ? 'Refresh' : 'Fetch numbers'}
             </Button>
           </div>
-          {providerNumbers.isError && <Alert severity="error">{errorMessage(providerNumbers.error)}</Alert>}
           {providerNumbers.data && <>
             {providerNumbers.data.account_snapshot_visibility !== 'platform-managed' && <section className="provider-account-snapshot">
               <div className="provider-number-inventory-heading">
@@ -680,7 +668,6 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
         <Typography variant="body2" color="text.secondary">
           Delete “{selectedProfile?.label}” and remove its saved credentials? Workspace phone number settings and usage rates for this account will also be removed. Historical call records remain available.
         </Typography>
-        {deleteConnection.isError && <Alert severity="error" sx={{ mt: 2 }}>{errorMessage(deleteConnection.error)}</Alert>}
       </DialogContent>
       <DialogActions>
         <Button disabled={deleteConnection.isPending} onClick={() => setDeleteConfirmOpen(false)}>Cancel</Button>

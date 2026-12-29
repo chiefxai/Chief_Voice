@@ -86,7 +86,6 @@ export default function AuthPage() {
           onClick={() => setShowConfirmPassword(value => !value)}>
           {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
         </IconButton></InputAdornment> } }} />}
-      {mutation.isError && <Alert severity="error">{errorMessage(mutation.error)}</Alert>}
       <Button type="submit" variant="contained" size="large" disabled={mutation.isPending || !passwordsMatch}>
         {mutation.isPending ? <LoadingState label={creating ? 'Creating account…' : 'Signing in…'} variant="compact" className="app-loading-button" /> : creating ? 'Create account' : 'Sign in'}
       </Button>

@@ -163,11 +163,7 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
         <small>Metered AI and carrier usage</small></div>
       {otherCreditBalances.length > 0 && <div className="usage-credit-currency-note">Other currency balances: {otherCreditBalances.map(item =>
         moneyIn(item.balance, item.currency)).join(' · ')}</div>}
-      {credits.isError && <Alert className="usage-credits-error" severity="warning">Credit balance is temporarily unavailable.</Alert>}
     </Paper>
-    {(pricing.isError || telephony.isError) && <Alert severity="warning">
-      Cost rates are unavailable. {errorMessage(pricing.error || telephony.error)}
-    </Alert>}
 
     <Paper className="usage-table-panel table-panel" elevation={0}>
       <div className="table-frame table-frame-data usage-data-frame">
@@ -259,11 +255,9 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
           }}><Settings2 size={16} /> Manage usage rates</MenuItem>}
         </MuiMenu>
       </div>
-      {providerProfiles.isError && <Alert severity="warning">{errorMessage(providerProfiles.error)}</Alert>}
       {!providerProfiles.isPending && connectedTelephonyProfiles.length === 0 && <Typography variant="body2" color="text.secondary">
         Connect a telephony provider to fetch its reported usage and call costs.
       </Typography>}
-      {providerUsageRequest.isError && <Alert severity="error">{errorMessage(providerUsageRequest.error)}</Alert>}
       {providerUsageRequest.isPending && <TableLoadingSkeleton columns={8} rows={6} label="Fetching provider usage" className="provider-usage-loading-table" />}
       {providerUsageRequest.data && <>
         <div className="provider-usage-summary">
@@ -331,7 +325,6 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
                   ...current, [number.id]: { inbound: current[number.id]?.inbound || '', outbound: event.target.value },
                 }))} slotProps={{ htmlInput: { min: 0, step: '0.0001' } }} />}
             </div>)}
-          {savePricing.isError && <Alert severity="error">{errorMessage(savePricing.error)}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions><Button disabled={savePricing.isPending} onClick={() => setRatesOpen(false)}>Cancel</Button>

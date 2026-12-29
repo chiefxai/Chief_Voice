@@ -43,7 +43,6 @@ export default function PlatformCatalogPage({ category }: { category: PlatformCa
   const entries = category === 'Agents' ? query.data?.agents : query.data?.[category.toLowerCase() as 'llm' | 'stt' | 'tts' | 'telephony'];
 
   return <div className="platform-admin-page platform-catalog-page">
-    {query.isError && <Alert severity="error">Could not load the platform catalog. {errorMessage(query.error)}</Alert>}
     {query.isPending ? <div className="platform-catalog-grid platform-catalog-grid-skeleton" role="status" aria-label={`Loading ${category.toLowerCase()} catalog`}>
       {Array.from({ length: category === 'Telephony' ? 2 : 3 }, (_, index) => <Paper key={index} className="platform-catalog-card platform-catalog-card-skeleton" elevation={0} aria-hidden="true">
         <div className="platform-catalog-card-top"><Skeleton variant="rounded" width={30} height={30} /><Skeleton variant="rounded" width={72} height={21} /></div>

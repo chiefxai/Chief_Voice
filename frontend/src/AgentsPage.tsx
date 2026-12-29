@@ -839,7 +839,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     {query.isPending ? isEditorPage
       ? <LoadingState label="Preparing agent editor…" variant="page" />
       : <ResourceGridSkeleton className="agent-grid" label="Loading agents" />
-      : query.isError ? <Alert severity="error">{errorMessage(query.error)}</Alert>
+      : query.isError ? <div className="agent-query-unavailable">Agent data is unavailable. Check the notification and refresh.</div>
         : isEditorPage ? null
         : agentId ? selectedAgent ? <Paper className="panel agent-detail-page" elevation={0}>
           <div className="agent-detail-page-heading">
@@ -1080,10 +1080,9 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
                 </MenuItem>)}
               </TextField>}
               </div>
-              {(telephony.isError || (!telephony.isPending && !inboundOptions.length && form.call_direction !== 'outbound') ||
+              {((!telephony.isPending && !inboundOptions.length && form.call_direction !== 'outbound') ||
                 (!telephony.isPending && !outboundOptions.length && form.call_direction !== 'inbound') || form.call_direction === 'both') &&
                 <div className="agent-editor-notices">
-                  {telephony.isError && <Alert severity="error">{errorMessage(telephony.error)}</Alert>}
                   {!telephony.isPending && !inboundOptions.length && form.call_direction !== 'outbound' &&
                     <Alert severity="info">Add an inbound-capable phone number in Phone numbers first.</Alert>}
                   {!telephony.isPending && !outboundOptions.length && form.call_direction !== 'inbound' &&

@@ -23,7 +23,6 @@ export default function FeatureFlagsPage() {
   }
 
   return <div className="platform-admin-page feature-flags-page">
-    {query.isError && <Alert severity="error">Could not load feature flags. {errorMessage(query.error)}</Alert>}
     <Paper className="feature-flags-panel" elevation={0}>
       <div className="feature-flags-panel-heading">
         <div><span className="eyebrow">Platform availability</span><Typography component="h2">Features</Typography></div>

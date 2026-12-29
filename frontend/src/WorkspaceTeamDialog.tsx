@@ -26,7 +26,6 @@ export default function WorkspaceTeamDialog({ open, onClose, workspaceId }: { op
     <DialogTitle>Workspace team</DialogTitle>
     <DialogContent>
       <Typography color="text.secondary" variant="body2" sx={{ mb: 2 }}>Manage who can access this workspace. Members need an existing ChiefVoice account.</Typography>
-      {team.isError && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage(team.error)}</Alert>}
       {team.isPending ? <LoadingState label="Loading members…" variant="inline" /> : <Stack spacing={1}>
         {team.data?.members.map(member => <div className="team-member-row" key={member.id}>
           <div className="team-member-copy"><strong>{member.display_name}</strong><small>{member.email}</small></div>

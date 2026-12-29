@@ -74,7 +74,7 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
   }
 
   if (query.isPending) return <ResourceGridSkeleton className="provider-card-grid" label="Loading WebSocket connections" />;
-  if (query.isError) return <Alert severity="error">{errorMessage(query.error)}</Alert>;
+  if (query.isError) return <Typography color="text.secondary">WebSocket connections are unavailable. Check the notification and refresh.</Typography>;
   const profiles = query.data.profiles.filter(profile => profile.kind === 'web');
   const providerName = (profile: ProviderProfile) => query.data.catalog.find(option =>
     option.kind === 'web' && option.id === profile.provider)?.label || profile.provider;
@@ -114,7 +114,6 @@ export default function WebSocketPage({ pageMode = 'list' }: { pageMode?: 'list'
               placeholder="Add IP or CIDR and press Enter" helperText="One IPv4 or IPv6 address/CIDR per chip." />
           </div>
         </section>
-        {create.isError && <Alert severity="error">{errorMessage(create.error)}</Alert>}
       </Paper>
       </div>
       </DialogContent>

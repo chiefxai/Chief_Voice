@@ -45,7 +45,6 @@ export default function MCPServersPage({ createRequest, onCreateHandled }: {
   }, [createRequest]);
 
   return <div className="resource-page mcp-page">
-    {query.isError && <Alert severity="error">{errorMessage(query.error)}</Alert>}
     {query.isPending ? <ResourceGridSkeleton className="mcp-server-grid" label="Loading MCP servers" />
       : query.data?.length ? <div className="resource-card-grid mcp-server-grid">{query.data.map(server => <Paper className="resource-card mcp-server-card" key={server.id} elevation={0}>
           <div className="mcp-server-heading">

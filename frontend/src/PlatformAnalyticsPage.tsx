@@ -46,7 +46,6 @@ export default function PlatformAnalyticsPage() {
 
   return <div className="platform-admin-page platform-analytics-page">
     {headerTarget && createPortal(<DateRangeFilter value={dateRange} onApply={range => { setDateRange(range); setUserPage(0); }} />, headerTarget)}
-    {query.isError && <Alert severity="error">Could not load platform analytics. {errorMessage(query.error)}</Alert>}
     {query.isPending ? <Paper className="platform-admin-panel platform-user-usage-panel" elevation={0}>
       <div className="platform-admin-panel-heading"><div><span className="eyebrow">Accounts</span>
         <Typography component="h2">User usage</Typography></div></div>
@@ -63,7 +62,7 @@ export default function PlatformAnalyticsPage() {
           <Typography component="h2">Workspace credit health</Typography></div>
           <Button size="small" onClick={() => navigate('/platform/credits')}>Manage credits</Button></div>
         {creditQuery.isPending ? <div className="platform-billing-loading"><span /><span /><span /></div>
-          : creditQuery.isError ? <div className="platform-billing-unavailable">Credit totals are temporarily unavailable.</div>
+          : creditQuery.isError ? null
           : <>
             <div className="platform-billing-summary">
               <div className="platform-billing-balance"><small>Available now</small><strong>{formatMoney(creditTotals?.balance || 0)}</strong>

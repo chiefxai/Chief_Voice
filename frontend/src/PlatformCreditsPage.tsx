@@ -33,7 +33,6 @@ export default function PlatformCreditsPage() {
   const openGrant = (user: PlatformCreditUser) => { setSelected(user); setAmount(''); setDescription('Manual credit allocation'); };
 
   return <div className="platform-admin-page platform-credits-page">
-    {credits.isError && <Alert severity="error">Could not load user credits. {errorMessage(credits.error)}</Alert>}
     <div className="platform-credits-table-only">
       {credits.isPending ? <TableLoadingSkeleton columns={5} rows={6} label="Loading user credit balances" /> :
         <ResizableTable id="platform-credits" className="platform-credits-table" minWidth={760} columns={[

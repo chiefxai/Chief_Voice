@@ -66,7 +66,6 @@ export default function PlatformCallCapacityPage() {
     source === 'manual' ? 'Admin assigned' : source === 'subscription' ? 'Subscription' : 'Default';
 
   return <div className="platform-admin-page platform-call-capacity-page">
-    {capacity.isError && <Alert severity="error">Could not load call capacity. {errorMessage(capacity.error)}</Alert>}
     <Paper className="platform-capacity-ceilings" elevation={0}>
       <div className="platform-capacity-ceiling-icon"><Gauge size={19} /></div>
       <div className="platform-capacity-ceiling-copy"><strong>Service safeguards</strong>

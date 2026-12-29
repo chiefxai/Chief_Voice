@@ -79,7 +79,6 @@ export default function KnowledgeBasePage({ createRequest, onCreateHandled }: {
   }, [createRequest]);
 
   return <div className="resource-page knowledge-page">
-    {query.isError && <Alert severity="error">{errorMessage(query.error)}</Alert>}
     {query.isPending ? <ResourceGridSkeleton className="knowledge-grid" label="Loading knowledge bases" />
       : query.data?.length ? <div className="resource-card-grid knowledge-grid">{query.data.map(base => <Paper key={base.id} className="resource-card knowledge-card" elevation={0}>
         <div className="knowledge-card-heading">
@@ -135,7 +134,7 @@ export default function KnowledgeBasePage({ createRequest, onCreateHandled }: {
       <DialogTitle>{detail.data?.name || 'Knowledge base sources'}</DialogTitle>
       <DialogContent dividers>
         {detail.isPending ? <LoadingState label="Loading knowledge sources…" variant="section" /> : detail.isError
-          ? <Alert severity="error">{errorMessage(detail.error)}</Alert> : <>
+          ? <Typography color="text.secondary">Knowledge sources are unavailable. Check the notification and refresh.</Typography> : <>
         <Alert severity="info" sx={{ mb: 2 }}>Readable text files and public HTTPS pages are included in post-call evaluations. Binary document extraction is not enabled yet.</Alert>
         <Stack spacing={1.5}>
           <Typography variant="subtitle1" fontWeight={650}>Add a URL</Typography>
