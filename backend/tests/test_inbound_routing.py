@@ -1,9 +1,11 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from voice_platform.inbound_routing import (
     InboundRoutingConflict, InboundRoutingError, InboundRoutingService, InboundRoutingStore,
+    VobizInboundRouting,
 )
 
 
@@ -129,6 +131,35 @@ class InboundRoutingTests(unittest.TestCase):
         self.assertIsNone(adapter.current)
         self.assertEqual(adapter.detached, ["+14155550100"])
         self.assertIsNone(self.store.number_assignment("acct-a", "num-a"))
+
+    def test_vobiz_detach_uses_number_update_unlink_operation(self):
+        captured = {}
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, _limit):
+                return b'{"ok":true}'
+
+        class Opener:
+            def open(self, request, timeout):
+                captured["method"] = request.get_method()
+                captured["url"] = request.full_url
+                captured["body"] = request.data
+                captured["timeout"] = timeout
+                return Response()
+
+        adapter = VobizInboundRouting("auth-id", "auth-token")
+        with patch("voice_platform.inbound_routing.build_opener", return_value=Opener()):
+            adapter.detach_number("+14155550100")
+
+        self.assertEqual(captured["method"], "POST")
+        self.assertTrue(captured["url"].endswith("/numbers/%2B14155550100/application"))
+        self.assertEqual(captured["body"], b'{"unlink_application":true}')
 
 
 if __name__ == "__main__":
