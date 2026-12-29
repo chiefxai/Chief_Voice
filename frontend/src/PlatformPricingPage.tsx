@@ -84,18 +84,22 @@ export default function PlatformPricingPage() {
     setPage(0);
   }
 
-  const headerBreadcrumb = selectedCategory ? <div className="platform-pricing-header-breadcrumbs">
-    <IconButton className="platform-pricing-header-back" aria-label="Back in pricing" title="Back in pricing" onClick={goBack}>
-      <ArrowLeft size={16} />
-    </IconButton>
-    <ChevronRight size={14} aria-hidden="true" />
-    {selectedProvider ? <button type="button" onClick={() => { setSelectedProvider(null); setSelectedModel(null); setPage(0); }}>{serviceName(selectedCategory)}</button>
-      : <strong>{serviceName(selectedCategory)}</strong>}
-    {selectedProvider && <><ChevronRight size={14} aria-hidden="true" />
-      {selectedModel ? <button type="button" onClick={() => { setSelectedModel(null); setPage(0); }}>{providerRows[0]?.provider_label || selectedProvider}</button>
-        : <strong>{providerRows[0]?.provider_label || selectedProvider}</strong>}</>}
-    {selectedModel && <><ChevronRight size={14} aria-hidden="true" /><strong>{selectedModel}</strong></>}
-  </div> : null;
+  const headerBreadcrumb = <div className="platform-pricing-header-breadcrumbs">
+    {selectedCategory && <>
+      <IconButton className="platform-pricing-header-back" aria-label="Back in pricing" title="Back in pricing" onClick={goBack}>
+        <ArrowLeft size={16} />
+      </IconButton>
+      <ChevronRight size={14} aria-hidden="true" />
+      {selectedProvider ? <button type="button" onClick={() => { setSelectedProvider(null); setSelectedModel(null); setPage(0); }}>{serviceName(selectedCategory)}</button>
+        : <strong>{serviceName(selectedCategory)}</strong>}
+      {selectedProvider && <><ChevronRight size={14} aria-hidden="true" />
+        {selectedModel ? <button type="button" onClick={() => { setSelectedModel(null); setPage(0); }}>{providerRows[0]?.provider_label || selectedProvider}</button>
+          : <strong>{providerRows[0]?.provider_label || selectedProvider}</strong>}</>}
+      {selectedModel && <><ChevronRight size={14} aria-hidden="true" /><strong>{selectedModel}</strong></>}
+    </>}
+    <IconButton className="platform-pricing-refresh" aria-label="Refresh prices" title="Refresh prices" disabled={pricing.isFetching || hasUnsavedChanges}
+      onClick={() => { void client.invalidateQueries({ queryKey: ['platform-pricing'] }); }}><RefreshCw size={16} /></IconButton>
+  </div>;
 
   const headerActions = <div className="platform-admin-header-actions">
         <TextField className="platform-pricing-currency" select size="small" label="Currency" value={currency} disabled={pricing.isPending || pricing.isError}
@@ -104,12 +108,10 @@ export default function PlatformPricingPage() {
         </TextField>
         <Button variant="contained" startIcon={<Save size={16} />} disabled={!hasUnsavedChanges || pricing.isPending || pricing.isError || save.isPending}
           onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : 'Save changes'}</Button>
-        <Button className="platform-admin-refresh" variant="outlined" aria-label="Refresh prices" title="Refresh prices" disabled={pricing.isFetching || hasUnsavedChanges}
-          onClick={() => { void client.invalidateQueries({ queryKey: ['platform-pricing'] }); }}><RefreshCw size={16} /></Button>
       </div>;
   return <>
     {headerTarget && createPortal(headerActions, headerTarget)}
-    {breadcrumbTarget && headerBreadcrumb && createPortal(headerBreadcrumb, breadcrumbTarget)}
+    {breadcrumbTarget && createPortal(headerBreadcrumb, breadcrumbTarget)}
     <div className="platform-admin-page platform-pricing-page">
     {pricing.isError && <Alert severity="error">Could not load platform pricing. {errorMessage(pricing.error)}</Alert>}
     {!selectedCategory && pricing.isPending && <>

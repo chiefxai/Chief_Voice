@@ -4002,6 +4002,9 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .platform-pricing-header-breadcrumbs > button { max-width: 150px; overflow: hidden; padding: 0; border: 0; color: var(--cv-violet); background: transparent; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .platform-pricing-header-breadcrumbs > strong { max-width: 220px; overflow: hidden; color: var(--cv-text); text-overflow: ellipsis; white-space: nowrap; }
 .platform-pricing-header-back.MuiIconButton-root { width: 30px; height: 30px; flex: 0 0 30px; margin-left: -5px; color: var(--cv-violet); }
+.platform-pricing-header-breadcrumbs .platform-pricing-refresh.MuiIconButton-root { width: 32px; height: 32px; flex: 0 0 32px; margin-left: 4px; padding: 0; border: 1px solid var(--cv-border); border-radius: 10px; color: var(--cv-muted); }
+.platform-pricing-header-breadcrumbs .platform-pricing-refresh.MuiIconButton-root:hover { border-color: var(--cv-violet); color: var(--cv-violet); }
+.platform-pricing-header-breadcrumbs .platform-pricing-refresh.MuiIconButton-root.Mui-disabled { color: var(--cv-muted); opacity: .55; }
 .date-range-trigger.MuiButton-root { min-width: 0; min-height: 38px; gap: 5px; padding: 5px 10px; border-color: var(--cv-border); color: var(--cv-text); white-space: nowrap; }
 .date-range-trigger .MuiButton-startIcon { margin-right: 3px; color: var(--cv-violet); }
 .date-range-trigger > span { color: var(--cv-muted); font-size: 11px; font-weight: 500; }
