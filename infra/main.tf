@@ -30,6 +30,8 @@ locals {
     "cloudtasks.googleapis.com",
     "compute.googleapis.com",
     "aiplatform.googleapis.com",
+    "speech.googleapis.com",
+    "texttospeech.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
     "servicemanagement.googleapis.com",
@@ -470,6 +472,21 @@ resource "google_project_iam_member" "api_tasks_enqueuer" {
 resource "google_project_iam_member" "api_vertex_ai_user" {
   project = var.project_id
   role    = "roles/aiplatform.user"
+  member  = "serviceAccount:${google_service_account.api.email}"
+}
+
+# The API and media roles share this runtime identity. Cloud Speech-to-Text
+# needs its client role; Text-to-Speech uses the project's enabled API and
+# service-usage permission. No service-account key is required on Cloud Run.
+resource "google_project_iam_member" "api_speech_client" {
+  project = var.project_id
+  role    = "roles/speech.client"
+  member  = "serviceAccount:${google_service_account.api.email}"
+}
+
+resource "google_project_iam_member" "api_service_usage_consumer" {
+  project = var.project_id
+  role    = "roles/serviceusage.serviceUsageConsumer"
   member  = "serviceAccount:${google_service_account.api.email}"
 }
 

@@ -33,7 +33,7 @@ DEFAULT_MODELS = {
     "stt": {"sarvam": "saaras:v4", "gcp": "chirp_3", "sherpa": "indicconformer-ta-ctc-int8"},
     "tts": {"sarvam": "bulbul:v4-flash", "gcp": "en-US-Chirp3-HD-Charon",
             "chiefvoice": "chiefvoice-indic-onnx-v1"},
-    "llm": {"sarvam": "sarvam-105b-conversations", "gcp": "gemini-3.8-flash"},
+    "llm": {"sarvam": "sarvam-105b-conversations", "gcp": "gemini-3.5-flash-lite"},
 }
 
 SARVAM_LANGUAGES = ["en-IN", "hi-IN", "bn-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN", "gu-IN", "pa-IN", "od-IN"]

@@ -10,14 +10,17 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import wave
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from threading import Lock
 from typing import Protocol, cast
 
+import google.auth
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2.id_token import fetch_id_token_credentials
+from google.oauth2 import service_account
 
 from .contracts import ProtocolError
 from .provider_http import post_json
@@ -28,7 +31,7 @@ class STTAdapter(Protocol):
     provider_id: str
 
     def transcribe(self, *, pcm: bytes, model: str, service_url: str,
-                   credentials: dict[str, str]) -> str: ...
+                   credentials: dict[str, str], language: str = "en-US") -> str: ...
 
 
 class TTSAdapter(Protocol):
@@ -116,7 +119,7 @@ class PrivateSherpaSTTAdapter:
     provider_id = "sherpa"
 
     def transcribe(self, *, pcm: bytes, model: str, service_url: str,
-                   credentials: dict[str, str]) -> str:
+                   credentials: dict[str, str], language: str = "en-US") -> str:
         payload = _authorized_post(service_url, "/api/transcribe", {
             "model": model,
             "sample_rate": 24_000,
@@ -127,6 +130,68 @@ class PrivateSherpaSTTAdapter:
             raise ProtocolError("stt_provider_invalid_response")
         text = payload.get("text")
         return text.strip() if isinstance(text, str) else ""
+
+
+def _google_access_token(credentials: dict[str, str]) -> tuple[str, str]:
+    scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+    raw = credentials.get("service_account_json", "").strip()
+    if raw:
+        info = json.loads(raw)
+        credential = service_account.Credentials.from_service_account_info(info, scopes=scopes)
+        project = info.get("project_id", "")
+    else:
+        credential, project = google.auth.default(scopes=scopes)
+    project = project or os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("GCLOUD_PROJECT") or ""
+    with _speech_identity_lock:
+        if not credential.valid:
+            credential.refresh(GoogleAuthRequest())
+    return credential.token, project
+
+
+class GoogleCloudSTTAdapter:
+    provider_id = "gcp"
+
+    def transcribe(self, *, pcm: bytes, model: str, service_url: str,
+                   credentials: dict[str, str], language: str = "en-US") -> str:
+        try:
+            token, project = _google_access_token(credentials)
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            audio = base64.b64encode(pcm).decode("ascii")
+            if model == "chirp_3":
+                if not project:
+                    raise ValueError("Google Cloud project is unavailable")
+                endpoint = ("https://asia-south1-speech.googleapis.com/v2/projects/"
+                            f"{project}/locations/asia-south1/recognizers/_:recognize")
+                body = {
+                    "config": {"explicitDecodingConfig": {
+                                   "encoding": "LINEAR16", "sampleRateHertz": 24000,
+                                   "audioChannelCount": 1,
+                               }, "languageCodes": [language],
+                               "model": "chirp_3", "features": {"enableAutomaticPunctuation": True}},
+                    "content": audio,
+                }
+            else:
+                endpoint = "https://speech.googleapis.com/v1/speech:recognize"
+                body = {
+                    "config": {"encoding": "LINEAR16", "sampleRateHertz": 24000,
+                               "languageCode": language, "model": model,
+                               "enableAutomaticPunctuation": True},
+                    "audio": {"content": audio},
+                }
+            status, payload = post_json(endpoint, body, headers, timeout=35, max_bytes=2_000_000)
+            if not 200 <= status < 300:
+                raise ProtocolError(f"stt_provider_http_{status}")
+            result = json.loads(payload)
+            transcripts = []
+            for item in result.get("results", []):
+                alternatives = item.get("alternatives", []) if isinstance(item, dict) else []
+                if alternatives and isinstance(alternatives[0], dict):
+                    transcripts.append(alternatives[0].get("transcript", ""))
+            return " ".join(value for value in transcripts if isinstance(value, str)).strip()
+        except ProtocolError:
+            raise
+        except Exception as exc:
+            raise ProtocolError("stt_provider_request_failed") from exc
 
 
 class PrivateChiefVoiceTTSAdapter:
@@ -201,6 +266,7 @@ class StageAdapterRegistry:
 
 STAGE_ADAPTERS = StageAdapterRegistry()
 STAGE_ADAPTERS.register("stt", PrivateSherpaSTTAdapter())
+STAGE_ADAPTERS.register("stt", GoogleCloudSTTAdapter())
 STAGE_ADAPTERS.register("tts", PrivateChiefVoiceTTSAdapter())
 STAGE_ADAPTERS.register("tts", CatalogTTSAdapter("sarvam"))
 STAGE_ADAPTERS.register("tts", CatalogTTSAdapter("gcp"))

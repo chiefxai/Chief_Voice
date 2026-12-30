@@ -281,6 +281,7 @@ class ManagedRealtimeRuntime:
         self.tts_adapter = None
         self.stt_model_languages = (stt_model_languages if stt_model_languages is not None else
                                     stage_model_languages("stt", self.stt_provider, self.stt_model))
+        self.stt_languages = agent_model_languages(self.stt_model_languages, self.languages)
         self.tts_model_languages = (tts_model_languages if tts_model_languages is not None else
                                     stage_model_languages("tts", self.tts_provider, self.tts_model))
         self.tts_languages = agent_model_languages(self.tts_model_languages, self.languages)
@@ -320,6 +321,8 @@ class ManagedRealtimeRuntime:
         self.tts_adapter = tts_adapter(self.tts_provider)
         if self.stt_model_languages is None:
             raise ProtocolError("runtime_stt_model_capabilities_unavailable")
+        if not self.stt_languages:
+            raise ProtocolError("runtime_stt_language_unsupported")
         if self.tts_model_languages is None:
             raise ProtocolError("runtime_tts_model_capabilities_unavailable")
         unsupported_stt = unsupported_agent_languages(
@@ -383,6 +386,7 @@ class ManagedRealtimeRuntime:
             f"{self.stt_provider}.ready_check", self.stt_provider, model,
             lambda: self.stt_adapter.transcribe(
                 pcm=silence, model=model, service_url=self.stt_url, credentials=self.stt_credentials,
+                language=self.stt_languages[0],
             ),
             input_duration_ms=500, **self._pcm_metrics(silence),
         )
@@ -541,6 +545,7 @@ class ManagedRealtimeRuntime:
             f"{self.stt_provider}.transcribe", self.stt_provider, model,
             lambda: adapter.transcribe(
                 pcm=pcm, model=model, service_url=self.stt_url, credentials=self.stt_credentials,
+                language=self.stt_languages[0],
             ),
             input_duration_ms=round(len(pcm) / BYTES_PER_MS), **self._pcm_metrics(pcm),
         )

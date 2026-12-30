@@ -53,15 +53,15 @@ type StudioContact = { name: string; phone: string };
 const languagesOf = (agent: AgentProfile) => agent.languages?.length ? agent.languages : [agent.language].filter(Boolean);
 const providerName = (provider: string) => provider === 'gcp' ? 'Google Cloud' : provider === 'sarvam' ? 'Sarvam' : provider;
 const defaultModels = {
-  stt: { sarvam: 'saaras:v4', gcp: 'chirp_3', sherpa: 'parakeet-tdt-ctc-110m-en-int8' },
-  tts: { sarvam: 'bulbul:v4-flash', gcp: 'en-US-Chirp3-HD-Charon' },
-  llm: { sarvam: 'sarvam-105b-conversations', gcp: 'gemini-3.8-flash' },
+  stt: { sarvam: 'saaras:v4', gcp: 'chirp_3', sherpa: 'indicconformer-ta-ctc-int8' },
+  tts: { sarvam: 'bulbul:v4-flash', gcp: 'en-US-Chirp3-HD-Charon', chiefvoice: 'chiefvoice-indic-onnx-v1' },
+  llm: { sarvam: 'sarvam-105b-conversations', gcp: 'gemini-3.5-flash-lite' },
 } as const;
 const blankAgent = (): AgentDraft => ({ name: '', connection_type: 'websocket', call_direction: 'both', inbound_number_id: null,
-  outbound_number_id: null, websocket_connection_id: null, stt_provider: 'sherpa', tts_provider: 'sarvam', llm_provider: 'sarvam',
-  stt_model: defaultModels.stt.sherpa, tts_model: defaultModels.tts.sarvam,
+  outbound_number_id: null, websocket_connection_id: null, stt_provider: 'sherpa', tts_provider: 'chiefvoice', llm_provider: 'gcp',
+  stt_model: defaultModels.stt.sherpa, tts_model: defaultModels.tts.chiefvoice,
   tts_voice: '',
-  llm_model: defaultModels.llm.sarvam, language: 'Tamil', languages: ['Tamil'],
+  llm_model: defaultModels.llm.gcp, language: 'Tamil', languages: ['Tamil'],
   knowledge_base_ids: [], post_call_knowledge_base_ids: [],
   live_prompt: 'You are a helpful voice assistant. Answer clearly and concisely.',
   post_call_enabled: false, post_call_prompt: 'Summarize the conversation and next steps.',

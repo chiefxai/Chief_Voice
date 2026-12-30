@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import google.auth
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 from google.oauth2.id_token import fetch_id_token
@@ -147,21 +148,22 @@ def _sarvam_preview(model: str, voice: str, text: str, language_code: str,
 def _gcp_preview(model: str, voice: str, text: str, language_code: str,
                  credentials: dict[str, str]) -> PreviewAudio:
     secret = credentials.get("service_account_json", "").strip()
-    if not secret:
-        raise VoicePreviewError(503, "Google Cloud TTS credentials are not configured by a platform admin.")
     try:
-        info = json.loads(secret)
-        if not isinstance(info, dict):
-            raise ValueError("invalid service account")
-        credential = service_account.Credentials.from_service_account_info(
-            info, scopes=["https://www.googleapis.com/auth/cloud-platform"],
-        )
+        scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+        if secret:
+            info = json.loads(secret)
+            if not isinstance(info, dict):
+                raise ValueError("invalid service account")
+            credential = service_account.Credentials.from_service_account_info(info, scopes=scopes)
+            project_id = info.get("project_id")
+        else:
+            credential, project_id = google.auth.default(scopes=scopes)
         credential.refresh(GoogleAuthRequest())
     except Exception as exc:
-        raise VoicePreviewError(503, "Google Cloud TTS credentials are invalid or unavailable.") from exc
+        raise VoicePreviewError(503, "Google Cloud TTS identity is unavailable.") from exc
     headers = {"Authorization": f"Bearer {credential.token}"}
-    if isinstance(info.get("project_id"), str) and info["project_id"]:
-        headers["x-goog-user-project"] = info["project_id"]
+    if isinstance(project_id, str) and project_id:
+        headers["x-goog-user-project"] = project_id
     payload = _request_json("https://texttospeech.googleapis.com/v1/text:synthesize", {
         "input": {"text": text},
         "voice": {"languageCode": language_code, "name": voice},
