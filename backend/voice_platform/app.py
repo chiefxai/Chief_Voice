@@ -3765,6 +3765,38 @@ async def update_agent_version(customer_id: str, agent_id: UUID, version_number:
     return {"agent": saved, "saved_version": version_number, "current_version": current_version}
 
 
+@app.post("/customers/{customer_id}/agents/{agent_id}/versions/{version_number}/activate")
+async def activate_agent_version(customer_id: str, agent_id: UUID, version_number: int,
+                                 request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    store = request.app.state.agents
+    agent_id = str(agent_id)
+    existing = await asyncio.to_thread(store.get, customer_id, agent_id)
+    if existing is None:
+        raise HTTPException(404, "Agent not found")
+    version = await asyncio.to_thread(store.get_version, customer_id, agent_id, version_number)
+    if version is None:
+        raise HTTPException(404, "Agent version not found")
+    try:
+        body = AgentBody.model_validate({**existing, **version["snapshot"]})
+        body = await validate_agent_stages(body, request)
+        await validate_agent_connection(customer_id, body, request)
+        await validate_agent_knowledge(customer_id, body, request)
+        await validate_agent_mcp(customer_id, body, request)
+        saved = await save_agent_with_inbound_routing(customer_id, body, request, agent_id,
+                                                       version_action="none")
+    except LookupError as exc:
+        raise HTTPException(404, "Agent not found") from exc
+    except (ValueError, SchemaError, sqlite3.IntegrityError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    activated = await asyncio.to_thread(store.set_active_version, customer_id, agent_id, version_number)
+    if not activated:
+        raise HTTPException(404, "Agent version not found")
+    saved["active_version_number"] = version_number
+    return {"agent": saved, "active_version": version_number}
+
+
 async def _synthesize_customer_voice_preview(
     request: Request, provider_id: str, model_id: str, voice_id: str,
     language_code: str | None, text: str | None, languages: list[str], gender: str | None = None,

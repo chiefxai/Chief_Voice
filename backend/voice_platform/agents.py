@@ -73,7 +73,8 @@ class AgentStore:
                     tts_voice TEXT NOT NULL DEFAULT '',
                     llm_model TEXT NOT NULL DEFAULT 'sarvam-105b-conversations',
                     post_call_model TEXT,
-                    post_call_provider TEXT NOT NULL DEFAULT 'sarvam'
+                    post_call_provider TEXT NOT NULL DEFAULT 'sarvam',
+                    active_version_number INTEGER
                 );
                 CREATE INDEX IF NOT EXISTS agent_profiles_customer
                     ON agent_profiles(customer_id, updated_at DESC);
@@ -117,6 +118,7 @@ class AgentStore:
                 ("llm_model", "TEXT NOT NULL DEFAULT 'sarvam-105b-conversations'"),
                 ("post_call_model", "TEXT"),
                 ("post_call_provider", "TEXT NOT NULL DEFAULT 'sarvam'"),
+                ("active_version_number", "INTEGER"),
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE agent_profiles ADD COLUMN {name} {declaration}")
@@ -141,6 +143,13 @@ class AgentStore:
                         "VALUES (?, ?, ?, 1, ?, ?, ?)",
                         (str(uuid4()), row["customer_id"], row["id"], _json(snapshot), row["updated_at"], row["updated_at"]),
                     )
+                if row["active_version_number"] is None:
+                    latest = db.execute(
+                        "SELECT MAX(version_number) FROM agent_versions WHERE customer_id=? AND agent_id=?",
+                        (row["customer_id"], row["id"]),
+                    ).fetchone()[0]
+                    db.execute("UPDATE agent_profiles SET active_version_number=? WHERE customer_id=? AND id=?",
+                               (latest or 1, row["customer_id"], row["id"]))
 
     @staticmethod
     def _profile(row: sqlite3.Row) -> dict:
@@ -170,6 +179,7 @@ class AgentStore:
             "criteria": json.loads(row["criteria_json"]),
             "output_schema": json.loads(row["output_schema_json"]),
             "created_at": row["created_at"], "updated_at": row["updated_at"],
+            "active_version_number": row["active_version_number"],
         }
 
     def list(self, customer_id: str) -> list[dict]:
@@ -194,22 +204,26 @@ class AgentStore:
     @staticmethod
     def _version_snapshot(profile: dict) -> dict:
         return {key: value for key, value in profile.items()
-                if key not in {"id", "created_at", "updated_at", "core_engine"}}
+                if key not in {"id", "created_at", "updated_at", "core_engine", "active_version_number"}}
 
     @staticmethod
     def _record_version(db, customer_id: str, agent_id: str, profile: dict, created_at: str,
-                        *, force_new: bool = False) -> int:
+                        *, force_new: bool = False, version_number: int | None = None) -> int:
         snapshot = AgentStore._version_snapshot(profile)
         latest = db.execute(
             "SELECT version_number, snapshot_json FROM agent_versions WHERE customer_id=? AND agent_id=? "
             "ORDER BY version_number DESC LIMIT 1", (customer_id, agent_id),
         ).fetchone()
-        if latest and not force_new:
+        selected = db.execute(
+            "SELECT version_number FROM agent_versions WHERE customer_id=? AND agent_id=? AND version_number=?",
+            (customer_id, agent_id, version_number),
+        ).fetchone() if version_number is not None else latest
+        if selected and not force_new:
             db.execute(
                 "UPDATE agent_versions SET snapshot_json=?, updated_at=? WHERE customer_id=? AND agent_id=? AND version_number=?",
-                (_json(snapshot), created_at, customer_id, agent_id, latest["version_number"]),
+                (_json(snapshot), created_at, customer_id, agent_id, selected["version_number"]),
             )
-            return int(latest["version_number"])
+            return int(selected["version_number"])
         version_number = int(latest["version_number"]) + 1 if latest else 1
         db.execute(
             "INSERT INTO agent_versions (id, customer_id, agent_id, version_number, snapshot_json, created_at, updated_at) "
@@ -227,7 +241,10 @@ class AgentStore:
                 "WHERE customer_id=? AND agent_id=? ORDER BY version_number DESC",
                 (customer_id, agent_id),
             ).fetchall()
-            current_version = int(rows[0]["version_number"]) if rows else None
+            profile = db.execute("SELECT active_version_number FROM agent_profiles WHERE customer_id=? AND id=?",
+                                 (customer_id, agent_id)).fetchone()
+            current_version = (int(profile["active_version_number"]) if profile and profile["active_version_number"]
+                               else int(rows[0]["version_number"]) if rows else None)
             return [{"version": int(row["version_number"]), "created_at": row["created_at"],
                      "updated_at": row["updated_at"] or row["created_at"],
                      "is_current": int(row["version_number"]) == current_version,
@@ -254,6 +271,15 @@ class AgentStore:
                 "UPDATE agent_versions SET snapshot_json=?, updated_at=? "
                 "WHERE customer_id=? AND agent_id=? AND version_number=?",
                 (_json(clean_snapshot), now, customer_id, agent_id, version_number),
+            )
+            return result.rowcount == 1
+
+    def set_active_version(self, customer_id: str, agent_id: str, version_number: int) -> bool:
+        with self._connection() as db:
+            result = db.execute(
+                "UPDATE agent_profiles SET active_version_number=? WHERE customer_id=? AND id=? "
+                "AND EXISTS (SELECT 1 FROM agent_versions WHERE customer_id=? AND agent_id=? AND version_number=?)",
+                (version_number, customer_id, agent_id, customer_id, agent_id, version_number),
             )
             return result.rowcount == 1
 
@@ -381,9 +407,18 @@ class AgentStore:
             row = db.execute("SELECT * FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, profile_id)).fetchone()
             profile = self._profile(row)
             if version_action == "new":
-                self._record_version(db, customer_id, profile_id, profile, now, force_new=True)
+                version_number = self._record_version(db, customer_id, profile_id, profile, now, force_new=True)
+                db.execute("UPDATE agent_profiles SET active_version_number=? WHERE customer_id=? AND id=?",
+                           (version_number, customer_id, profile_id))
+                profile["active_version_number"] = version_number
             elif version_action == "update_current":
-                self._record_version(db, customer_id, profile_id, profile, now)
+                selected_version = profile.get("active_version_number")
+                version_number = self._record_version(db, customer_id, profile_id, profile, now,
+                                                      version_number=selected_version)
+                if selected_version is None:
+                    db.execute("UPDATE agent_profiles SET active_version_number=? WHERE customer_id=? AND id=?",
+                               (version_number, customer_id, profile_id))
+                    profile["active_version_number"] = version_number
             return profile
 
     def delete(self, customer_id: str, agent_id: str) -> bool:

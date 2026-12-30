@@ -367,7 +367,7 @@ export type AgentProfile = { id: string; name: string; core_engine: string; stt_
   knowledge_base_ids: string[]; post_call_knowledge_base_ids: string[];
   post_call_webhook_url?: string | null; post_call_webhook_token_env?: string | null; post_call_mcp_servers?: MCPServerProfile[];
   post_call_mcp_server_ids: string[];
-  created_at?: string; updated_at?: string };
+  created_at?: string; updated_at?: string; active_version_number?: number | null };
 export type AgentVersion = { version: number; created_at: string; updated_at: string; is_current: boolean;
   snapshot: Partial<AgentProfile> };
 export type AgentVersions = { agent_id: string; current_version: number; versions: AgentVersion[] };
@@ -439,6 +439,9 @@ export const createAgentVersion = async (agentId: string, body: object) =>
 export const updateAgentVersion = async (agentId: string, version: number, body: object) =>
   (await api.put<{ agent: AgentProfile; saved_version: number; current_version: number }>(
     `${customerPath}/agents/${encodeURIComponent(agentId)}/versions/${version}`, body)).data;
+export const activateAgentVersion = async (agentId: string, version: number) =>
+  (await api.post<{ agent: AgentProfile; active_version: number }>(
+    `${customerPath}/agents/${encodeURIComponent(agentId)}/versions/${version}/activate`)).data;
 export const getKnowledgeBasesPage = async (limit = 100, offset = 0) => {
   const data = (await api.get<{ knowledge_bases: KnowledgeBase[]; pagination: PageInfo }>(`${customerPath}/knowledge-bases`, {
     params: { limit, offset },

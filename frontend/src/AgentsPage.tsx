@@ -5,7 +5,7 @@ import {
   FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { ArrowLeft, AudioLines, BookOpen, Check, ChevronDown, CircleDot, Mic, MicOff, Pencil, Play, Plus, RefreshCw, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
-import { AgentProfile, AgentTTSVoice, AgentVersion, api, createAgentVersion, customerPath, errorMessage, getAgents, getAgentVersions, getInboundRoutingPreview, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, isOutboundComplete, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode, updateAgentVersion } from './api';
+import { AgentProfile, AgentTTSVoice, AgentVersion, activateAgentVersion, api, createAgentVersion, customerPath, errorMessage, getAgents, getAgentVersions, getInboundRoutingPreview, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, isOutboundComplete, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode, updateAgentVersion } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -420,7 +420,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['agents'], queryFn: getAgents });
   const versionsQuery = useQuery({ queryKey: ['agent-versions', agentId], queryFn: () => getAgentVersions(agentId!),
-    enabled: pageMode === 'edit' && Boolean(agentId) });
+    enabled: (pageMode === 'edit' || pageMode === 'detail') && Boolean(agentId) });
   const knowledgeBases = useQuery({ queryKey: ['knowledge-bases'], queryFn: getKnowledgeBases });
   const mcpServers = useQuery({ queryKey: ['mcp-servers'], queryFn: getMCPServers });
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
@@ -629,6 +629,16 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     void client.invalidateQueries({ queryKey: ['agent-versions', result.agent.id] });
     notify(`Saved as version v${result.current_version}.`, 'success');
   }, onError: error => { if (!(error instanceof Error && error.message === 'invalid_schema_json')) notify(errorMessage(error), 'error'); } });
+  const activateVersion = useMutation({ mutationFn: async (version: number) => {
+    if (!agentId) throw new Error('An agent is required to activate a version.');
+    return activateAgentVersion(agentId, version);
+  }, onSuccess: result => {
+    setSelectedVersionNumber(result.active_version);
+    setActiveStudio(current => current?.id === result.agent.id ? result.agent : current);
+    void client.invalidateQueries({ queryKey: ['agents'] });
+    void client.invalidateQueries({ queryKey: ['agent-versions', result.agent.id] });
+    notify(`Version v${result.active_version} is now the default.`, 'success');
+  }, onError: error => notify(errorMessage(error), 'error') });
   const removeAgent = useMutation({ mutationFn: async (agent: AgentProfile) => api.delete(`${customerPath}/agents/${agent.id}`),
     onSuccess: (_, agent) => { setRemove(null); if (activeStudio?.id === agent.id) setActiveStudio(null);
       notify('Agent removed.', 'success'); void client.invalidateQueries({ queryKey: ['agents'] });
@@ -644,7 +654,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     }
   }, [agentId]);
   useEffect(() => {
-    if (pageMode === 'edit' && selectedVersionNumber == null && versionsQuery.data?.current_version) {
+    if ((pageMode === 'edit' || pageMode === 'detail') && selectedVersionNumber == null && versionsQuery.data?.current_version) {
       setSelectedVersionNumber(versionsQuery.data.current_version);
     }
   }, [pageMode, selectedVersionNumber, versionsQuery.data]);
@@ -881,18 +891,44 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     openEditor({ ...selectedAgent, ...version.snapshot } as AgentProfile);
   }
 
+  const currentVersion = versionsQuery.data?.current_version || selectedAgent?.active_version_number || 1;
+  const previewVersion = versionsQuery.data?.versions.find(version => version.version === selectedVersionNumber);
+  const profileAgent = selectedAgent && pageMode === 'detail' && previewVersion
+    ? { ...selectedAgent, ...previewVersion.snapshot } as AgentProfile : selectedAgent;
+
   const detailHeaderActions = selectedAgent && canWrite && pageMode === 'detail'
     ? <div className="agent-detail-page-actions">
       <IconButton aria-label="Back to agents" title="Back to agents" onClick={() => navigate('/agents')}>
         <ArrowLeft size={18} />
       </IconButton>
-      <Button size="small" aria-label="Test agent" startIcon={<Mic size={15} />} onClick={() => setActiveStudio(selectedAgent)}>Test agent</Button>
+      <Button className="agent-detail-version-select" size="small" variant="outlined"
+        disabled={versionsQuery.isPending || !versionsQuery.data?.versions.length}
+        aria-label={`Viewing version ${selectedVersionNumber || currentVersion}`}
+        onClick={event => setVersionMenuAnchor(event.currentTarget)}>
+        <span>v{selectedVersionNumber || currentVersion}</span><ChevronDown size={15} />
+      </Button>
+      <Menu className="agent-version-menu" anchorEl={versionMenuAnchor} open={Boolean(versionMenuAnchor)} onClose={() => setVersionMenuAnchor(null)}>
+        {(versionsQuery.data?.versions || []).map(version => <MenuItem key={version.version}
+          selected={selectedVersionNumber === version.version} onClick={() => {
+            setVersionMenuAnchor(null);
+            setSelectedVersionNumber(version.version);
+          }}>
+          <span>v{version.version}{version.is_current ? ' · Default' : ''}</span>
+          <small>{new Date(version.updated_at).toLocaleString()}</small>
+        </MenuItem>)}
+      </Menu>
+      <Button size="small" variant="outlined" startIcon={<Check size={15} />} aria-label="Set selected version as default"
+        title="Set the selected version as the active agent configuration"
+        disabled={!selectedVersionNumber || selectedVersionNumber === currentVersion
+          || activateVersion.isPending} onClick={() => selectedVersionNumber && activateVersion.mutate(selectedVersionNumber)}>
+        {activateVersion.isPending ? 'Setting…' : 'Set default'}
+      </Button>
+      <Button size="small" aria-label="Test agent" startIcon={<Mic size={15} />} onClick={() => profileAgent && setActiveStudio(profileAgent)}>Test agent</Button>
       <Button size="small" variant="contained" aria-label="Configure agent" startIcon={<Pencil size={15} />}
         onClick={() => navigate(`/agents/${encodeURIComponent(selectedAgent.id)}/edit`)}>Configure agent</Button>
       <IconButton color="error" aria-label={`Delete ${selectedAgent.name}`} title="Delete agent"
         onClick={() => setRemove(selectedAgent)}><Trash2 size={17} /></IconButton>
     </div> : null;
-  const currentVersion = versionsQuery.data?.current_version || 1;
   const editorCanSave = Boolean(form.name.trim() && form.stt_provider && form.tts_provider && form.llm_provider
     && form.languages.length && form.live_prompt.trim() && connectionValid && !customTtsVoiceNeedsPreview
     && !(inboundRoutingPreview.data?.has_existing_application && !form.allow_inbound_routing_override));
@@ -915,7 +951,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</Button>
     <Button size="small" variant="contained" title="Create a new version from the current changes"
       disabled={!editorCanSave || save.isPending || saveVersion.isPending}
-      onClick={() => saveVersion.mutate()}>{saveVersion.isPending ? 'Saving…' : 'Save version'}</Button>
+      onClick={() => saveVersion.mutate()}>{saveVersion.isPending ? 'Saving…' : 'Save As'}</Button>
   </div> : null;
   const agentHeaderActions = detailHeaderActions;
   useEffect(() => {
@@ -929,46 +965,46 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       : <ResourceGridSkeleton className="agent-grid" label="Loading agents" />
       : query.isError ? null
         : isEditorPage ? null
-        : agentId ? selectedAgent ? <main className="agent-profile-page">
+        : agentId ? profileAgent ? <main className="agent-profile-page">
           <section className="agent-profile-summary">
             <span className="agent-profile-avatar"><AudioLines size={23} /></span>
-            <div className="agent-profile-summary-copy"><div className="agent-profile-title-row"><Typography component="h2" variant="h4">{selectedAgent.name}</Typography>
+            <div className="agent-profile-summary-copy"><div className="agent-profile-title-row"><Typography component="h2" variant="h4">{profileAgent.name}</Typography>
               <Chip size="small" className="agent-profile-ready" icon={<Check size={13} />} label="Ready" /></div>
-              <Typography className="agent-detail-description" variant="body2">{selectedAgent.connection_type === 'telephony'
-                ? `Handles ${directionLabel(selectedAgent.call_direction).toLowerCase()} phone calls in ${languagesOf(selectedAgent).join(' and ')}.`
-                : `Web and mobile voice agent in ${languagesOf(selectedAgent).join(' and ')}.`}</Typography></div>
+              <Typography className="agent-detail-description" variant="body2">{profileAgent.connection_type === 'telephony'
+                ? `Handles ${directionLabel(profileAgent.call_direction).toLowerCase()} phone calls in ${languagesOf(profileAgent).join(' and ')}.`
+                : `Web and mobile voice agent in ${languagesOf(profileAgent).join(' and ')}.`}</Typography></div>
           </section>
           <div className="agent-profile-top-grid">
             <section className="agent-profile-section agent-profile-conversation"><header><Typography variant="h6">Conversation setup</Typography>
               <Typography variant="body2">Speech and language models used by this agent.</Typography></header>
-              {[{ key: 'STT', title: 'Speech to text', provider: selectedAgent.stt_provider, model: selectedAgent.stt_model, icon: <Mic size={18} /> },
-                { key: 'LLM', title: 'Language model', provider: selectedAgent.llm_provider, model: selectedAgent.llm_model, icon: <AudioLines size={18} /> },
-                { key: 'TTS', title: 'Text to speech', provider: selectedAgent.tts_provider, model: selectedAgent.tts_model, icon: <Volume2 size={18} /> }].map(stage =>
+              {[{ key: 'STT', title: 'Speech to text', provider: profileAgent.stt_provider, model: profileAgent.stt_model, icon: <Mic size={18} /> },
+                { key: 'LLM', title: 'Language model', provider: profileAgent.llm_provider, model: profileAgent.llm_model, icon: <AudioLines size={18} /> },
+                { key: 'TTS', title: 'Text to speech', provider: profileAgent.tts_provider, model: profileAgent.tts_model, icon: <Volume2 size={18} /> }].map(stage =>
                   <div className="agent-profile-stage" key={stage.key}><span>{stage.icon}</span><div><small>{stage.key} · {stage.title}</small>
                     <strong>{providerName(stage.provider)} · {stageModelLabel(stage.provider, stage.model)}</strong></div></div>)}
             </section>
             <section className="agent-profile-section agent-profile-voice"><header><Typography variant="h6">Voice & language</Typography>
               <Typography variant="body2">The voice callers hear.</Typography></header>
-              <div className="agent-profile-language-chips">{languagesOf(selectedAgent).map(language => <Chip size="small" key={language} label={language} />)}</div>
-              <div className="agent-profile-voice-name"><small>Selected voice</small><strong>{displayVoiceName(selectedAgent)}</strong></div>
+              <div className="agent-profile-language-chips">{languagesOf(profileAgent).map(language => <Chip size="small" key={language} label={language} />)}</div>
+              <div className="agent-profile-voice-name"><small>Selected voice</small><strong>{displayVoiceName(profileAgent)}</strong></div>
               <Button className="agent-profile-preview" size="small" variant="outlined" startIcon={<Play size={15} />}
-                onClick={() => { setActiveStudio(selectedAgent); }}>Preview voice</Button>
+                onClick={() => { setActiveStudio(profileAgent); }}>Preview voice</Button>
             </section>
           </div>
           <section className="agent-profile-section agent-profile-routing"><header><Typography variant="h6">Call routing</Typography>
             <Typography variant="body2">Numbers used to reach or call from this agent.</Typography></header>
-            {selectedAgent.connection_type === 'telephony' ? <div className="agent-profile-routing-grid">
-              {selectedAgent.call_direction !== 'outbound' && <div><small>Inbound number</small><strong>{numberLabel(selectedAgent.inbound_number_id)}</strong></div>}
-              {selectedAgent.call_direction !== 'inbound' && <div><small>Outbound number</small><strong>{numberLabel(selectedAgent.outbound_number_id)}</strong></div>}
-              <div><small>Direction</small><strong>{directionLabel(selectedAgent.call_direction)}</strong></div>
+            {profileAgent.connection_type === 'telephony' ? <div className="agent-profile-routing-grid">
+              {profileAgent.call_direction !== 'outbound' && <div><small>Inbound number</small><strong>{numberLabel(profileAgent.inbound_number_id)}</strong></div>}
+              {profileAgent.call_direction !== 'inbound' && <div><small>Outbound number</small><strong>{numberLabel(profileAgent.outbound_number_id)}</strong></div>}
+              <div><small>Direction</small><strong>{directionLabel(profileAgent.call_direction)}</strong></div>
             </div> : <div className="agent-profile-routing-grid"><div><small>Connection</small><strong>Direct WebSocket</strong></div>
-              <div><small>Reusable connection</small><strong>{providerProfiles.data?.profiles.find(profile => profile.id === selectedAgent.websocket_connection_id)?.label || 'Default WebSocket'}</strong></div>
+              <div><small>Reusable connection</small><strong>{providerProfiles.data?.profiles.find(profile => profile.id === profileAgent.websocket_connection_id)?.label || 'Default WebSocket'}</strong></div>
               <div><small>Clients</small><strong>Web and mobile apps</strong></div></div>}
           </section>
           <section className="agent-profile-section"><header><Typography variant="h6">Knowledge bases</Typography>
             <Typography variant="body2">Knowledge collections attached to this agent.</Typography></header>
             <div className="agent-profile-knowledge-grid">{['live','post'].map(kind => {
-              const ids = kind === 'live' ? selectedAgent.knowledge_base_ids || [] : selectedAgent.post_call_knowledge_base_ids || [];
+              const ids = kind === 'live' ? profileAgent.knowledge_base_ids || [] : profileAgent.post_call_knowledge_base_ids || [];
               return <div className="agent-profile-knowledge-card" key={kind}><small>{kind === 'live' ? 'Live knowledge' : 'Post-call knowledge'}</small>
                 {ids.length ? <div className="agent-profile-knowledge-items">{ids.map(id => { const base = knowledgeBases.data?.find(item => item.id === id);
                   return <Chip size="small" key={id} icon={<BookOpen size={14} />} label={base?.name || 'Unavailable knowledge base'} />; })}</div>
@@ -977,20 +1013,20 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
             })}</div>
           </section>
           <section className="agent-profile-section"><header className="agent-profile-analysis-heading"><div><Typography variant="h6">Post-call analysis</Typography>
-            <Typography variant="body2">Review and summarize completed calls.</Typography></div><Chip size="small" label={selectedAgent.post_call_enabled ? 'Enabled' : 'Disabled'} /></header>
-            <div className="agent-profile-analysis-grid"><div><small>Model</small><strong>{providerName(selectedAgent.post_call_provider)} · {selectedAgent.post_call_model || 'Provider default'}</strong></div>
-              <div><small>Webhook</small><strong>{selectedAgent.post_call_webhook_url || 'Not configured'}</strong></div>
-              <div><small>Evaluation criteria</small><strong>{selectedAgent.post_call_enabled ? selectedAgent.criteria.join(' · ') || 'None configured' : 'Not active'}</strong></div></div>
-            {selectedAgent.post_call_enabled && <details className="agent-profile-prompt"><summary>Post-call instructions and output schema</summary>
-              <Typography variant="body2">{selectedAgent.post_call_prompt || 'No post-call prompt configured.'}</Typography>
-              <pre className="json-view">{JSON.stringify(selectedAgent.output_schema, null, 2)}</pre></details>}
+            <Typography variant="body2">Review and summarize completed calls.</Typography></div><Chip size="small" label={profileAgent.post_call_enabled ? 'Enabled' : 'Disabled'} /></header>
+            <div className="agent-profile-analysis-grid"><div><small>Model</small><strong>{providerName(profileAgent.post_call_provider)} · {profileAgent.post_call_model || 'Provider default'}</strong></div>
+              <div><small>Webhook</small><strong>{profileAgent.post_call_webhook_url || 'Not configured'}</strong></div>
+              <div><small>Evaluation criteria</small><strong>{profileAgent.post_call_enabled ? profileAgent.criteria.join(' · ') || 'None configured' : 'Not active'}</strong></div></div>
+            {profileAgent.post_call_enabled && <details className="agent-profile-prompt"><summary>Post-call instructions and output schema</summary>
+              <Typography variant="body2">{profileAgent.post_call_prompt || 'No post-call prompt configured.'}</Typography>
+              <pre className="json-view">{JSON.stringify(profileAgent.output_schema, null, 2)}</pre></details>}
           </section>
           <section className="agent-profile-section"><header><Typography variant="h6">Behavior & tools</Typography>
             <Typography variant="body2">Instructions and tools available to the agent.</Typography></header>
-            <details className="agent-profile-prompt"><summary>Live instructions</summary><Typography variant="body2">{selectedAgent.live_prompt}</Typography></details>
-            <div className="agent-profile-analysis-grid"><div><small>Reusable MCP servers</small><strong>{selectedAgent.post_call_mcp_server_ids?.length || 0} attached</strong></div>
-              <div><small>Custom MCP servers</small><strong>{selectedAgent.post_call_mcp_servers?.length || 0} configured</strong></div>
-              <div><small>Core engine</small><strong>{selectedAgent.core_engine}</strong></div></div>
+            <details className="agent-profile-prompt"><summary>Live instructions</summary><Typography variant="body2">{profileAgent.live_prompt}</Typography></details>
+            <div className="agent-profile-analysis-grid"><div><small>Reusable MCP servers</small><strong>{profileAgent.post_call_mcp_server_ids?.length || 0} attached</strong></div>
+              <div><small>Custom MCP servers</small><strong>{profileAgent.post_call_mcp_servers?.length || 0} configured</strong></div>
+              <div><small>Core engine</small><strong>{profileAgent.core_engine}</strong></div></div>
           </section>
         </main> : null
         : agents.length ? <div className="resource-card-grid agent-grid">{agents.map(agent => <Paper key={agent.id} component="div"
