@@ -77,7 +77,22 @@ class AgentStore:
                 );
                 CREATE INDEX IF NOT EXISTS agent_profiles_customer
                     ON agent_profiles(customer_id, updated_at DESC);
+                CREATE TABLE IF NOT EXISTS agent_versions (
+                    id TEXT PRIMARY KEY,
+                    customer_id TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    version_number INTEGER NOT NULL CHECK(version_number > 0),
+                    snapshot_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT,
+                    UNIQUE(customer_id, agent_id, version_number)
+                );
+                CREATE INDEX IF NOT EXISTS agent_versions_history
+                    ON agent_versions(customer_id, agent_id, version_number DESC);
             """)
+            version_columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_versions)")}
+            if "updated_at" not in version_columns:
+                db.execute("ALTER TABLE agent_versions ADD COLUMN updated_at TEXT")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_profiles)")}
             for name in ("stt_provider", "tts_provider", "llm_provider"):
                 if name not in columns:
@@ -110,6 +125,22 @@ class AgentStore:
                 ON agent_profiles(customer_id, inbound_number_id)
                 WHERE connection_type = 'telephony' AND inbound_number_id IS NOT NULL
             """)
+            # Existing agents receive a baseline version the first time this
+            # migration runs, so their current prompt/config is restorable.
+            rows = db.execute("SELECT * FROM agent_profiles").fetchall()
+            for row in rows:
+                has_versions = db.execute(
+                    "SELECT 1 FROM agent_versions WHERE customer_id=? AND agent_id=? LIMIT 1",
+                    (row["customer_id"], row["id"]),
+                ).fetchone()
+                if not has_versions:
+                    profile = self._profile(row)
+                    snapshot = self._version_snapshot(profile)
+                    db.execute(
+                        "INSERT INTO agent_versions (id, customer_id, agent_id, version_number, snapshot_json, created_at, updated_at) "
+                        "VALUES (?, ?, ?, 1, ?, ?, ?)",
+                        (str(uuid4()), row["customer_id"], row["id"], _json(snapshot), row["updated_at"], row["updated_at"]),
+                    )
 
     @staticmethod
     def _profile(row: sqlite3.Row) -> dict:
@@ -160,7 +191,76 @@ class AgentStore:
             row = db.execute("SELECT * FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, agent_id)).fetchone()
             return self._profile(row) if row else None
 
-    def save(self, customer_id: str, body: dict, agent_id: str | None = None) -> dict:
+    @staticmethod
+    def _version_snapshot(profile: dict) -> dict:
+        return {key: value for key, value in profile.items()
+                if key not in {"id", "created_at", "updated_at", "core_engine"}}
+
+    @staticmethod
+    def _record_version(db, customer_id: str, agent_id: str, profile: dict, created_at: str,
+                        *, force_new: bool = False) -> int:
+        snapshot = AgentStore._version_snapshot(profile)
+        latest = db.execute(
+            "SELECT version_number, snapshot_json FROM agent_versions WHERE customer_id=? AND agent_id=? "
+            "ORDER BY version_number DESC LIMIT 1", (customer_id, agent_id),
+        ).fetchone()
+        if latest and not force_new:
+            db.execute(
+                "UPDATE agent_versions SET snapshot_json=?, updated_at=? WHERE customer_id=? AND agent_id=? AND version_number=?",
+                (_json(snapshot), created_at, customer_id, agent_id, latest["version_number"]),
+            )
+            return int(latest["version_number"])
+        version_number = int(latest["version_number"]) + 1 if latest else 1
+        db.execute(
+            "INSERT INTO agent_versions (id, customer_id, agent_id, version_number, snapshot_json, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (str(uuid4()), customer_id, agent_id, version_number, _json(snapshot), created_at, created_at),
+        )
+        return version_number
+
+    def list_versions(self, customer_id: str, agent_id: str) -> list[dict]:
+        with self._connection() as db:
+            if not db.execute("SELECT 1 FROM agent_profiles WHERE customer_id=? AND id=?", (customer_id, agent_id)).fetchone():
+                return []
+            rows = db.execute(
+                "SELECT version_number, snapshot_json, created_at, updated_at FROM agent_versions "
+                "WHERE customer_id=? AND agent_id=? ORDER BY version_number DESC",
+                (customer_id, agent_id),
+            ).fetchall()
+            current_version = int(rows[0]["version_number"]) if rows else None
+            return [{"version": int(row["version_number"]), "created_at": row["created_at"],
+                     "updated_at": row["updated_at"] or row["created_at"],
+                     "is_current": int(row["version_number"]) == current_version,
+                     "snapshot": json.loads(row["snapshot_json"])} for row in rows]
+
+    def get_version(self, customer_id: str, agent_id: str, version_number: int) -> dict | None:
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT snapshot_json, created_at, updated_at FROM agent_versions "
+                "WHERE customer_id=? AND agent_id=? AND version_number=?",
+                (customer_id, agent_id, version_number),
+            ).fetchone()
+            return {"version": version_number, "created_at": row["created_at"],
+                    "updated_at": row["updated_at"] or row["created_at"],
+                    "snapshot": json.loads(row["snapshot_json"])} if row else None
+
+    def update_version_snapshot(self, customer_id: str, agent_id: str, version_number: int,
+                                snapshot: dict, updated_at: str | None = None) -> bool:
+        now = updated_at or _now()
+        clean_snapshot = {key: value for key, value in snapshot.items()
+                          if key not in {"id", "created_at", "updated_at", "core_engine", "allow_inbound_routing_override"}}
+        with self._connection() as db:
+            result = db.execute(
+                "UPDATE agent_versions SET snapshot_json=?, updated_at=? "
+                "WHERE customer_id=? AND agent_id=? AND version_number=?",
+                (_json(clean_snapshot), now, customer_id, agent_id, version_number),
+            )
+            return result.rowcount == 1
+
+    def save(self, customer_id: str, body: dict, agent_id: str | None = None, *,
+             version_action: str = "update_current") -> dict:
+        if version_action not in {"update_current", "new", "none"}:
+            raise ValueError("Unknown agent version action")
         name = body["name"].strip()
         requested_languages = body.get("languages") or ([body.get("language", "")] if body.get("language") else [])
         languages = list(dict.fromkeys(
@@ -279,10 +379,16 @@ class AgentStore:
                   stage_models["stt"], stage_models["tts"], tts_voice, stage_models["llm"], post_call_model or None,
                   post_call_provider))
             row = db.execute("SELECT * FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, profile_id)).fetchone()
-            return self._profile(row)
+            profile = self._profile(row)
+            if version_action == "new":
+                self._record_version(db, customer_id, profile_id, profile, now, force_new=True)
+            elif version_action == "update_current":
+                self._record_version(db, customer_id, profile_id, profile, now)
+            return profile
 
     def delete(self, customer_id: str, agent_id: str) -> bool:
         with self._connection() as db:
+            db.execute("DELETE FROM agent_versions WHERE customer_id = ? AND agent_id = ?", (customer_id, agent_id))
             result = db.execute("DELETE FROM agent_profiles WHERE customer_id = ? AND id = ?", (customer_id, agent_id))
             return result.rowcount == 1
 

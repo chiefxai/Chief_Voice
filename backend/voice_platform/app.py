@@ -3688,6 +3688,83 @@ async def list_agents(customer_id: str, request: Request,
                             stt_languages_by_model=stt_languages_by_model)
 
 
+@app.get("/customers/{customer_id}/agents/{agent_id}/versions")
+async def list_agent_versions(customer_id: str, agent_id: UUID, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    versions = await asyncio.to_thread(request.app.state.agents.list_versions, customer_id, str(agent_id))
+    if not versions:
+        agent = await asyncio.to_thread(request.app.state.agents.get, customer_id, str(agent_id))
+        if agent is None:
+            raise HTTPException(404, "Agent not found")
+    return {"agent_id": str(agent_id), "current_version": versions[0]["version"] if versions else 0,
+            "versions": versions}
+
+
+@app.post("/customers/{customer_id}/agents/{agent_id}/versions")
+async def create_agent_version(customer_id: str, agent_id: UUID, body: AgentBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    store = request.app.state.agents
+    agent_id = str(agent_id)
+    existing = await asyncio.to_thread(store.get, customer_id, agent_id)
+    if existing is None:
+        raise HTTPException(404, "Agent not found")
+    try:
+        body = await validate_agent_stages(body, request)
+        await validate_agent_connection(customer_id, body, request)
+        await validate_agent_knowledge(customer_id, body, request)
+        await validate_agent_mcp(customer_id, body, request)
+        saved = await save_agent_with_inbound_routing(customer_id, body, request, agent_id,
+                                                       version_action="new")
+    except LookupError as exc:
+        raise HTTPException(404, "Agent not found") from exc
+    except (ValueError, SchemaError, sqlite3.IntegrityError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    versions = await asyncio.to_thread(store.list_versions, customer_id, agent_id)
+    return {"agent": saved, "current_version": versions[0]["version"] if versions else 1}
+
+
+@app.put("/customers/{customer_id}/agents/{agent_id}/versions/{version_number}")
+async def update_agent_version(customer_id: str, agent_id: UUID, version_number: int,
+                               body: AgentBody, request: Request) -> dict:
+    require_customer(customer_id, request)
+    require_feature(request, "agents")
+    if version_number < 1:
+        raise HTTPException(404, "Agent version not found")
+    store = request.app.state.agents
+    agent_id = str(agent_id)
+    existing = await asyncio.to_thread(store.get, customer_id, agent_id)
+    if existing is None:
+        raise HTTPException(404, "Agent not found")
+    version = await asyncio.to_thread(store.get_version, customer_id, agent_id, version_number)
+    if version is None:
+        raise HTTPException(404, "Agent version not found")
+    versions = await asyncio.to_thread(store.list_versions, customer_id, agent_id)
+    current_version = versions[0]["version"] if versions else 0
+    try:
+        body = await validate_agent_stages(body, request)
+        await validate_agent_connection(customer_id, body, request)
+        await validate_agent_knowledge(customer_id, body, request)
+        await validate_agent_mcp(customer_id, body, request)
+        if version_number == current_version:
+            saved = await save_agent_with_inbound_routing(customer_id, body, request, agent_id,
+                                                           version_action="update_current")
+        else:
+            updated = await asyncio.to_thread(
+                store.update_version_snapshot, customer_id, agent_id, version_number,
+                body.model_dump(),
+            )
+            if not updated:
+                raise HTTPException(404, "Agent version not found")
+            saved = existing
+    except LookupError as exc:
+        raise HTTPException(404, "Agent not found") from exc
+    except (ValueError, SchemaError, sqlite3.IntegrityError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"agent": saved, "saved_version": version_number, "current_version": current_version}
+
+
 async def _synthesize_customer_voice_preview(
     request: Request, provider_id: str, model_id: str, voice_id: str,
     language_code: str | None, text: str | None, languages: list[str], gender: str | None = None,
@@ -4045,13 +4122,17 @@ def _release_inbound_route(customer_id: str, number_id: str, request: Request) -
 
 async def save_agent_with_inbound_routing(
     customer_id: str, body: AgentBody, request: Request, agent_id: str | None = None,
+    *, version_action: str = "update_current",
 ) -> dict:
     async with request.app.state.inbound_routing_lock:
-        return await _save_agent_with_inbound_routing_locked(customer_id, body, request, agent_id)
+        return await _save_agent_with_inbound_routing_locked(
+            customer_id, body, request, agent_id, version_action=version_action,
+        )
 
 
 async def _save_agent_with_inbound_routing_locked(
     customer_id: str, body: AgentBody, request: Request, agent_id: str | None = None,
+    *, version_action: str = "update_current",
 ) -> dict:
     store = request.app.state.agents
     previous_agent = await asyncio.to_thread(store.get, customer_id, agent_id) if agent_id else None
@@ -4073,7 +4154,7 @@ async def _save_agent_with_inbound_routing_locked(
         )
     try:
         saved = await asyncio.to_thread(
-            store.save, customer_id, body.model_dump(), agent_id,
+            store.save, customer_id, body.model_dump(), agent_id, version_action=version_action,
         )
     except Exception:
         if newly_assigned:
@@ -4097,7 +4178,7 @@ async def _save_agent_with_inbound_routing_locked(
             # already-outbound profile and loses the number it must detach.
             if previous_agent is not None:
                 try:
-                    await asyncio.to_thread(store.save, customer_id, previous_agent, agent_id)
+                    await asyncio.to_thread(store.save, customer_id, previous_agent, agent_id, version_action="none")
                 except Exception as rollback_error:
                     log_event("agent_inbound_release_profile_rollback_failed",
                               customer_id=customer_id, agent_id=agent_id,

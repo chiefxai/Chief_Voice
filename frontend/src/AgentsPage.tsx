@@ -4,8 +4,8 @@ import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { ArrowLeft, AudioLines, BookOpen, Check, CircleDot, Mic, MicOff, Pencil, Play, Plus, RefreshCw, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
-import { AgentProfile, AgentTTSVoice, api, customerPath, errorMessage, getAgents, getInboundRoutingPreview, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, isOutboundComplete, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode } from './api';
+import { ArrowLeft, AudioLines, BookOpen, Check, ChevronDown, CircleDot, Mic, MicOff, Pencil, Play, Plus, RefreshCw, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
+import { AgentProfile, AgentTTSVoice, AgentVersion, api, createAgentVersion, customerPath, errorMessage, getAgents, getAgentVersions, getInboundRoutingPreview, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, isOutboundComplete, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode, updateAgentVersion } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
 import { usePermissions } from './Permissions';
@@ -419,6 +419,8 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const { canWrite } = usePermissions();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['agents'], queryFn: getAgents });
+  const versionsQuery = useQuery({ queryKey: ['agent-versions', agentId], queryFn: () => getAgentVersions(agentId!),
+    enabled: pageMode === 'edit' && Boolean(agentId) });
   const knowledgeBases = useQuery({ queryKey: ['knowledge-bases'], queryFn: getKnowledgeBases });
   const mcpServers = useQuery({ queryKey: ['mcp-servers'], queryFn: getMCPServers });
   const telephony = useQuery({ queryKey: ['telephony-config'], queryFn: getTelephonyConfig });
@@ -427,6 +429,9 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const [editorStep, setEditorStep] = useState(0);
   const [showAllTtsVoices, setShowAllTtsVoices] = useState(false);
   const [agentHeaderSlot, setAgentHeaderSlot] = useState<HTMLElement | null>(null);
+  const [selectedVersionNumber, setSelectedVersionNumber] = useState<number | null>(null);
+  const [versionMenuAnchor, setVersionMenuAnchor] = useState<HTMLElement | null>(null);
+  const versionAgentId = useRef<string | null>(null);
   const [form, setForm] = useState<AgentDraft>(blankAgent());
   const inboundRoutingPreview = useQuery({
     queryKey: ['inbound-routing-preview', form.inbound_number_id],
@@ -579,7 +584,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     setSchemaError('');
   }
   const isEditorPage = pageMode === 'create' || pageMode === 'edit';
-  const save = useMutation({ mutationFn: async () => {
+  function buildAgentBody() {
     let output_schema: Record<string, unknown>;
     try { output_schema = JSON.parse(schemaText) as Record<string, unknown>; }
     catch { setSchemaError('Enter a valid JSON schema.'); throw new Error('invalid_schema_json'); }
@@ -590,13 +595,39 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       outbound_number_id: form.connection_type === 'telephony' ? form.outbound_number_id || null : null,
       websocket_connection_id: form.connection_type === 'websocket' ? form.websocket_connection_id || null : null,
       criteria: criteriaText.split('\n').map(item => item.trim()).filter(Boolean), output_schema };
-    return editing
-      ? (await api.put<AgentProfile>(`${customerPath}/agents/${editing.id}`, body)).data
-      : (await api.post<AgentProfile>(`${customerPath}/agents`, body)).data;
-  }, onSuccess: agent => {
-    setEditing(false); setActiveStudio(current => current?.id === agent.id ? agent : current);
-    notify('Agent saved.', 'success'); void client.invalidateQueries({ queryKey: ['agents'] });
-    navigate(`/agents/${encodeURIComponent(agent.id)}`);
+    return body;
+  }
+  const save = useMutation({ mutationFn: async () => {
+    const body = buildAgentBody();
+    if (!editing) return { agent: (await api.post<AgentProfile>(`${customerPath}/agents`, body)).data, created: true };
+    const currentVersion = versionsQuery.data?.current_version || selectedVersionNumber || 1;
+    if (selectedVersionNumber && selectedVersionNumber !== currentVersion) {
+      const result = await updateAgentVersion(editing.id, selectedVersionNumber, body);
+      return { agent: result.agent, created: false, savedVersion: result.saved_version, historical: true };
+    }
+    return { agent: (await api.put<AgentProfile>(`${customerPath}/agents/${editing.id}`, body)).data,
+      created: false, savedVersion: currentVersion, historical: false };
+  }, onSuccess: result => {
+    setActiveStudio(current => current?.id === result.agent.id ? result.agent : current);
+    void client.invalidateQueries({ queryKey: ['agents'] });
+    if (result.created) {
+      setEditing(false);
+      notify('Agent created.', 'success');
+      navigate(`/agents/${encodeURIComponent(result.agent.id)}`);
+    } else {
+      void client.invalidateQueries({ queryKey: ['agent-versions', result.agent.id] });
+      notify(`Version v${result.savedVersion} saved${result.historical ? ' in place' : ''}.`, 'success');
+    }
+  }, onError: error => { if (!(error instanceof Error && error.message === 'invalid_schema_json')) notify(errorMessage(error), 'error'); } });
+  const saveVersion = useMutation({ mutationFn: async () => {
+    if (!editing) throw new Error('An existing agent is required to create a version.');
+    return createAgentVersion(editing.id, buildAgentBody());
+  }, onSuccess: result => {
+    setSelectedVersionNumber(result.current_version);
+    setActiveStudio(current => current?.id === result.agent.id ? result.agent : current);
+    void client.invalidateQueries({ queryKey: ['agents'] });
+    void client.invalidateQueries({ queryKey: ['agent-versions', result.agent.id] });
+    notify(`Saved as version v${result.current_version}.`, 'success');
   }, onError: error => { if (!(error instanceof Error && error.message === 'invalid_schema_json')) notify(errorMessage(error), 'error'); } });
   const removeAgent = useMutation({ mutationFn: async (agent: AgentProfile) => api.delete(`${customerPath}/agents/${agent.id}`),
     onSuccess: (_, agent) => { setRemove(null); if (activeStudio?.id === agent.id) setActiveStudio(null);
@@ -605,6 +636,18 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     onError: error => notify(errorMessage(error), 'error') });
   const agents = query.data?.agents || [];
   const selectedAgent = agentId ? agents.find(agent => agent.id === agentId) || null : null;
+  useEffect(() => {
+    if (versionAgentId.current !== agentId) {
+      versionAgentId.current = agentId || null;
+      setSelectedVersionNumber(null);
+      setVersionMenuAnchor(null);
+    }
+  }, [agentId]);
+  useEffect(() => {
+    if (pageMode === 'edit' && selectedVersionNumber == null && versionsQuery.data?.current_version) {
+      setSelectedVersionNumber(versionsQuery.data.current_version);
+    }
+  }, [pageMode, selectedVersionNumber, versionsQuery.data]);
   const missingAgentNotice = useRef('');
   const activeTtsVoices: AgentTTSVoice[] = query.data?.tts_voices_by_model[form.tts_provider]?.[form.tts_model] || [];
   const activeTtsModelLanguages = query.data?.tts_languages_by_model[form.tts_provider]?.[form.tts_model] || [];
@@ -831,7 +874,14 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
     }));
   }
 
-  const agentHeaderActions = selectedAgent && canWrite && pageMode === 'detail'
+  function openAgentVersion(version: AgentVersion) {
+    if (!selectedAgent) return;
+    setVersionMenuAnchor(null);
+    setSelectedVersionNumber(version.version);
+    openEditor({ ...selectedAgent, ...version.snapshot } as AgentProfile);
+  }
+
+  const detailHeaderActions = selectedAgent && canWrite && pageMode === 'detail'
     ? <div className="agent-detail-page-actions">
       <IconButton aria-label="Back to agents" title="Back to agents" onClick={() => navigate('/agents')}>
         <ArrowLeft size={18} />
@@ -842,9 +892,35 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       <IconButton color="error" aria-label={`Delete ${selectedAgent.name}`} title="Delete agent"
         onClick={() => setRemove(selectedAgent)}><Trash2 size={17} /></IconButton>
     </div> : null;
+  const currentVersion = versionsQuery.data?.current_version || 1;
+  const editorCanSave = Boolean(form.name.trim() && form.stt_provider && form.tts_provider && form.llm_provider
+    && form.languages.length && form.live_prompt.trim() && connectionValid && !customTtsVoiceNeedsPreview
+    && !(inboundRoutingPreview.data?.has_existing_application && !form.allow_inbound_routing_override));
+  const editHeaderActions = selectedAgent && canWrite && pageMode === 'edit' ? <div className="agent-version-header-actions">
+    <Button className="agent-version-select" size="small" variant="outlined"
+      disabled={versionsQuery.isPending || !versionsQuery.data?.versions.length}
+      aria-label={`Editing version ${selectedVersionNumber || currentVersion}`}
+      onClick={event => setVersionMenuAnchor(event.currentTarget)}>
+      <span>{versionsQuery.isPending ? 'Loading versions…' : `v${selectedVersionNumber || currentVersion}`}</span><ChevronDown size={15} />
+    </Button>
+    <Menu className="agent-version-menu" anchorEl={versionMenuAnchor} open={Boolean(versionMenuAnchor)} onClose={() => setVersionMenuAnchor(null)}>
+      {(versionsQuery.data?.versions || []).map(version => <MenuItem key={version.version}
+        selected={selectedVersionNumber === version.version} onClick={() => openAgentVersion(version)}>
+        <span>v{version.version}{version.is_current ? ' · Current' : ''}</span>
+        <small>{new Date(version.updated_at).toLocaleString()}</small>
+      </MenuItem>)}
+    </Menu>
+    <Button size="small" variant="outlined" title="Save changes to the selected version in place"
+      disabled={!editorCanSave || save.isPending || saveVersion.isPending || !selectedVersionNumber}
+      onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</Button>
+    <Button size="small" variant="contained" title="Create a new version from the current changes"
+      disabled={!editorCanSave || save.isPending || saveVersion.isPending}
+      onClick={() => saveVersion.mutate()}>{saveVersion.isPending ? 'Saving…' : 'Save version'}</Button>
+  </div> : null;
+  const agentHeaderActions = editHeaderActions || detailHeaderActions;
   useEffect(() => {
-    setAgentHeaderSlot(typeof document === 'undefined' ? null : document.getElementById('agent-detail-header-actions'));
-  }, [agentId, pageMode]);
+    setAgentHeaderSlot(typeof document === 'undefined' ? null : document.getElementById('agent-page-header-actions'));
+  }, [agentId, pageMode, selectedAgent?.id]);
 
   return <>
     {agentHeaderActions && agentHeaderSlot && createPortal(agentHeaderActions, agentHeaderSlot)}
@@ -1359,10 +1435,10 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         <div className="agent-editor-actions-end">
           {editorStep > 0 && <Button onClick={() => setEditorStep(step => step - 1)}>Back</Button>}
           {editorStep < 2 ? <Button variant="contained" disabled={editorStep === 0 && (!form.name.trim() || !connectionValid)}
-            onClick={() => setEditorStep(step => step + 1)}>Continue</Button> : <Button variant="contained"
-            disabled={!form.name.trim() || !form.stt_provider || !form.tts_provider || !form.llm_provider || !form.languages.length || !form.live_prompt.trim() || !connectionValid || customTtsVoiceNeedsPreview || save.isPending ||
-              (!!inboundRoutingPreview.data?.has_existing_application && !form.allow_inbound_routing_override)}
-            onClick={() => save.mutate()}>{save.isPending ? <LoadingState label="Saving…" variant="compact" className="app-loading-button" /> : pageMode === 'create' ? 'Create agent' : 'Save changes'}</Button>}
+            onClick={() => setEditorStep(step => step + 1)}>Continue</Button>
+            : pageMode === 'create' && <Button variant="contained" disabled={!editorCanSave || save.isPending}
+              onClick={() => save.mutate()}>{save.isPending
+                ? <LoadingState label="Creating…" variant="compact" className="app-loading-button" /> : 'Create agent'}</Button>}
         </div>
       </div>
     </Paper>

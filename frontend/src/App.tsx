@@ -1197,7 +1197,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
     <div className="top-meta">
       {['Overview', 'Call history', 'Inbound', 'Usage'].includes(page) &&
         <DateRangeFilter value={workspaceDateRange} onApply={applyWorkspaceDateRange} />}
-      {page === 'Agents' && agentPageMode === 'detail' && <div id="agent-detail-header-actions" className="agent-detail-header-actions" />}
+      {page === 'Agents' && ['detail', 'edit'].includes(agentPageMode) &&
+        <div id="agent-page-header-actions" className="agent-detail-header-actions" />}
       {featureEnabled('copilot') && <Tooltip title="Copilot" arrow><IconButton className="copilot-launcher"
         aria-label="Open Copilot" onClick={() => setCopilotOpen(true)}><Sparkles size={18} /></IconButton></Tooltip>}
       {canWrite && page === 'Agents' && agentPageMode === 'list' && <Button className="agent-header-create" variant="contained" size="small" aria-label="Create agent"

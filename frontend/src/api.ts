@@ -368,6 +368,9 @@ export type AgentProfile = { id: string; name: string; core_engine: string; stt_
   post_call_webhook_url?: string | null; post_call_webhook_token_env?: string | null; post_call_mcp_servers?: MCPServerProfile[];
   post_call_mcp_server_ids: string[];
   created_at?: string; updated_at?: string };
+export type AgentVersion = { version: number; created_at: string; updated_at: string; is_current: boolean;
+  snapshot: Partial<AgentProfile> };
+export type AgentVersions = { agent_id: string; current_version: number; versions: AgentVersion[] };
 export type KnowledgeBase = { id: string; name: string; description: string; source_count: number; created_at: string; updated_at: string };
 export type KnowledgeSource = { id: string; kind: 'file' | 'url'; label: string; url: string | null;
   content_type: string | null; size_bytes: number; created_at: string };
@@ -428,6 +431,14 @@ export const getPostConfig = async () => (await api.get<PostConfig>(`${customerP
 export const getAgentsPage = async (limit = 100, offset = 0) =>
   (await api.get<AgentsResponse>(`${customerPath}/agents`, { params: { limit, offset } })).data;
 export const getAgents = () => getAgentsPage();
+export const getAgentVersions = async (agentId: string) =>
+  (await api.get<AgentVersions>(`${customerPath}/agents/${encodeURIComponent(agentId)}/versions`)).data;
+export const createAgentVersion = async (agentId: string, body: object) =>
+  (await api.post<{ agent: AgentProfile; current_version: number }>(
+    `${customerPath}/agents/${encodeURIComponent(agentId)}/versions`, body)).data;
+export const updateAgentVersion = async (agentId: string, version: number, body: object) =>
+  (await api.put<{ agent: AgentProfile; saved_version: number; current_version: number }>(
+    `${customerPath}/agents/${encodeURIComponent(agentId)}/versions/${version}`, body)).data;
 export const getKnowledgeBasesPage = async (limit = 100, offset = 0) => {
   const data = (await api.get<{ knowledge_bases: KnowledgeBase[]; pagination: PageInfo }>(`${customerPath}/knowledge-bases`, {
     params: { limit, offset },
