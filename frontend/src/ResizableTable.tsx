@@ -148,7 +148,7 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
   }
 
   const columnPicker = <details className="resizable-table-column-picker">
-    <summary aria-label="Choose table columns" title="Choose table columns"><Columns3 size={16} aria-hidden="true" /><span>Columns</span></summary>
+    <summary aria-label="Choose table columns" title="Columns"><Columns3 size={17} aria-hidden="true" /></summary>
     <div className="resizable-table-column-menu" role="group" aria-label="Visible columns">
       {columns.map(column => <label key={column.id}>
         <input type="checkbox" checked={visibleColumnIds.includes(column.id)}
