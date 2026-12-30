@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, IconButton, MenuItem, Paper, Skeleton, TablePagination, TextField, Typography } from '@mui/material';
-import { ArrowLeft, ChevronRight, RefreshCw, Save } from 'lucide-react';
+import { ChevronRight, RefreshCw, Save } from 'lucide-react';
 import { getPlatformPricing, PlatformPricingRate, savePlatformPricing, errorMessage } from './api';
 import { useToast } from './ToastProvider';
 import { LoadingState } from './LoadingState';
@@ -86,20 +86,13 @@ export default function PlatformPricingPage() {
     });
   }
 
-  function goBack() {
-    if (selectedModel) setSelectedModel(null);
-    else if (selectedProvider) setSelectedProvider(null);
-    else { setSelectedCategory(null); setSelectedProvider(null); setSelectedModel(null); }
-    setPage(0);
-  }
-
   const headerBreadcrumb = <div className="platform-pricing-header-breadcrumbs">
+    {selectedCategory
+      ? <button type="button" onClick={() => { setSelectedCategory(null); setSelectedProvider(null); setSelectedModel(null); setPage(0); }}>Pricing</button>
+      : <strong>Pricing</strong>}
     {selectedCategory && <>
-      <IconButton className="platform-pricing-header-back" aria-label="Back in pricing" title="Back in pricing" onClick={goBack}>
-        <ArrowLeft size={16} />
-      </IconButton>
       <ChevronRight size={14} aria-hidden="true" />
-      {selectedProvider ? <button type="button" onClick={() => { setSelectedProvider(null); setSelectedModel(null); setPage(0); }}>{serviceName(selectedCategory)}</button>
+      {selectedProvider || selectedModel ? <button type="button" onClick={() => { setSelectedProvider(null); setSelectedModel(null); setPage(0); }}>{serviceName(selectedCategory)}</button>
         : <strong>{serviceName(selectedCategory)}</strong>}
       {selectedProvider && <><ChevronRight size={14} aria-hidden="true" />
         {selectedModel ? <button type="button" onClick={() => { setSelectedModel(null); setPage(0); }}>{providerRows[0]?.provider_label || selectedProvider}</button>

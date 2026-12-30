@@ -4,7 +4,7 @@ import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { ArrowLeft, AudioLines, BookOpen, Check, ChevronDown, CircleDot, Mic, MicOff, Pencil, Play, Plus, RefreshCw, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
+import { ArrowLeft, AudioLines, BookOpen, Check, ChevronDown, ChevronRight, CircleDot, Mic, MicOff, Pencil, Play, Plus, RefreshCw, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
 import { AgentProfile, AgentTTSVoice, AgentVersion, activateAgentVersion, api, createAgentVersion, customerPath, errorMessage, getAgents, getAgentVersions, getInboundRoutingPreview, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, isOutboundComplete, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode, updateAgentVersion } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
@@ -429,6 +429,7 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   const [editorStep, setEditorStep] = useState(0);
   const [showAllTtsVoices, setShowAllTtsVoices] = useState(false);
   const [agentHeaderSlot, setAgentHeaderSlot] = useState<HTMLElement | null>(null);
+  const [agentBreadcrumbSlot, setAgentBreadcrumbSlot] = useState<HTMLElement | null>(null);
   const [selectedVersionNumber, setSelectedVersionNumber] = useState<number | null>(null);
   const [versionMenuAnchor, setVersionMenuAnchor] = useState<HTMLElement | null>(null);
   const versionAgentId = useRef<string | null>(null);
@@ -957,9 +958,19 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
   useEffect(() => {
     setAgentHeaderSlot(typeof document === 'undefined' ? null : document.getElementById('agent-detail-header-actions'));
   }, [agentId, pageMode, selectedAgent?.id]);
+  useEffect(() => {
+    setAgentBreadcrumbSlot(typeof document === 'undefined' ? null : document.getElementById('agent-detail-header-breadcrumbs'));
+  }, [agentId, pageMode, selectedAgent?.id]);
+
+  const agentBreadcrumb = selectedAgent && pageMode === 'detail' ? <div className="agent-profile-header-breadcrumbs">
+    <button type="button" onClick={() => navigate('/agents')}>Agents</button>
+    <ChevronRight size={14} aria-hidden="true" />
+    <strong>{selectedAgent.name}</strong>
+  </div> : null;
 
   return <>
     {agentHeaderActions && agentHeaderSlot && createPortal(agentHeaderActions, agentHeaderSlot)}
+    {agentBreadcrumb && agentBreadcrumbSlot && createPortal(agentBreadcrumb, agentBreadcrumbSlot)}
     {query.isPending ? isEditorPage
       ? <LoadingState label="Preparing agent editor…" variant="page" />
       : <ResourceGridSkeleton className="agent-grid" label="Loading agents" />

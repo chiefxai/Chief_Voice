@@ -1191,7 +1191,8 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
       <LogOut size={17} /><span>{signOut.isPending ? 'Logging out…' : 'Log out'}</span>
     </MenuItem>
   </MuiMenu>
-  <main className="main"><header className="topbar"><div className="crumb"><span>Workspace</span><ChevronRight size={15} /><strong>{page}</strong>
+  <main className="main"><header className={'topbar ' + (page === 'Agents' && agentPageMode === 'detail' ? 'has-agent-detail-crumbs' : '')}><div className="crumb"><span>Workspace</span><ChevronRight size={15} />
+    {page === 'Agents' && agentPageMode === 'detail' ? <div id="agent-detail-header-breadcrumbs" /> : <strong>{page}</strong>}
     <IconButton className="crumb-refresh" aria-label={`Refresh ${page}`} title={`Refresh ${page}`}
       onClick={refreshData}><RefreshCw size={16} /></IconButton></div>
     <div className="mobile-workspace-switcher"><WorkspaceSwitcher compact /></div>
@@ -1412,10 +1413,14 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
       </MenuItem>
     </MuiMenu>
     <main className="main"><header className="topbar">
-      <div className="crumb"><span>Platform</span><ChevronRight size={15} /><strong>{page}</strong>
-        {page === 'Pricing' && <div id="platform-pricing-header-breadcrumbs" />}
-        {page !== 'Pricing' && <IconButton className="crumb-refresh" aria-label={`Refresh ${page}`} title={`Refresh ${page}`}
-          onClick={refreshData}><RefreshCw size={16} /></IconButton>}</div>
+      <div className="crumb">
+        {page === 'Pricing' ? <>
+          <button type="button" className="platform-admin-root-crumb" onClick={() => navigate('Analytics')}>Platform</button>
+          <ChevronRight size={15} /><div id="platform-pricing-header-breadcrumbs" />
+        </> : <><span>Platform</span><ChevronRight size={15} /><strong>{page}</strong>
+          <IconButton className="crumb-refresh" aria-label={`Refresh ${page}`} title={`Refresh ${page}`}
+            onClick={refreshData}><RefreshCw size={16} /></IconButton></>}
+      </div>
       <div className="top-meta"><div id="platform-admin-header-actions" />
         {page === 'Analytics' && <div id="platform-admin-analytics-filter" />}
         <IconButton className="mobile-menu-button" aria-label="Open navigation" aria-expanded={menuOpen}
