@@ -5201,6 +5201,9 @@ html[data-theme="light"] .agent-editor-dialog .MuiDialog-paper { border: 0 !impo
 .playground-stage .MuiInputLabel-root { color: var(--cv-muted); }
 .playground-stage .MuiOutlinedInput-notchedOutline { border-color: var(--cv-border); }
 .playground-input-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.playground-model-discovery { display: flex; min-height: 26px; align-items: center; justify-content: flex-end; gap: 8px; margin-top: -5px; }
+.playground-model-discovery .MuiButton-root { min-width: 0; padding: 2px 5px; font-size: 11px; }
+.playground-model-discovery > span { color: var(--cv-muted); font-size: 10px; }
 .playground-input-grid-audio { align-items: stretch; }
 .playground-file-input { display: flex; min-height: 62px; min-width: 0; align-items: center; gap: 9px; padding: 9px 11px; border: 1px dashed var(--cv-border); border-radius: 10px; color: var(--cv-violet); cursor: pointer; }
 .playground-file-input span { overflow: hidden; color: var(--cv-text); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -5245,6 +5248,13 @@ html[data-theme="light"] .agent-editor-dialog .MuiDialog-paper { border: 0 !impo
 .playground-comparison tbody tr.is-selected td { color: var(--cv-text); }
 .playground-comparison tbody tr.is-selected td:first-child { box-shadow: inset 2px 0 var(--cv-violet); }
 .playground-comparison-note, .playground-footnote { color: var(--cv-muted); font-size: 10px; line-height: 1.45; }
+.playground-discovered-models { display: grid; max-height: 360px; overflow: auto; }
+.playground-discovered-models .MuiFormControlLabel-root { min-height: 45px; margin: 0; border-bottom: 1px solid var(--cv-border); }
+.playground-discovered-models .MuiFormControlLabel-label { display: grid; gap: 2px; }
+.playground-discovered-models .MuiFormControlLabel-label strong { color: var(--cv-text); font-size: 12px; }
+.playground-discovered-models .MuiFormControlLabel-label small { color: var(--cv-muted); font-size: 10px; }
+.playground-discovery-loading { display: flex; min-height: 100px; align-items: center; justify-content: center; gap: 10px; color: var(--cv-muted); font-size: 12px; }
+.playground-discovery-empty { padding: 18px 0; color: var(--cv-muted); font-size: 12px; text-align: center; }
 .playground-loading.MuiPaper-root { display: flex; min-height: 160px; align-items: center; justify-content: center; gap: 12px; border: 1px solid var(--cv-border); color: var(--cv-muted); background: var(--cv-surface); }
 html[data-theme="dark"] .playground-stage.MuiPaper-root,
 html[data-theme="dark"] .playground-loading.MuiPaper-root { background: var(--cv-surface); }

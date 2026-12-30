@@ -356,6 +356,44 @@ class PlatformModelCatalogStore:
                            (stage, provider_id, model_id))
         return self.catalog()
 
+    def import_discovered(self, stage: str, provider_id: str, model_ids: list[str]) -> dict:
+        """Register a bounded set of provider-discovered models in one transaction."""
+        stage = stage.strip().lower()
+        provider_id = provider_id.strip().lower()
+        if stage not in STAGES or provider_id not in {provider["id"] for provider in stage_catalog()[stage]}:
+            raise ValueError("Choose a registered STT, TTS, or LLM provider")
+        if not model_ids or len(model_ids) > 100:
+            raise ValueError("Choose between 1 and 100 discovered models")
+        normalized = list(dict.fromkeys(item.strip() for item in model_ids if isinstance(item, str)))
+        if not normalized or any(not _MODEL_ID.fullmatch(item) for item in normalized):
+            raise ValueError("One or more discovered model IDs are invalid")
+
+        now = _now()
+        added: list[str] = []
+        existing: list[str] = []
+        with self._connection() as db:
+            for model_id in normalized:
+                row = db.execute("""SELECT active FROM platform_stage_models
+                    WHERE stage = ? AND provider_id = ? AND model_id = ?""", (stage, provider_id, model_id)).fetchone()
+                if row and row["active"]:
+                    existing.append(model_id)
+                    continue
+                db.execute("""INSERT INTO platform_stage_models
+                    (stage, provider_id, model_id, active, is_default, created_at, updated_at)
+                    VALUES (?, ?, ?, 1, 0, ?, ?) ON CONFLICT(stage, provider_id, model_id) DO UPDATE SET
+                    active = 1, replacement_model_id = NULL, migrated_count = 0, updated_at = excluded.updated_at""",
+                    (stage, provider_id, model_id, now, now))
+                has_default = db.execute("""SELECT 1 FROM platform_stage_models
+                    WHERE stage = ? AND provider_id = ? AND active = 1 AND is_default = 1""",
+                    (stage, provider_id)).fetchone()
+                if not has_default:
+                    db.execute("""UPDATE platform_stage_models SET is_default = 1
+                        WHERE stage = ? AND provider_id = ? AND model_id = ?""",
+                        (stage, provider_id, model_id))
+                added.append(model_id)
+        return {"stage_providers": self.catalog()[stage], "added_model_ids": added,
+                "existing_model_ids": existing}
+
     def set_default(self, stage: str, provider_id: str, model_id: str) -> dict:
         with self._connection() as db:
             row = db.execute("SELECT active FROM platform_stage_models WHERE stage = ? AND provider_id = ? AND model_id = ?",

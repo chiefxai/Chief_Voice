@@ -169,6 +169,7 @@ export type PlatformCredentialField = { id: string; label: string };
 export type PlatformCredentialStatus = { configured: boolean; fields: string[]; updated_at: string | null };
 export type PlatformStageProvider = { id: string; label: string; models: string[]; default_model: string;
   default_provider: boolean; model_details: PlatformCatalogModel[]; credential_fields?: PlatformCredentialField[];
+  model_discovery_supported?: boolean;
   runtime_adapter_available?: boolean;
   credential_status?: PlatformCredentialStatus;
   voice_catalog?: Record<string, PlatformTTSVoice[]>; language_catalog?: Record<string, PlatformModelLanguage[]> };
@@ -185,6 +186,14 @@ export const deletePlatformProviderCredentials = async (stage: PlatformStage, pr
 export const addPlatformModel = async (stage: PlatformStage, providerId: string, modelId: string) =>
   (await api.post<{ stage_providers: Record<PlatformStage, PlatformStageProvider[]> }>(
     `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/models`, { model_id: modelId },
+  )).data;
+export const discoverPlatformModels = async (stage: PlatformStage, providerId: string) =>
+  (await api.post<{ stage: PlatformStage; provider_id: string; model_ids: string[] }>(
+    `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/models/discover`,
+  )).data;
+export const importPlatformModels = async (stage: PlatformStage, providerId: string, modelIds: string[]) =>
+  (await api.post<{ stage_providers: PlatformStageProvider[]; added_model_ids: string[]; existing_model_ids: string[] }>(
+    `/platform-admin/catalog/${stage}/${encodeURIComponent(providerId)}/models/import`, { model_ids: modelIds },
   )).data;
 export const savePlatformModelLanguages = async (stage: 'stt' | 'tts', providerId: string, modelId: string,
   languages: PlatformModelLanguage[]) =>

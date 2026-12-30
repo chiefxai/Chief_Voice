@@ -61,6 +61,7 @@ from .telephony_billing import pulse_billable_seconds
 from .telephony_providers import ProviderDetailsError, get_telephony_provider
 from .platform_capabilities import PlatformAgentCapabilitiesStore
 from .platform_models import PlatformModelCatalogStore
+from .model_discovery import ModelDiscoveryError, discover_models, supports_model_discovery
 from .platform_credentials import PlatformProviderCredentialStore, PROVIDER_CREDENTIAL_FIELDS
 from .tts_preview import (
     VoicePreviewError, normalize_preview_language, sample_tts_text, synthesize_voice_preview,
@@ -3030,6 +3031,10 @@ class PlatformModelBody(BaseModel):
     model_id: str = Field(min_length=1, max_length=120)
 
 
+class PlatformModelsImportBody(BaseModel):
+    model_ids: list[str] = Field(min_length=1, max_length=100)
+
+
 class PlatformProviderDefaultBody(BaseModel):
     provider_id: str = Field(min_length=1, max_length=120)
 
@@ -3474,6 +3479,7 @@ async def get_platform_catalog(request: Request) -> dict:
     for stage in STAGES:
         for provider in stages[stage]:
             provider["runtime_adapter_available"] = stage == "llm" or has_stage_adapter(stage, provider["id"])
+            provider["model_discovery_supported"] = supports_model_discovery(stage, provider["id"])
             fields = PROVIDER_CREDENTIAL_FIELDS.get(provider["id"], {})
             provider["credential_fields"] = [{"id": field, "label": label} for field, label in fields.items()]
             provider["credential_status"] = await asyncio.to_thread(
@@ -3564,6 +3570,29 @@ async def add_platform_model(stage: str, provider_id: str, body: PlatformModelBo
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"stage_providers": stages}
+
+
+@app.post("/platform-admin/catalog/{stage}/{provider_id}/models/discover")
+async def discover_platform_models(stage: str, provider_id: str, request: Request) -> dict:
+    require_super_admin(request)
+    if not supports_model_discovery(stage, provider_id):
+        raise HTTPException(422, "This provider does not expose a model-list endpoint. Manage its models in the platform catalog.")
+    try:
+        model_ids = await asyncio.to_thread(discover_models, stage, provider_id)
+    except ModelDiscoveryError as exc:
+        raise HTTPException(502 if not supports_model_discovery(stage, provider_id) else 503, str(exc)) from exc
+    return {"stage": stage, "provider_id": provider_id, "model_ids": model_ids}
+
+
+@app.post("/platform-admin/catalog/{stage}/{provider_id}/models/import")
+async def import_platform_models(stage: str, provider_id: str, body: PlatformModelsImportBody,
+                                 request: Request) -> dict:
+    require_super_admin(request)
+    try:
+        return await asyncio.to_thread(request.app.state.platform_models.import_discovered,
+                                        stage, provider_id, body.model_ids)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.put("/platform-admin/catalog/{stage}/{provider_id}/models/{model_id}/languages")

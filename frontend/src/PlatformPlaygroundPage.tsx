@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AudioLines, Clock3, Mic, Play, Sparkles, UploadCloud, Volume2 } from 'lucide-react';
-import { Alert, Button, Chip, CircularProgress, MenuItem, Paper, TextField, Typography } from '@mui/material';
-import { errorMessage, getPlatformCatalog, getPlatformPricing, runPlatformPlayground,
+import { Alert, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  FormControlLabel, MenuItem, Paper, TextField, Typography } from '@mui/material';
+import { discoverPlatformModels, errorMessage, getPlatformCatalog, getPlatformPricing, importPlatformModels, runPlatformPlayground,
   type PlatformCatalog, type PlatformModelLanguage, type PlatformPlaygroundResult,
   type PlatformPricingRate, type PlatformStage, type PlatformStageProvider } from './api';
-import PlatformAdminPageHeader from './PlatformAdminPageHeader';
 import { stageModelLabel } from './stageModelLabel';
 
 const DEFAULT_TEXT = 'வணக்கம்! ChiefVoice பற்றி மேலும் தெரிந்துகொள்ள விரும்புகிறேன்.';
@@ -77,6 +77,7 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
   rates: PlatformPricingRate[];
   currencyCode: string;
 }) {
+  const client = useQueryClient();
   const providers = catalog[stage];
   const [providerId, setProviderId] = useState(() => providers.find(item => item.default_provider)?.id || providers[0]?.id || '');
   const provider = providers.find(item => item.id === providerId) || providers[0];
@@ -92,6 +93,12 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
   const [result, setResult] = useState<PlatformPlaygroundResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [discoveryOpen, setDiscoveryOpen] = useState(false);
+  const [discoveryBusy, setDiscoveryBusy] = useState(false);
+  const [discoverySaving, setDiscoverySaving] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState('');
+  const [discoveredModelIds, setDiscoveredModelIds] = useState<string[]>([]);
+  const [selectedDiscoveredModelIds, setSelectedDiscoveredModelIds] = useState<string[]>([]);
   const models = provider?.models || [];
   const selectedVoiceOptions = provider?.voice_catalog?.[modelId] || [];
   const supportedVoices = selectedVoiceOptions.filter(voice => voice.languages.includes(languageCode));
@@ -117,6 +124,43 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
     setModelId(next?.default_model || next?.models[0] || '');
     setVoiceId('');
     setResult(null);
+  }
+
+  async function fetchProviderModels() {
+    setDiscoveryOpen(true);
+    setDiscoveryBusy(true);
+    setDiscoveryError('');
+    setDiscoveredModelIds([]);
+    setSelectedDiscoveredModelIds([]);
+    try {
+      const response = await discoverPlatformModels(stage, providerId);
+      setDiscoveredModelIds(response.model_ids);
+      setSelectedDiscoveredModelIds(response.model_ids.filter(model => !provider?.models.includes(model)));
+    } catch (requestError) {
+      setDiscoveryError(errorMessage(requestError));
+    } finally {
+      setDiscoveryBusy(false);
+    }
+  }
+
+  async function saveProviderModels() {
+    if (!selectedDiscoveredModelIds.length) return;
+    setDiscoverySaving(true);
+    setDiscoveryError('');
+    try {
+      const response = await importPlatformModels(stage, providerId, selectedDiscoveredModelIds);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['platform-catalog'] }),
+        client.invalidateQueries({ queryKey: ['platform-pricing'] }),
+      ]);
+      const firstAdded = response.added_model_ids[0];
+      if (firstAdded) { setModelId(firstAdded); setResult(null); }
+      setDiscoveryOpen(false);
+    } catch (requestError) {
+      setDiscoveryError(errorMessage(requestError));
+    } finally {
+      setDiscoverySaving(false);
+    }
   }
 
   async function run() {
@@ -180,6 +224,12 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
           }}>
             {models.map(model => <MenuItem key={model} value={model}>{stageModelLabel(providerId, model)}</MenuItem>)}
           </TextField>
+        </div>
+        <div className="playground-model-discovery">
+          {provider?.model_discovery_supported ? <Button size="small" variant="text" startIcon={<UploadCloud size={14} />}
+            disabled={discoveryBusy} onClick={() => void fetchProviderModels()}>
+            {discoveryBusy ? 'Fetching models…' : 'Fetch models from provider'}
+          </Button> : <span>Model discovery is not available for this provider.</span>}
         </div>
 
         {stage === 'llm' && <>
@@ -289,6 +339,37 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
       })}</tbody></table></div>
       <div className="playground-comparison-note">Estimates use saved rates from Pricing. They are for comparison and may differ from provider invoices.</div>
     </div>
+    <Dialog open={discoveryOpen} onClose={() => !discoverySaving && setDiscoveryOpen(false)} fullWidth maxWidth="sm"
+      className="playground-model-discovery-dialog">
+      <DialogTitle>Fetch {provider?.label || 'provider'} models</DialogTitle>
+      <DialogContent>
+        {discoveryBusy ? <div className="playground-discovery-loading"><CircularProgress size={20} /> Fetching the provider model list…</div> : <>
+          {discoveryError && <Alert severity="error" sx={{ mb: 1.5 }}>{discoveryError}</Alert>}
+          {!discoveryError && <>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              Select models to add to the platform catalog. Existing models are marked and won’t be duplicated.
+            </Typography>
+            <div className="playground-discovered-models">
+              {discoveredModelIds.map(model => {
+                const exists = provider?.models.includes(model) || false;
+                return <FormControlLabel key={model} disabled={exists} control={<Checkbox size="small" checked={exists || selectedDiscoveredModelIds.includes(model)}
+                  onChange={(_, checked) => setSelectedDiscoveredModelIds(current => checked
+                    ? [...current, model] : current.filter(item => item !== model))} />}
+                  label={<span><strong>{stageModelLabel(providerId, model)}</strong><small>{model}{exists ? ' · Already in catalog' : ''}</small></span>} />;
+              })}
+              {!discoveredModelIds.length && <span className="playground-discovery-empty">No models found.</span>}
+            </div>
+          </>}
+        </>}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setDiscoveryOpen(false)} disabled={discoverySaving}>Cancel</Button>
+        <Button variant="contained" onClick={() => void saveProviderModels()}
+          disabled={discoveryBusy || discoverySaving || !selectedDiscoveredModelIds.length}>
+          {discoverySaving ? 'Saving…' : `Save ${selectedDiscoveredModelIds.length || ''} model${selectedDiscoveredModelIds.length === 1 ? '' : 's'}`}
+        </Button>
+      </DialogActions>
+    </Dialog>
   </div>;
 }
 
@@ -297,17 +378,12 @@ export default function PlatformPlaygroundPage() {
   const catalog = useQuery({ queryKey: ['platform-catalog'], queryFn: getPlatformCatalog });
   const pricing = useQuery({ queryKey: ['platform-pricing'], queryFn: getPlatformPricing });
   if (catalog.isPending || pricing.isPending) return <div className="platform-admin-page playground-page">
-    <PlatformAdminPageHeader title="Model Playground" />
     <Paper className="playground-loading" elevation={0}><CircularProgress size={22} /> Loading model catalog and provider rates…</Paper>
   </div>;
   if (catalog.isError || pricing.isError || !catalog.data || !pricing.data) return <div className="platform-admin-page playground-page">
-    <PlatformAdminPageHeader title="Model Playground" />
     <Alert severity="error">Could not load the provider catalog or pricing: {errorMessage(catalog.error || pricing.error)}</Alert>
   </div>;
   return <div className="platform-admin-page playground-page">
-    <PlatformAdminPageHeader title="Model Playground" />
-    <div className="playground-intro"><div><Typography component="h2">Compare before you enable</Typography>
-      <p>Test and compare before enabling. Tests are not saved to customer usage.</p></div></div>
     <div className="playground-stage-toggle" role="tablist" aria-label="Choose a model type">
       {([{ stage: 'llm', label: 'LLM', icon: <Sparkles size={19} /> },
         { stage: 'stt', label: 'STT', icon: <Mic size={19} /> },
@@ -321,6 +397,5 @@ export default function PlatformPlaygroundPage() {
       <StageWorkbench key={activeStage} stage={activeStage} catalog={catalog.data!}
         rates={pricing.data!.rates} currencyCode={pricing.data!.currency} />
     </div>
-    <div className="playground-footnote">Only the provider and model selected in a stage are called. Comparison rows are cost estimates from the rates configured under Pricing.</div>
   </div>;
 }
