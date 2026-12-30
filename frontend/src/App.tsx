@@ -10,7 +10,7 @@ import {
   Activity, AudioLines, BarChart3, Cable, Check, ChevronDown, ChevronRight,
   BookOpen, FileSpreadsheet, GitBranch, LayoutDashboard, List, Menu, Mic, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, PhoneIncoming, Plus, RefreshCw,
   CircleDollarSign, ExternalLink, Filter, Gauge, LogOut, Maximize2, Minimize2, Moon, MoreVertical, Search, Send, SlidersHorizontal, Sparkles, Sun, UserRound, UsersRound, Waves, Wifi, X,
-  Settings2, Trash2,
+  Settings2, Trash2, TestTubeDiagonal,
 } from 'lucide-react';
 import {
   api, AgentProfile, Call, customer, customerPath, deleteWorkspace, errorMessage, getAgents, getCall, getCalls, getCallsPage, getCapacity, getWorkspaces, type PageInfo,
@@ -34,6 +34,7 @@ import MCPServersPage from './MCPServersPage';
 import PlatformPricingPage from './PlatformPricingPage';
 import PlatformCreditsPage from './PlatformCreditsPage';
 import PlatformCallCapacityPage from './PlatformCallCapacityPage';
+import PlatformPlaygroundPage from './PlatformPlaygroundPage';
 import FeatureFlagsPage from './FeatureFlagsPage';
 const PlatformAnalyticsPage = lazy(() => import('./PlatformAnalyticsPage'));
 const OverviewCharts = lazy(() => import('./OverviewCharts'));
@@ -1322,10 +1323,10 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
   </div>;
 }
 
-type PlatformAdminPage = 'Analytics' | 'Pricing' | 'Credits' | 'Call capacity' | 'Feature flags' | PlatformCatalogCategory;
+type PlatformAdminPage = 'Analytics' | 'Pricing' | 'Credits' | 'Call capacity' | 'Feature flags' | 'Playground' | PlatformCatalogCategory;
 const platformAdminPaths: Record<PlatformAdminPage, string> = {
   Analytics: '/platform/', Pricing: '/platform/pricing', Credits: '/platform/credits',
-  'Call capacity': '/platform/call-capacity', 'Feature flags': '/platform/features',
+  'Call capacity': '/platform/call-capacity', 'Feature flags': '/platform/features', Playground: '/platform/playground',
   Agents: '/platform/agents', LLM: '/platform/llm', STT: '/platform/stt', TTS: '/platform/tts', Telephony: '/platform/telephony',
 };
 const platformAdminPageForPath = (path: string): PlatformAdminPage =>
@@ -1357,6 +1358,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
       { name: 'Analytics', icon: Activity }, { name: 'Pricing', icon: CircleDollarSign }, { name: 'Credits', icon: CircleDollarSign },
       { name: 'Call capacity', icon: Gauge },
       { name: 'Feature flags', icon: SlidersHorizontal },
+      { name: 'Playground', icon: TestTubeDiagonal },
     ] },
     { title: 'Platform catalog', items: [
       { name: 'Agents', icon: AudioLines }, { name: 'LLM', icon: Sparkles }, { name: 'STT', icon: Mic },
@@ -1429,6 +1431,7 @@ function PlatformAdminConsole({ session }: { session: AuthSession }) {
         <RouterRoute path="/platform/credits" element={<PlatformCreditsPage />} />
         <RouterRoute path="/platform/call-capacity" element={<PlatformCallCapacityPage />} />
         <RouterRoute path="/platform/features" element={<FeatureFlagsPage />} />
+        <RouterRoute path="/platform/playground" element={<PlatformPlaygroundPage />} />
         <RouterRoute path="/platform/agents" element={<PlatformCatalogPage category="Agents" />} />
         <RouterRoute path="/platform/llm" element={<PlatformCatalogPage category="LLM" />} />
         <RouterRoute path="/platform/stt" element={<PlatformCatalogPage category="STT" />} />

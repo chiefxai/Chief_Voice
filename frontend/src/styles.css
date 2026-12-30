@@ -5159,6 +5159,78 @@ html[data-theme="light"] .agent-editor-dialog .MuiDialog-paper { border: 0 !impo
   .resource-page-header, .resource-page-heading, .provider-toolbar { align-items: flex-start; flex-direction: column; }
   .resource-page-header-actions, .provider-toolbar-actions { width: 100%; }
   .platform-admin-page-header h1.MuiTypography-root { font-size: 21px; }
+
+/* Platform model playground */
+.playground-page { gap: 16px; }
+.playground-intro { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 16px; }
+.playground-intro h2.MuiTypography-root { margin: 0 0 4px; color: var(--cv-text); font-size: 17px; font-weight: 650; }
+.playground-intro p { margin: 0; color: var(--cv-muted); font-size: 13px; }
+.playground-intro .MuiChip-root { flex: 0 0 auto; }
+.playground-stage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.playground-stage.MuiPaper-root { display: flex; min-width: 0; flex-direction: column; gap: 13px; padding: 16px; border: 1px solid var(--cv-border); border-radius: 14px; color: var(--cv-text); background: var(--cv-surface); }
+.playground-stage-llm.MuiPaper-root { grid-column: 1 / -1; }
+.playground-stage-heading { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.playground-stage-heading > div { display: grid; min-width: 0; gap: 2px; }
+.playground-stage-heading h2.MuiTypography-root { margin: 0; color: var(--cv-text); font-size: 16px; font-weight: 650; }
+.playground-stage-heading small { color: var(--cv-muted); font-size: 11px; }
+.playground-stage-heading > .MuiChip-root { margin-left: auto; }
+.playground-stage-icon { display: grid; width: 32px; height: 32px; flex: 0 0 auto; place-items: center; border: 1px solid var(--cv-border); border-radius: 10px; color: var(--cv-violet); }
+.playground-stage .MuiTextField-root { min-width: 0; }
+.playground-stage .MuiInputBase-root { color: var(--cv-text); }
+.playground-stage .MuiInputLabel-root { color: var(--cv-muted); }
+.playground-stage .MuiOutlinedInput-notchedOutline { border-color: var(--cv-border); }
+.playground-input-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.playground-input-grid-audio { align-items: stretch; }
+.playground-file-input { display: flex; min-height: 62px; min-width: 0; align-items: center; gap: 9px; padding: 9px 11px; border: 1px dashed var(--cv-border); border-radius: 10px; color: var(--cv-violet); cursor: pointer; }
+.playground-file-input span { overflow: hidden; color: var(--cv-text); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.playground-file-input small { margin-left: auto; color: var(--cv-muted); font-size: 10px; }
+.playground-file-input input { display: none; }
+.playground-run-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; }
+.playground-run-row > .MuiTextField-root { width: 160px; }
+.playground-run-row .MuiButton-root { flex: 0 0 auto; }
+.playground-helper { color: var(--cv-muted); font-size: 11px; }
+.playground-result { display: grid; gap: 9px; padding: 12px; border: 1px solid var(--cv-border); border-radius: 11px; }
+.playground-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+.playground-result-heading span { color: var(--cv-muted); }
+.playground-result-text { max-height: 180px; overflow: auto; white-space: pre-wrap; color: var(--cv-text); font-size: 13px; line-height: 1.55; }
+.playground-result audio { width: 100%; }
+.playground-result-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.playground-result-meta .MuiChip-root { color: var(--cv-muted); }
+.playground-error.MuiAlert-root { padding-block: 2px; }
+.playground-comparison { display: grid; min-width: 0; gap: 8px; padding-top: 12px; border-top: 1px solid var(--cv-border); }
+.playground-comparison-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.playground-comparison-heading > div { display: grid; gap: 2px; }
+.playground-comparison-heading strong { font-size: 13px; }
+.playground-comparison-heading small { color: var(--cv-muted); font-size: 10px; }
+.playground-comparison-scroll { min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
+.playground-comparison table { width: 100%; border-collapse: collapse; font-size: 11px; text-align: left; }
+.playground-comparison th { padding: 7px 8px; color: var(--cv-muted); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.playground-comparison td { padding: 9px 8px; border-top: 1px solid var(--cv-border); color: var(--cv-muted); white-space: nowrap; }
+.playground-comparison td:first-child { min-width: 135px; white-space: normal; }
+.playground-comparison td:first-child strong { display: block; color: var(--cv-text); font-size: 11px; }
+.playground-comparison td:first-child small { display: block; margin-top: 2px; color: var(--cv-muted); font-size: 10px; }
+.playground-comparison tbody tr { cursor: pointer; }
+.playground-comparison tbody tr:hover td { background: color-mix(in srgb, var(--cv-violet) 5%, transparent); }
+.playground-comparison tbody tr.is-selected td { color: var(--cv-text); }
+.playground-comparison tbody tr.is-selected td:first-child { box-shadow: inset 2px 0 var(--cv-violet); }
+.playground-comparison-note, .playground-footnote { color: var(--cv-muted); font-size: 10px; line-height: 1.45; }
+.playground-loading.MuiPaper-root { display: flex; min-height: 160px; align-items: center; justify-content: center; gap: 12px; border: 1px solid var(--cv-border); color: var(--cv-muted); background: var(--cv-surface); }
+html[data-theme="dark"] .playground-stage.MuiPaper-root,
+html[data-theme="dark"] .playground-loading.MuiPaper-root { background: var(--cv-surface); }
+@media (max-width: 1050px) {
+  .playground-stage-grid { grid-template-columns: minmax(0, 1fr); }
+  .playground-stage-llm.MuiPaper-root { grid-column: auto; }
+}
+@media (max-width: 640px) {
+  .playground-intro { align-items: flex-start; flex-direction: column; }
+  .playground-stage.MuiPaper-root { padding: 12px; }
+  .playground-input-grid { grid-template-columns: minmax(0, 1fr); }
+  .playground-file-input { flex-wrap: wrap; }
+  .playground-file-input small { width: 100%; margin-left: 0; }
+  .playground-run-row { align-items: flex-start; flex-direction: column; }
+  .playground-run-row > .MuiTextField-root { width: 100%; }
+  .playground-run-row .MuiButton-root { align-self: flex-end; }
+}
   .agent-editor-page-actions { position: sticky; bottom: 0; z-index: 5; padding: 10px 0; background: var(--cv-canvas); }
   .phone-connect-options .phone-connect-option { min-height: 0; padding: 17px; }
 }

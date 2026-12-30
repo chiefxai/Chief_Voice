@@ -12,6 +12,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable
+from typing import Literal
 from contextlib import asynccontextmanager, closing
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -44,13 +45,13 @@ from .providers import PROVIDERS, provider_label, runtime_provider
 from .stage_providers import (
     STAGES, default_tts_voice, normalize_language_code, stt_language_options,
 )
-from .speech_adapters import has_stage_adapter
+from .speech_adapters import has_stage_adapter, stt_adapter, wav_to_pcm24k
 from .agents import AgentStore
 from .knowledge_bases import KnowledgeBaseStore
 from .mcp_servers import MCPServerStore
 from .usage_pricing import UsagePricingStore
 from .usage_meter import UsageMeterStore
-from .pricing_units import is_call_time_unit
+from .pricing_units import customer_units_per_provider_unit, is_call_time_unit
 from .credits import CreditFundingService, CreditLedgerStore
 from .call_billing import InsufficientCallBalance, ensure_call_credit
 from .platform_pricing import PlatformPricingStore
@@ -65,7 +66,7 @@ from .tts_preview import (
     VoicePreviewError, normalize_preview_language, sample_tts_text, synthesize_voice_preview,
 )
 from .stage_runtime import StageAwareRuntime
-from .managed_runtime import ManagedRealtimeRuntime
+from .managed_runtime import ManagedRealtimeRuntime, _sarvam_completion, _vertex_completion
 from .feature_flags import FeatureFlagStore
 from .auth import AuthProvider, Role, ROLES, SQLiteWorkspaceAccessStore, WorkspaceAccessStore, create_auth_provider
 from .postcall_integrations import normalize_mcp_servers
@@ -2997,6 +2998,17 @@ class PlatformPricingBody(BaseModel):
     rates: list[PlatformProviderRateBody] = Field(default_factory=list, max_length=200)
 
 
+class PlatformPlaygroundRunBody(BaseModel):
+    stage: Literal["llm", "stt", "tts"]
+    provider_id: str = Field(min_length=1, max_length=80)
+    model_id: str = Field(min_length=1, max_length=120)
+    text: str = Field(default="", max_length=12000)
+    system_instruction: str = Field(default="", max_length=8000)
+    language_code: str = Field(default="ta-IN", max_length=20)
+    voice_id: str = Field(default="", max_length=160)
+    audio_base64: str = Field(default="", max_length=12_000_000)
+
+
 class CreditGrantBody(BaseModel):
     user_id: str = Field(min_length=1, max_length=200)
     amount: str = Field(min_length=1, max_length=40)
@@ -3800,13 +3812,14 @@ async def activate_agent_version(customer_id: str, agent_id: UUID, version_numbe
 async def _synthesize_customer_voice_preview(
     request: Request, provider_id: str, model_id: str, voice_id: str,
     language_code: str | None, text: str | None, languages: list[str], gender: str | None = None,
+    *, enabled_only: bool = True,
 ):
     catalog = await asyncio.to_thread(request.app.state.platform_models.catalog)
     provider = next((item for item in catalog["tts"] if item["id"] == provider_id), None)
     if provider is None or model_id not in provider["models"]:
         raise VoicePreviewError(409, "This TTS provider or model is no longer active.")
     options = await asyncio.to_thread(
-        request.app.state.platform_models.tts_voices, provider_id, model_id, enabled_only=True,
+        request.app.state.platform_models.tts_voices, provider_id, model_id, enabled_only=enabled_only,
     )
     voice_id = voice_id or default_tts_voice(provider_id, model_id)
     voice = next((item for item in options if item["id"] == voice_id), None)
@@ -3878,6 +3891,138 @@ async def preview_agent_voice(customer_id: str, agent_id: str, request: Request)
     except VoicePreviewError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
     return _voice_preview_response(audio)
+
+
+def _playground_cost(state, stage: str, provider_id: str, model_id: str,
+                     quantities: dict[str, float]) -> dict:
+    pricing = state.platform_pricing.get()
+    rates = {(item["category"], item["provider_id"], item.get("model_id"), item["metric"]): item
+             for item in pricing["rates"]}
+    metrics = {
+        "stt": {"audio_minute": quantities.get("audio_seconds", 0) / 60},
+        "tts": {"characters_1000": quantities.get("characters", 0) / 1000},
+        "llm": {
+            "input_tokens_1m": quantities.get("input_tokens", 0) / 1_000_000,
+            "output_tokens_1m": quantities.get("output_tokens", 0) / 1_000_000,
+        },
+    }[stage]
+    provider_total = 0.0
+    customer_total = 0.0
+    provider_complete = True
+    customer_complete = True
+    for metric, quantity in metrics.items():
+        row = rates.get((stage, provider_id, model_id, metric))
+        provider_rate = row.get("provider_cost") if row else None
+        customer_rate = row.get("customer_price") if row else None
+        if provider_rate is None:
+            provider_complete = False
+        else:
+            provider_total += quantity * float(provider_rate)
+        scale = None
+        if customer_rate is not None and row:
+            try:
+                scale = customer_units_per_provider_unit(metric, row.get("customer_unit"))
+            except ValueError:
+                scale = None
+        if scale is None:
+            customer_complete = False
+        else:
+            customer_total += quantity * float(customer_rate) * float(scale)
+    return {
+        "currency": pricing["currency"],
+        "provider_cost": round(provider_total, 8) if provider_complete else None,
+        "customer_price": round(customer_total, 8) if customer_complete else None,
+        "provider_priced": provider_complete,
+        "customer_priced": customer_complete,
+    }
+
+
+@app.post("/platform-admin/playground/run")
+async def run_platform_playground(body: PlatformPlaygroundRunBody, request: Request) -> dict:
+    """Run one explicit provider/model sample without storing its input or output."""
+    require_super_admin(request)
+    state = request.app.state
+    catalog = await asyncio.to_thread(state.platform_models.catalog)
+    provider = next((item for item in catalog[body.stage] if item["id"] == body.provider_id), None)
+    if provider is None or body.model_id not in provider["models"]:
+        raise HTTPException(409, "This provider or model is not active in the platform catalog.")
+    credentials = await asyncio.to_thread(
+        state.platform_credentials.get_secret_values, body.stage, body.provider_id,
+    )
+    started = time.perf_counter()
+    result: dict = {"stage": body.stage, "provider_id": body.provider_id,
+                    "model_id": body.model_id, "text": "", "audio_base64": None,
+                    "audio_content_type": None}
+    quantities: dict[str, float]
+    try:
+        if body.stage == "llm":
+            prompt = body.text.strip()
+            if not prompt:
+                raise HTTPException(422, "Enter a prompt to test the language model.")
+            if body.provider_id == "gcp":
+                complete = _vertex_completion
+            elif body.provider_id == "sarvam":
+                complete = _sarvam_completion
+            else:
+                raise HTTPException(501, "This LLM provider does not have a playground adapter yet.")
+            messages = ([{"role": "system", "content": body.system_instruction.strip()}]
+                        if body.system_instruction.strip() else [])
+            messages.append({"role": "user", "content": prompt})
+            completion = await asyncio.to_thread(
+                complete, body.model_id, messages, credentials, allow_end_call=False,
+            )
+            result["text"] = completion.text
+            quantities = {"input_tokens": completion.input_tokens,
+                          "output_tokens": completion.output_tokens}
+            result["usage"] = {"input_tokens": completion.input_tokens,
+                               "output_tokens": completion.output_tokens}
+        elif body.stage == "stt":
+            if not body.audio_base64:
+                raise HTTPException(422, "Upload a WAV file before running the STT test.")
+            try:
+                audio = base64.b64decode(body.audio_base64, validate=True)
+                pcm = wav_to_pcm24k(audio)
+            except (binascii.Error, ProtocolError) as exc:
+                raise HTTPException(422, "Use a mono, 16-bit PCM WAV file sampled at 24 kHz.") from exc
+            audio_seconds = len(pcm) / (24_000 * 2)
+            if body.provider_id == "sarvam" and audio_seconds > 30:
+                raise HTTPException(422, "Sarvam REST transcription supports clips up to 30 seconds.")
+            if not has_stage_adapter("stt", body.provider_id):
+                raise HTTPException(501, "This STT provider does not have a test adapter yet.")
+            adapter = stt_adapter(body.provider_id)
+            transcript = await asyncio.to_thread(
+                adapter.transcribe, pcm=pcm, model=body.model_id,
+                service_url=state.settings.speech_stt_url, credentials=credentials,
+                language=body.language_code,
+            )
+            result["text"] = transcript
+            quantities = {"audio_seconds": audio_seconds}
+            result["usage"] = {"audio_seconds": round(audio_seconds, 3)}
+        else:
+            text = body.text.strip()
+            if not text:
+                raise HTTPException(422, "Enter text to test text-to-speech.")
+            audio = await _synthesize_customer_voice_preview(
+                request, body.provider_id, body.model_id, body.voice_id,
+                body.language_code, text, [body.language_code], enabled_only=False,
+            )
+            result["audio_base64"] = base64.b64encode(audio.content).decode("ascii")
+            result["audio_content_type"] = audio.media_type
+            quantities = {"characters": len(text)}
+            result["usage"] = {"characters": len(text)}
+        result["estimate"] = await asyncio.to_thread(
+            _playground_cost, state, body.stage, body.provider_id, body.model_id, quantities,
+        )
+        result["duration_ms"] = round((time.perf_counter() - started) * 1000)
+        return result
+    except HTTPException:
+        raise
+    except VoicePreviewError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except ProtocolError as exc:
+        code = str(exc)
+        status = 503 if "credentials" in code or "service_url" in code else 502
+        raise HTTPException(status, "The selected provider could not complete this test. Check its credentials, model access, and service availability.") from exc
 
 
 @app.post("/customers/{customer_id}/agents/{agent_id}/pipeline-readiness")

@@ -11,6 +11,8 @@ import base64
 import io
 import json
 import os
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 import wave
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
@@ -130,6 +132,52 @@ class PrivateSherpaSTTAdapter:
             raise ProtocolError("stt_provider_invalid_response")
         text = payload.get("text")
         return text.strip() if isinstance(text, str) else ""
+
+
+class SarvamSTTAdapter:
+    provider_id = "sarvam"
+
+    def transcribe(self, *, pcm: bytes, model: str, service_url: str,
+                   credentials: dict[str, str], language: str = "en-IN") -> str:
+        api_key = credentials.get("api_key", "").strip()
+        if not api_key:
+            raise ProtocolError("stt_provider_credentials_unavailable")
+        audio_file = io.BytesIO()
+        with wave.open(audio_file, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(24_000)
+            wav.writeframes(pcm)
+        boundary = "chiefvoice-" + os.urandom(12).hex()
+        parts = []
+        for field, value in (("model", model), ("mode", "transcribe"), ("language_code", language)):
+            parts.append((f"--{boundary}\r\n"
+                          f'Content-Disposition: form-data; name="{field}"\r\n\r\n'
+                          f"{value}\r\n").encode("utf-8"))
+        parts.extend((
+            (f"--{boundary}\r\n"
+             'Content-Disposition: form-data; name="file"; filename="playground.wav"\r\n'
+             "Content-Type: audio/wav\r\n\r\n").encode("utf-8"),
+            audio_file.getvalue(),
+            f"\r\n--{boundary}--\r\n".encode("ascii"),
+        ))
+        request = Request(
+            "https://api.sarvam.ai/speech-to-text", data=b"".join(parts),
+            headers={"api-subscription-key": api_key,
+                     "Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=35) as response:
+                payload = json.loads(response.read(2_000_001))
+        except HTTPError as exc:
+            status = 429 if exc.code == 429 else 503 if exc.code in {401, 403} else 502
+            raise ProtocolError(f"stt_provider_http_{status}") from exc
+        except (URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            raise ProtocolError("stt_provider_request_failed") from exc
+        if not isinstance(payload, dict) or not isinstance(payload.get("transcript"), str):
+            raise ProtocolError("stt_provider_invalid_response")
+        return payload["transcript"].strip()
 
 
 def _google_access_token(credentials: dict[str, str]) -> tuple[str, str]:
@@ -265,6 +313,7 @@ class StageAdapterRegistry:
 
 
 STAGE_ADAPTERS = StageAdapterRegistry()
+STAGE_ADAPTERS.register("stt", SarvamSTTAdapter())
 STAGE_ADAPTERS.register("stt", PrivateSherpaSTTAdapter())
 STAGE_ADAPTERS.register("stt", GoogleCloudSTTAdapter())
 STAGE_ADAPTERS.register("tts", PrivateChiefVoiceTTSAdapter())

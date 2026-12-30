@@ -220,6 +220,15 @@ export type PlatformCatalog = { agents: PlatformCatalogAgent[];
   telephony: PlatformTelephonyProvider[] };
 export const getPlatformCatalog = async () =>
   (await api.get<PlatformCatalog>('/platform-admin/catalog')).data;
+export type PlatformPlaygroundRequest = { stage: PlatformStage; provider_id: string; model_id: string;
+  text?: string; system_instruction?: string; language_code?: string; voice_id?: string; audio_base64?: string };
+export type PlatformPlaygroundResult = { stage: PlatformStage; provider_id: string; model_id: string;
+  text: string; audio_base64: string | null; audio_content_type: string | null; duration_ms: number;
+  usage: Record<string, number>;
+  estimate: { currency: string; provider_cost: number | null; customer_price: number | null;
+    provider_priced: boolean; customer_priced: boolean } };
+export const runPlatformPlayground = async (body: PlatformPlaygroundRequest) =>
+  (await api.post<PlatformPlaygroundResult>('/platform-admin/playground/run', body, { timeout: 90000 })).data;
 export const saveLangChainCapabilities = async (capabilities: PlatformAgentCapabilities) =>
   (await api.put<{ capabilities: PlatformAgentCapabilities }>(
     '/platform-admin/catalog/agents/langchain/capabilities', capabilities,
