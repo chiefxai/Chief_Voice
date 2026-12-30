@@ -60,6 +60,39 @@ _TTS_TARGET_RMS = 2600
 _TTS_MAX_GAIN = 2.0
 _TTS_PEAK_LIMIT = 30000
 _AUDIO_AVAILABLE = object()
+_VOICE_REPLY_GUIDANCE = (
+    "For spoken replies, be concise: usually one or two short sentences. Do not restate the caller's "
+    "message, and do not repeat a sentence or question within the same reply."
+)
+
+
+def _deduplicate_adjacent_sentences(text: str) -> str:
+    """Drop exact consecutive sentence repeats before sending text to speech."""
+    sentences = re.split(r"(?<=[.!?।])\s+", text.strip())
+    if len(sentences) < 2:
+        return text.strip()
+
+    kept: list[str] = []
+    previous_key = ""
+    for sentence in sentences:
+        key = re.sub(r"[^\w]+", " ", sentence.casefold(), flags=re.UNICODE).strip()
+        if key and key == previous_key:
+            continue
+        kept.append(sentence)
+        if key:
+            previous_key = key
+    return " ".join(kept)
+
+
+def _spoken_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Add voice-specific brevity guidance without changing stored history."""
+    prepared = [dict(message) for message in messages]
+    system_message = next((message for message in prepared if message.get("role") == "system"), None)
+    if system_message is None:
+        prepared.insert(0, {"role": "system", "content": _VOICE_REPLY_GUIDANCE})
+    else:
+        system_message["content"] = f"{system_message.get('content', '').strip()}\n\n{_VOICE_REPLY_GUIDANCE}"
+    return prepared
 
 
 def _split_spoken_reply(text: str) -> tuple[str, str]:
@@ -186,7 +219,7 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
                     f"locations/{location}/publishers/google/models/{quote(model, safe='-._')}:generateContent")
         payload = {
             "contents": contents,
-            "generationConfig": {"temperature": 0.25, "maxOutputTokens": 256},
+            "generationConfig": {"temperature": 0.25, "maxOutputTokens": 160},
             "tools": [{"functionDeclarations": [{
                 "name": _END_CALL_TOOL["name"],
                 "description": _END_CALL_TOOL["description"],
@@ -225,7 +258,7 @@ def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: 
     if not api_key:
         raise ProtocolError("runtime_llm_credentials_unavailable")
     payload = {
-        "model": model, "messages": messages, "temperature": 0.25, "max_tokens": 256,
+        "model": model, "messages": messages, "temperature": 0.25, "max_tokens": 160,
     }
     if allow_end_call:
         payload.update(tools=[{"type": "function", "function": _END_CALL_TOOL}], tool_choice="auto")
@@ -693,9 +726,10 @@ class ManagedRealtimeRuntime:
         provider = str(self.profile.get("llm_provider") or "gcp").lower()
         model = str(self.profile.get("llm_model") or "")
         complete = _vertex_completion if provider == "gcp" else _sarvam_completion
+        voice_messages = _spoken_messages(messages)
         result = await self._run_stage(
             "llm.generate", provider, model,
-            lambda: complete(model, messages, self.llm_credentials),
+            lambda: complete(model, voice_messages, self.llm_credentials),
         )
         if not isinstance(result, CompletionResult) or not result.text.strip():
             raise ProtocolError("runtime_llm_invalid_response")
@@ -728,7 +762,7 @@ class ManagedRealtimeRuntime:
             else:
                 self._emit_event("runtime_reply_draft_reused", stage="llm.generate", outcome="success")
             end_call = result.end_call
-            original_text = result.text.strip()
+            original_text = _deduplicate_adjacent_sentences(result.text)
             text = original_text
             unsupported_scripts = unsupported_text_scripts(text, self.tts_languages)
             if unsupported_scripts:
@@ -761,7 +795,9 @@ class ManagedRealtimeRuntime:
                     text = original_rendering
                 else:
                     self._record_llm_usage(result, llm_provider, llm_model)
-                    text = render_mixed_tamil_for_tts(result.text.strip(), self.tts_languages)
+                    text = _deduplicate_adjacent_sentences(
+                        render_mixed_tamil_for_tts(result.text.strip(), self.tts_languages)
+                    )
                     if (unsupported_text_scripts(text, self.tts_languages)
                             and not unsupported_text_scripts(original_rendering, self.tts_languages)):
                         text = original_rendering
