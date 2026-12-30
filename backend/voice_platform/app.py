@@ -57,6 +57,7 @@ from .platform_pricing import PlatformPricingStore
 from .platform_call_capacity import PlatformCallCapacityStore
 from .capacity_entitlements import CapacityEntitlementService
 from .telephony_billing import pulse_billable_seconds
+from .telephony_providers import ProviderDetailsError, get_telephony_provider
 from .platform_capabilities import PlatformAgentCapabilitiesStore
 from .platform_models import PlatformModelCatalogStore
 from .platform_credentials import PlatformProviderCredentialStore, PROVIDER_CREDENTIAL_FIELDS
@@ -427,6 +428,7 @@ async def lifespan(app: FastAPI):
         if settings.capacity_redis_url else CallCapacity(settings.max_calls, {settings.runtime_provider: settings.runtime_max_calls})
     )
     app.state.admission_lock = asyncio.Lock()
+    app.state.provider_cost_tasks = set()
     callback_origin = os.getenv("VOICE_OUTBOUND_CALLBACK_ORIGIN", settings.public_origin).rstrip("/")
     dispatcher = OutboundService(
         app.state, callback_origin, settings.runtime_provider, settings.max_call_seconds,
@@ -476,6 +478,9 @@ async def lifespan(app: FastAPI):
         for worker in workers:
             worker.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
+        for task in tuple(app.state.provider_cost_tasks):
+            task.cancel()
+        await asyncio.gather(*app.state.provider_cost_tasks, return_exceptions=True)
         if getattr(app.state.capacity, "blocking", False):
             await asyncio.to_thread(app.state.capacity.close)
         read_cache = getattr(app.state, "read_cache", None)
@@ -1086,6 +1091,7 @@ async def _hangup_call(request: Request, account: Account, binding: NumberBindin
             await asyncio.to_thread(postcall.start_session, record.customer_id, record.session_id)
             await finish_postcall_session(request.app.state, record.customer_id, record.session_id)
         request.app.state.live_events.publish(record.customer_id, "call.ended", record.session_id)
+    schedule_provider_cost_lookup(request.app.state, account, record)
     log_event(
         "hangup_callback_received",
         session_id=record.session_id,
@@ -1103,6 +1109,48 @@ async def _hangup_call(request: Request, account: Account, binding: NumberBindin
         observe("voice.call.billable.duration", record.bill_duration_seconds, unit="s", attributes=call_attributes)
     count("voice.call.ended", attributes=call_attributes)
     return Response(status_code=204)
+
+
+def schedule_provider_cost_lookup(state, account: Account, record) -> None:
+    """Queue best-effort provider CDR reconciliation without delaying hangup ACK."""
+    provider = get_telephony_provider(account.capacity.provider)
+    if not provider or not provider.details_factory:
+        return
+    task = asyncio.create_task(fetch_provider_call_cost(state, account, record))
+    tasks = getattr(state, "provider_cost_tasks", None)
+    if tasks is not None:
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+
+async def fetch_provider_call_cost(state, account: Account, record) -> None:
+    provider = get_telephony_provider(account.capacity.provider)
+    if not provider or not provider.details_factory:
+        return
+    start = datetime.fromisoformat(record.answered_observed_at or record.hangup_observed_at or datetime.now(timezone.utc).isoformat())
+    start_date = (start - timedelta(days=1)).date().isoformat()
+    end_date = (start + timedelta(days=1)).date().isoformat()
+    await asyncio.to_thread(state.store.update_provider_cost, record.provider, record.provider_call_id,
+                            cost=None, currency=None, status="pending")
+    try:
+        adapter = provider.details_factory(account)
+    except Exception:
+        await asyncio.to_thread(state.store.update_provider_cost, record.provider, record.provider_call_id,
+                                cost=None, currency=None, status="failed")
+        return
+    for delay in (0, 3, 10, 25):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            usage = await adapter.fetch_call_cost(record.provider_call_id, start_date, end_date)
+            if usage and usage.cost is not None:
+                await asyncio.to_thread(state.store.update_provider_cost, record.provider, record.provider_call_id,
+                                        cost=usage.cost, currency=usage.currency, status="available")
+                return
+        except (ProviderDetailsError, ValueError, OSError):
+            pass
+    await asyncio.to_thread(state.store.update_provider_cost, record.provider, record.provider_call_id,
+                            cost=None, currency=None, status="unavailable")
 
 
 @app.post(HANGUP_PATH)

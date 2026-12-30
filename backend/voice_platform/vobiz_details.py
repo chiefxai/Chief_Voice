@@ -262,6 +262,11 @@ class VobizDetails:
             raise ValueError("Choose a date range of up to 90 days")
         return await asyncio.to_thread(self._fetch_usage, start.isoformat(), end.isoformat())
 
+    async def fetch_call_cost(self, provider_call_id: str, start_date: str,
+                              end_date: str) -> ProviderUsageRecord | None:
+        records = await self.fetch_usage(start_date, end_date)
+        return next((record for record in records if record.id == provider_call_id), None)
+
     def _fetch_usage(self, start_date: str, end_date: str) -> list[ProviderUsageRecord]:
         output: list[ProviderUsageRecord] = []
         expected_total: int | None = None

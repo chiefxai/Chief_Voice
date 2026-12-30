@@ -203,6 +203,8 @@ class ProviderDetailsAdapter(Protocol):
 
     async def fetch_usage(self, start_date: str, end_date: str) -> list[ProviderUsageRecord]: ...
 
+    async def fetch_call_cost(self, provider_call_id: str, start_date: str, end_date: str) -> ProviderUsageRecord | None: ...
+
 
 class ProviderDetailsError(RuntimeError):
     """Safe provider read failure that does not expose credentials or payloads."""

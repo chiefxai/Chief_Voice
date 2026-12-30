@@ -35,6 +35,9 @@ class CallRecord:
     outcome: str | None = None
     websocket_profile_id: str | None = None
     created_by_user_id: str | None = None
+    provider_cost: float | None = None
+    provider_cost_currency: str | None = None
+    provider_cost_status: str = "not_requested"
 
     @property
     def state(self) -> str:
@@ -106,6 +109,9 @@ class CallStore:
                     outbound_job_id TEXT,
                     outcome TEXT,
                     websocket_profile_id TEXT,
+                    provider_cost REAL CHECK (provider_cost >= 0),
+                    provider_cost_currency TEXT,
+                    provider_cost_status TEXT NOT NULL DEFAULT 'not_requested',
                     UNIQUE (provider, provider_call_id),
                     UNIQUE (provider, stream_id)
                 )
@@ -122,6 +128,9 @@ class CallStore:
                 ("outcome", "TEXT"),
                 ("websocket_profile_id", "TEXT"),
                 ("created_by_user_id", "TEXT"),
+                ("provider_cost", "REAL"),
+                ("provider_cost_currency", "TEXT"),
+                ("provider_cost_status", "TEXT NOT NULL DEFAULT 'not_requested'"),
             ):
                 if column not in columns:
                     db.execute(f"ALTER TABLE calls ADD COLUMN {column} {definition}")
@@ -140,6 +149,7 @@ class CallStore:
                 )
                 """
             )
+
             db.execute(
                 """
                 CREATE TABLE IF NOT EXISTS customer_recording_settings (
@@ -165,6 +175,15 @@ class CallStore:
                 WHERE mode = 'platform' AND status = 'recording'
                 """
             )
+
+    def update_provider_cost(self, provider: str, provider_call_id: str, *, cost: float | None,
+                             currency: str | None, status: str) -> bool:
+        if status not in {"pending", "available", "unavailable", "failed"}:
+            raise ValueError("Invalid provider cost status")
+        with self._connection() as db:
+            return db.execute("""UPDATE calls SET provider_cost=?, provider_cost_currency=?,
+                provider_cost_status=? WHERE provider=? AND provider_call_id=?""",
+                (cost, currency, status, provider, provider_call_id)).rowcount == 1
 
     def configure_recording(self, session_id: str, mode: str) -> RecordingRecord:
         with self._connection() as db:
