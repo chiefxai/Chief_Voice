@@ -67,7 +67,7 @@ export default function DateRangeFilter({ value, onApply }: { value: DateRange; 
     <Button className="date-range-trigger" variant="outlined" size="small" aria-haspopup="dialog"
       aria-label={`Filter by date, ${shortDate(value.from)} through ${shortDate(value.to)}`}
       aria-expanded={Boolean(anchor)} startIcon={<CalendarDays size={16} />} onClick={event => setAnchor(event.currentTarget)}>
-      <span>Date range</span><strong>{shortDate(value.from)} – {shortDate(value.to)}</strong>
+      <span className="date-range-label">Date range</span><strong>{shortDate(value.from)} – {shortDate(value.to)}</strong>
     </Button>
     <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)} marginThreshold={12}
       anchorOrigin={{ vertical: 'bottom', horizontal: mobile ? 'center' : 'right' }}
