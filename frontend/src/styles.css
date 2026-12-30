@@ -3577,7 +3577,7 @@ html[data-theme="light"] .auth-aside { background: radial-gradient(ellipse at 50
 .agent-profile-page header h6 { font: 650 17px/1.3 "Space Grotesk", sans-serif; }
 .agent-profile-page header .MuiTypography-body2, .agent-profile-knowledge-card > .MuiTypography-body2 { color: var(--cv-muted); }
 .agent-profile-top-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(260px, .8fr); gap: 14px; }
-.agent-profile-section { min-width: 0; padding: 16px; border: 1px solid color-mix(in srgb, var(--cv-border) 55%, transparent); border-radius: 14px; background: var(--cv-surface); }
+.agent-profile-section { min-width: 0; padding: 16px; border: 1px solid var(--cv-border); border-radius: 14px; background: transparent; }
 .agent-profile-stage { display: flex; min-width: 0; align-items: center; gap: 11px; padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--cv-border) 45%, transparent); }
 .agent-profile-stage > span { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 9px; color: var(--cv-violet-bright); }
 .agent-profile-stage > div { display: grid; min-width: 0; gap: 2px; }
@@ -3589,7 +3589,7 @@ html[data-theme="light"] .auth-aside { background: radial-gradient(ellipse at 50
 .agent-profile-routing-grid, .agent-profile-analysis-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .agent-profile-routing-grid > div, .agent-profile-analysis-grid > div { display: grid; min-width: 0; gap: 5px; }
 .agent-profile-knowledge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.agent-profile-knowledge-card { display: grid; min-width: 0; min-height: 94px; align-content: start; gap: 8px; padding: 12px; border: 1px solid color-mix(in srgb, var(--cv-border) 45%, transparent); border-radius: 11px; }
+.agent-profile-knowledge-card { display: grid; min-width: 0; min-height: 94px; align-content: start; gap: 8px; padding: 12px; border: 1px solid var(--cv-border); border-radius: 11px; background: transparent; }
 .agent-profile-knowledge-card > .MuiTypography-caption { color: var(--cv-muted); }
 .agent-profile-analysis-heading { align-items: center; flex-direction: row !important; justify-content: space-between; }
 .agent-profile-prompt { padding-top: 11px; border-top: 1px solid color-mix(in srgb, var(--cv-border) 45%, transparent); }
@@ -3598,6 +3598,8 @@ html[data-theme="light"] .auth-aside { background: radial-gradient(ellipse at 50
 .agent-profile-prompt .json-view { max-height: 280px; overflow: auto; }
 @media (max-width: 760px) { .agent-profile-top-grid { grid-template-columns: 1fr; } .agent-profile-routing-grid, .agent-profile-analysis-grid { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .agent-profile-knowledge-grid { grid-template-columns: 1fr; } .agent-profile-section { padding: 13px; } }
+html[data-theme="light"] .agent-profile-section, html[data-theme="light"] .agent-profile-knowledge-card { border-color: #d2d2d9; }
+html[data-theme="dark"] .agent-profile-section, html[data-theme="dark"] .agent-profile-knowledge-card { border-color: rgba(190, 174, 255, .24); }
 .table-loading-skeleton { width: 100%; min-width: 0; overflow-x: auto; }
 .table-loading-placeholder.data-table { width: 100%; min-width: 680px; table-layout: fixed; }
 .table-loading-placeholder th { height: 43px; }
