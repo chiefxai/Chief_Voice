@@ -49,6 +49,20 @@ class GoogleSpeechADCTests(unittest.TestCase):
         self.assertEqual(request.call_args.args[2]["Authorization"], "Bearer adc-token")
         self.assertEqual(request.call_args.args[2]["x-goog-user-project"], "voice-test")
 
+    def test_gcp_chirp3_preview_uses_locale_specific_voice_for_tamil(self):
+        credential = FakeCredential()
+        audio = b"test-wav"
+        with patch("voice_platform.tts_preview.google.auth.default",
+                   return_value=(credential, "voice-test")), \
+             patch("voice_platform.tts_preview._request_json",
+                   return_value={"audioContent": base64.b64encode(audio).decode()}) as request:
+            _gcp_preview("en-US-Chirp3-HD-Charon", "en-US-Chirp3-HD-Charon",
+                         "வணக்கம்", "ta-IN", {})
+
+        self.assertEqual(request.call_args.args[1]["voice"], {
+            "languageCode": "ta-IN", "name": "ta-IN-Chirp3-HD-Charon",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

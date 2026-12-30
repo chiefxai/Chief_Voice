@@ -133,10 +133,10 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
   const [selectedDiscoveredModelIds, setSelectedDiscoveredModelIds] = useState<string[]>([]);
   const models = provider?.models || [];
   const selectedVoiceOptions = provider?.voice_catalog?.[modelId] || [];
-  const supportedVoices = selectedVoiceOptions.filter(voice => voice.languages.includes(languageCode));
   const languageOptions: PlatformModelLanguage[] = provider?.language_catalog?.[modelId] || [];
   const selectedLanguage = languageOptions.some(option => option.code === languageCode)
     ? languageCode : languageOptions[0]?.code || 'ta-IN';
+  const supportedVoices = selectedVoiceOptions.filter(voice => voice.languages.includes(selectedLanguage));
   const sample = {
     inputTokens: Math.max(1, Math.ceil((text.length + systemInstruction.length) / 4)),
     outputTokens: result?.usage.output_tokens ?? expectedOutput,

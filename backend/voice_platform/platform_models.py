@@ -13,7 +13,8 @@ from typing import Iterator
 
 from .database import connect as db_connect, database_location, ensure_database_parent, table_exists
 from .stage_providers import (
-    DEFAULT_MODELS, STAGES, language_label, stage_catalog, stage_model_languages, tts_voice_options,
+    DEFAULT_MODELS, GCP_CHIRP3_LANGUAGE_CODES, STAGES, language_label, stage_catalog,
+    stage_model_languages, tts_voice_options,
 )
 from .telephony_providers import TELEPHONY_PROVIDERS
 
@@ -80,6 +81,10 @@ class PlatformModelCatalogStore:
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY(provider_id, model_id, voice_id)
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS platform_catalog_migrations (
+                migration_id TEXT PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )""")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(platform_stage_models)")}
             if "replacement_model_id" not in columns:
                 db.execute("ALTER TABLE platform_stage_models ADD COLUMN replacement_model_id TEXT")
@@ -123,6 +128,39 @@ class PlatformModelCatalogStore:
                                     (provider["id"], model_id, voice["id"], voice.get("label") or voice["id"],
                                      voice.get("gender") or "unspecified",
                                      json.dumps(voice.get("languages") or [], ensure_ascii=False), now, now))
+
+            migration_id = "gcp_chirp3_multilingual_languages_v1"
+            migration_applied = db.execute(
+                "SELECT 1 FROM platform_catalog_migrations WHERE migration_id = ?", (migration_id,),
+            ).fetchone()
+            if not migration_applied:
+                for provider in providers["tts"]:
+                    if provider["id"] != "gcp":
+                        continue
+                    for model_id in provider["models"]:
+                        if "-Chirp3-HD-" not in model_id:
+                            continue
+                        for language in GCP_CHIRP3_LANGUAGE_CODES:
+                            db.execute("""INSERT INTO platform_stage_model_languages
+                                (stage, provider_id, model_id, language_code, enabled, created_at, updated_at)
+                                VALUES ('tts', 'gcp', ?, ?, 1, ?, ?) ON CONFLICT DO NOTHING""",
+                                (model_id, language, now, now))
+                        for voice in tts_voice_options("gcp", model_id):
+                            row = db.execute("""SELECT languages_json FROM platform_tts_model_voices
+                                WHERE provider_id='gcp' AND model_id=? AND voice_id=?""",
+                                (model_id, voice["id"])).fetchone()
+                            if row is None:
+                                continue
+                            current_languages = json.loads(row["languages_json"] or "[]")
+                            merged_languages = list(dict.fromkeys([
+                                *(item for item in current_languages if isinstance(item, str)),
+                                *voice.get("languages", []),
+                            ]))
+                            db.execute("""UPDATE platform_tts_model_voices SET languages_json=?, updated_at=?
+                                WHERE provider_id='gcp' AND model_id=? AND voice_id=?""",
+                                (json.dumps(merged_languages, ensure_ascii=False), now, model_id, voice["id"]))
+                db.execute("INSERT INTO platform_catalog_migrations (migration_id, applied_at) VALUES (?, ?)",
+                           (migration_id, now))
 
             # Models already configured through post-call environment variables remain
             # available as registered choices when the platform catalog is introduced.

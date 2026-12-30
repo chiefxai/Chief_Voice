@@ -60,9 +60,17 @@ SARVAM_STT_LANGUAGES = tuple(SARVAM_LANGUAGES)
 GCP_STT_LANGUAGES = ("en-US", "ta-IN", "hi-IN", "te-IN", "kn-IN", "ml-IN", "bn-IN", "mr-IN",
                      "gu-IN", "pa-IN", "od-IN")
 GCP_STT_MODELS = ("chirp_3", "latest_long", "latest_short", "telephony", "telephony_short")
+GCP_CHIRP3_LANGUAGE_CODES = (
+    "ar-XA", "bn-IN", "bg-BG", "yue-HK", "hr-HR", "cs-CZ", "da-DK", "nl-BE", "nl-NL",
+    "en-AU", "en-IN", "en-GB", "en-US", "et-EE", "fi-FI", "fr-CA", "fr-FR", "de-DE",
+    "el-GR", "gu-IN", "he-IL", "hi-IN", "hu-HU", "id-ID", "it-IT", "ja-JP", "kn-IN",
+    "ko-KR", "lv-LV", "lt-LT", "ml-IN", "cmn-CN", "mr-IN", "nb-NO", "pl-PL", "pt-BR",
+    "pa-IN", "ro-RO", "ru-RU", "sr-RS", "sk-SK", "sl-SI", "es-ES", "es-US", "sw-KE",
+    "sv-SE", "ta-IN", "te-IN", "th-TH", "tr-TR", "uk-UA", "ur-IN", "vi-VN",
+)
 GCP_TTS_MODEL_LANGUAGES = {
-    "en-US-Chirp3-HD-Charon": ("en-US",),
-    "en-US-Chirp3-HD-Leda": ("en-US",),
+    "en-US-Chirp3-HD-Charon": GCP_CHIRP3_LANGUAGE_CODES,
+    "en-US-Chirp3-HD-Leda": GCP_CHIRP3_LANGUAGE_CODES,
     "en-US-Neural2-A": ("en-US",),
     "en-US-Studio-O": ("en-US",),
 }
@@ -177,6 +185,18 @@ def language_label(value: str) -> str:
         "hi-IN": "Hindi", "bn-IN": "Bengali", "ta-IN": "Tamil", "te-IN": "Telugu",
         "kn-IN": "Kannada", "ml-IN": "Malayalam", "mr-IN": "Marathi", "gu-IN": "Gujarati",
         "pa-IN": "Punjabi", "od-IN": "Odia", "as-IN": "Assamese",
+        "ar-XA": "Arabic", "bg-BG": "Bulgarian", "yue-HK": "Chinese (Hong Kong)",
+        "hr-HR": "Croatian", "cs-CZ": "Czech", "da-DK": "Danish", "nl-BE": "Dutch (Belgium)",
+        "nl-NL": "Dutch (Netherlands)", "en-AU": "English (Australia)", "en-GB": "English (United Kingdom)",
+        "et-EE": "Estonian", "fi-FI": "Finnish", "fr-CA": "French (Canada)", "fr-FR": "French (France)",
+        "de-DE": "German", "el-GR": "Greek", "he-IL": "Hebrew", "hu-HU": "Hungarian",
+        "id-ID": "Indonesian", "it-IT": "Italian", "ja-JP": "Japanese", "ko-KR": "Korean",
+        "lv-LV": "Latvian", "lt-LT": "Lithuanian", "cmn-CN": "Mandarin Chinese",
+        "nb-NO": "Norwegian Bokmål", "pl-PL": "Polish", "pt-BR": "Portuguese (Brazil)",
+        "ro-RO": "Romanian", "ru-RU": "Russian", "sr-RS": "Serbian", "sk-SK": "Slovak",
+        "sl-SI": "Slovenian", "es-ES": "Spanish (Spain)", "es-US": "Spanish (United States)",
+        "sw-KE": "Swahili", "sv-SE": "Swedish", "th-TH": "Thai", "tr-TR": "Turkish",
+        "uk-UA": "Ukrainian", "ur-IN": "Urdu (India)", "vi-VN": "Vietnamese",
     }
     if value in exact:
         return exact[value]
@@ -428,8 +448,9 @@ def _gcp_voice_options(model_id: str) -> list[dict]:
     voice_name = provider_voice_name.rsplit("-", 1)[-1]
     known_gender = {"Charon": "male", "Leda": "female", "A": "male", "O": "female"}
     gender = known_gender.get(voice_name, "unspecified")
+    languages = list(GCP_CHIRP3_LANGUAGE_CODES) if "-Chirp3-HD-" in model_id else [language]
     return [{"id": model_id, "label": f"{voice_name} · {gender.title()}", "name": voice_name,
-             "gender": gender, "languages": [language], "recommended_languages": [language],
+             "gender": gender, "languages": languages, "recommended_languages": languages,
              "purpose": "General", "style": provider_voice_name.rsplit("-", 1)[0]}]
 
 

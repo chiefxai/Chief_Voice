@@ -165,9 +165,15 @@ def _gcp_preview(model: str, voice: str, text: str, language_code: str,
     if isinstance(project_id, str) and project_id:
         headers["x-goog-user-project"] = project_id
     host = "texttospeech.googleapis.com" if region == "global" else f"{region}-texttospeech.googleapis.com"
+    voice_name = voice
+    if "-Chirp3-HD-" in model and voice.startswith("en-US-Chirp3-HD-") and language_code != "en-US":
+        # Chirp 3 publishes a locale-specific API voice name for each supported
+        # language. Keep the platform's selected persona stable and request the
+        # matching localized name when the agent chooses another locale.
+        voice_name = f"{language_code}-{voice.removeprefix('en-US-')}"
     payload = _request_json(f"https://{host}/v1/text:synthesize", {
         "input": {"text": text},
-        "voice": {"languageCode": language_code, "name": voice},
+        "voice": {"languageCode": language_code, "name": voice_name},
         "audioConfig": {"audioEncoding": "LINEAR16", "speakingRate": 1.0},
     }, headers, timeout=45)
     return _decode_audio(payload.get("audioContent"), "audio/wav")
