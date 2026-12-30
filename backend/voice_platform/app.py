@@ -3983,9 +3983,17 @@ async def run_platform_playground(body: PlatformPlaygroundRunBody, request: Requ
             "llm": {"global", "asia-south1", "asia-south2", "asia-southeast1", "us-central1", "us-east1", "europe-west4"},
             "stt": ({"global", "asia-south1", "asia-south2", "asia-southeast1", "us", "eu"}
                     if body.model_id == "chirp_3" else {"global", "us", "eu"}),
-            "tts": {"global", "us", "eu", "asia-south1", "asia-south2", "asia-southeast1", "europe-west4", "us-central1"},
+            "tts": ({"global", "us", "eu", "asia-southeast1"}
+                    if "-Chirp3-HD-" in body.model_id else
+                    {"global", "us", "eu", "asia-south1", "asia-south2", "asia-southeast1", "europe-west4", "us-central1"}),
         }[body.stage]
         if region not in region_options:
+            if body.stage == "tts" and "-Chirp3-HD-" in body.model_id:
+                raise HTTPException(
+                    422,
+                    "Google Chirp 3 HD supports Global, United States, Europe, and Singapore. "
+                    "Choose one of those regions.",
+                )
             raise HTTPException(422, "Choose a region supported for this Google Cloud model and stage.")
     credentials = await asyncio.to_thread(
         state.platform_credentials.get_secret_values, body.stage, body.provider_id,

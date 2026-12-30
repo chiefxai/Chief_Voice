@@ -39,6 +39,7 @@ _LANGUAGE_CODES = {
     "gujarati": "gu-IN", "gu": "gu-IN", "punjabi": "pa-IN", "pa": "pa-IN",
     "odia": "od-IN", "oriya": "od-IN", "od": "od-IN", "assamese": "as-IN", "as": "as-IN",
 }
+_GCP_CHIRP3_REGIONS = {"global", "us", "eu", "asia-southeast1"}
 
 
 def normalize_preview_language(language: str) -> str:
@@ -147,6 +148,12 @@ def _sarvam_preview(model: str, voice: str, text: str, language_code: str,
 
 def _gcp_preview(model: str, voice: str, text: str, language_code: str,
                  credentials: dict[str, str], region: str = "global") -> PreviewAudio:
+    if "-Chirp3-HD-" in model and region not in _GCP_CHIRP3_REGIONS:
+        raise VoicePreviewError(
+            422,
+            "Google Chirp 3 HD is available only in Global, United States, Europe, and Singapore. "
+            "Choose one of those regions for this model.",
+        )
     secret = credentials.get("service_account_json", "").strip()
     try:
         scopes = ["https://www.googleapis.com/auth/cloud-platform"]

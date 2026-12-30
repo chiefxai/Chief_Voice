@@ -39,6 +39,12 @@ function defaultGcpRegion(stage: PlatformStage, modelId: string) {
 }
 
 function gcpRegionOptions(stage: PlatformStage, modelId: string) {
+  if (stage === 'tts' && modelId.includes('-Chirp3-HD-')) {
+    return [
+      { value: 'global', label: 'Global' }, { value: 'us', label: 'United States · us' },
+      { value: 'eu', label: 'Europe · eu' }, { value: 'asia-southeast1', label: 'Singapore · asia-southeast1' },
+    ];
+  }
   return stage === 'stt' && modelId !== 'chirp_3' ? GCP_REGIONS.sttV1 : GCP_REGIONS[stage];
 }
 
