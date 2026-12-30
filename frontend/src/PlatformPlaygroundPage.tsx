@@ -109,6 +109,7 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
     rate: rates.find(rate => rate.category === stage && rate.provider_id === item.id && rate.model_id === model),
     cost: estimate(stage, rates, item.id, model, sample),
   }))), [providers, rates, stage, sample.inputTokens, sample.outputTokens, sample.audioSeconds, sample.characters]);
+  const selectedCost = estimate(stage, rates, providerId, modelId, sample);
 
   function selectProvider(nextProvider: string) {
     const next = providers.find(item => item.id === nextProvider);
@@ -153,87 +154,110 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
     : stage === 'stt' ? 'WAV only · mono, PCM 16-bit, 24 kHz · Sarvam accepts clips up to 30 seconds.'
       : 'Estimates use the character count in your sample text.';
 
-  return <Paper className={`playground-stage playground-stage-${stage}`} elevation={0}>
-    <div className="playground-stage-heading">
-      <span className="playground-stage-icon">{stage === 'llm' ? <Sparkles size={17} /> : stage === 'stt' ? <Mic size={17} /> : <AudioLines size={17} />}</span>
-      <div><Typography component="h2">{stage === 'llm' ? 'LLM · Text generation' : stage === 'stt' ? 'STT · Speech to text' : 'TTS · Text to speech'}</Typography>
-        <small>Compare configured models using this sample</small></div>
-      {result && <Chip size="small" icon={<Clock3 size={14} />} label={`${result.duration_ms} ms`} />}
+  const stageTitle = stage === 'llm' ? 'LLM · Text generation' : stage === 'stt' ? 'STT · Speech to text' : 'TTS · Text to speech';
+  const providerEstimate = result
+    ? result.estimate.provider_priced ? currency(result.estimate.provider_cost, result.estimate.currency) : 'Set rate'
+    : currency(selectedCost.provider, currencyCode);
+  const clientEstimate = result
+    ? result.estimate.customer_priced ? currency(result.estimate.customer_price, result.estimate.currency) : '—'
+    : currency(selectedCost.customer, currencyCode);
+  const runLabel = stage === 'stt' ? 'Transcribing…' : stage === 'tts' ? 'Synthesizing…' : 'Running…';
+
+  return <div className="playground-workbench">
+    <div className="playground-workbench-grid">
+      <Paper className={`playground-stage playground-stage-${stage}`} elevation={0}>
+        <div className="playground-stage-heading">
+          <span className="playground-stage-icon">{stage === 'llm' ? <Sparkles size={17} /> : stage === 'stt' ? <Mic size={17} /> : <AudioLines size={17} />}</span>
+          <div><Typography component="h2">Test input</Typography><small>{stageTitle}</small></div>
+        </div>
+
+        <div className="playground-input-grid">
+          <TextField select size="small" label="Provider" value={providerId} onChange={event => selectProvider(event.target.value)}>
+            {providers.map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label="Model" value={modelId} onChange={event => {
+            setModelId(event.target.value); setVoiceId(''); setResult(null);
+          }}>
+            {models.map(model => <MenuItem key={model} value={model}>{stageModelLabel(providerId, model)}</MenuItem>)}
+          </TextField>
+        </div>
+
+        {stage === 'llm' && <>
+          <TextField multiline minRows={2} maxRows={3} size="small" label="System instruction (optional)"
+            value={systemInstruction} onChange={event => setSystemInstruction(event.target.value)} />
+          <TextField multiline minRows={2} maxRows={3} size="small" label="Prompt" required value={text}
+            onChange={event => { setText(event.target.value); setResult(null); }} />
+          <div className="playground-run-row">
+            <TextField size="small" type="number" label="Expected output tokens" value={expectedOutput}
+              onChange={event => setExpectedOutput(Math.max(1, Math.min(4096, Number(event.target.value) || 1)))} inputProps={{ min: 1, max: 4096 }} />
+            <Button variant="contained" startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <Play size={16} />}
+              disabled={busy || !text.trim()} onClick={() => void run()}>{busy ? runLabel : 'Run model'}</Button>
+          </div>
+        </>}
+
+        {stage === 'stt' && <>
+          <div className="playground-input-grid playground-input-grid-audio">
+            <label className="playground-file-input"><UploadCloud size={19} /><span>{audioName || 'Choose a WAV file'}</span>
+              <small>{audioDuration ? `${audioDuration.toFixed(1)} seconds · ${(audioDuration / 60).toFixed(3)} audio minutes` : inputHelp}</small>
+              <input type="file" accept="audio/wav,.wav" onChange={event => void selectAudio(event.target.files?.[0])} />
+            </label>
+            <TextField select size="small" label="Language" value={selectedLanguage} onChange={event => setLanguageCode(event.target.value)}>
+              {languageOptions.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
+              {!languageOptions.length && <MenuItem value="ta-IN">Tamil</MenuItem>}
+            </TextField>
+          </div>
+          <div className="playground-run-row"><span className="playground-helper">{inputHelp}</span>
+            <Button variant="contained" startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <Mic size={16} />}
+              disabled={busy || !audioBase64} onClick={() => void run()}>{busy ? runLabel : 'Run model'}</Button></div>
+        </>}
+
+        {stage === 'tts' && <>
+          <div className="playground-input-grid">
+            <TextField select size="small" label="Language" value={selectedLanguage} onChange={event => {
+              setLanguageCode(event.target.value); setVoiceId(''); setResult(null);
+            }}>
+              {languageOptions.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
+              {!languageOptions.length && <MenuItem value="ta-IN">Tamil</MenuItem>}
+            </TextField>
+            <TextField select size="small" label="Voice" value={voiceId || supportedVoices[0]?.id || ''}
+              onChange={event => { setVoiceId(event.target.value); setResult(null); }} disabled={!supportedVoices.length}>
+              {supportedVoices.map(voice => <MenuItem key={voice.id} value={voice.id}>{voice.label}</MenuItem>)}
+            </TextField>
+          </div>
+          <TextField multiline minRows={2} maxRows={4} size="small" label="Text" value={text}
+            onChange={event => { setText(event.target.value); setResult(null); }} />
+          <div className="playground-run-row"><span className="playground-helper">{text.length} characters · {inputHelp}</span>
+            <Button variant="contained" startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <Volume2 size={16} />}
+              disabled={busy || !text.trim() || !supportedVoices.length} onClick={() => void run()}>{busy ? runLabel : 'Run model'}</Button></div>
+        </>}
+
+        {error && <Alert severity="error" className="playground-error">{error}</Alert>}
+      </Paper>
+
+      <Paper className="playground-output-stage" elevation={0}>
+        <div className="playground-output-heading"><Typography component="h2">Output</Typography>
+          <Chip size="small" color={result ? 'success' : 'default'} label={result ? 'Completed' : 'Ready to test'} />
+        </div>
+        <div className={'playground-output-content ' + (result ? '' : 'is-empty')}>
+          {stage === 'tts' && result?.audio_base64
+            ? <audio controls src={`data:${result.audio_content_type || 'audio/wav'};base64,${result.audio_base64}`} />
+            : result?.text || 'Run the selected model to see its response here.'}
+        </div>
+        <div className="playground-output-metrics">
+          <div><Clock3 size={16} /><span><small>Latency</small><strong>{result ? `${result.duration_ms} ms` : '—'}</strong></span></div>
+          {stage === 'llm' && <>
+            <div><Sparkles size={16} /><span><small>Input tokens</small><strong>{result?.usage.input_tokens ?? sample.inputTokens}</strong></span></div>
+            <div><Sparkles size={16} /><span><small>Output tokens</small><strong>{result?.usage.output_tokens ?? expectedOutput}</strong></span></div>
+          </>}
+          {stage === 'stt' && <div><Mic size={16} /><span><small>Audio length</small><strong>{audioDuration ? `${audioDuration.toFixed(1)} sec` : '—'}</strong></span></div>}
+          {stage === 'tts' && <div><Volume2 size={16} /><span><small>Characters</small><strong>{result?.usage.characters ?? text.length}</strong></span></div>}
+        </div>
+        <div className="playground-output-costs">
+          <div><small>Provider estimate</small><strong>{providerEstimate}</strong></div>
+          <div><small>Client estimate</small><strong>{clientEstimate}</strong></div>
+        </div>
+      </Paper>
     </div>
-
-    <div className="playground-input-grid">
-      <TextField select size="small" label="Provider" value={providerId} onChange={event => selectProvider(event.target.value)}>
-        {providers.map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}
-      </TextField>
-      <TextField select size="small" label="Model" value={modelId} onChange={event => {
-        setModelId(event.target.value); setVoiceId(''); setResult(null);
-      }}>
-        {models.map(model => <MenuItem key={model} value={model}>{stageModelLabel(providerId, model)}</MenuItem>)}
-      </TextField>
-    </div>
-
-    {stage === 'llm' && <>
-      <TextField multiline minRows={2} maxRows={4} size="small" label="System instruction (optional)"
-        value={systemInstruction} onChange={event => setSystemInstruction(event.target.value)} />
-      <TextField multiline minRows={3} maxRows={5} size="small" label="Prompt" required value={text}
-        onChange={event => { setText(event.target.value); setResult(null); }} />
-      <div className="playground-run-row">
-        <TextField size="small" type="number" label="Expected output tokens" value={expectedOutput}
-          onChange={event => setExpectedOutput(Math.max(1, Math.min(4096, Number(event.target.value) || 1)))} inputProps={{ min: 1, max: 4096 }} />
-        <Button variant="contained" startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <Play size={16} />}
-          disabled={busy || !text.trim()} onClick={() => void run()}>{busy ? 'Running…' : 'Run selected model'}</Button>
-      </div>
-    </>}
-
-    {stage === 'stt' && <>
-      <div className="playground-input-grid playground-input-grid-audio">
-        <label className="playground-file-input"><UploadCloud size={19} /><span>{audioName || 'Choose a WAV file'}</span>
-          <small>{audioDuration ? `${audioDuration.toFixed(1)} seconds · ${(audioDuration / 60).toFixed(3)} audio minutes` : inputHelp}</small>
-          <input type="file" accept="audio/wav,.wav" onChange={event => void selectAudio(event.target.files?.[0])} />
-        </label>
-        <TextField select size="small" label="Language" value={selectedLanguage} onChange={event => setLanguageCode(event.target.value)}>
-          {languageOptions.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
-          {!languageOptions.length && <MenuItem value="ta-IN">Tamil</MenuItem>}
-        </TextField>
-      </div>
-      <div className="playground-run-row"><span className="playground-helper">{inputHelp}</span>
-        <Button variant="contained" startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <Mic size={16} />}
-          disabled={busy || !audioBase64} onClick={() => void run()}>{busy ? 'Transcribing…' : 'Run selected model'}</Button></div>
-    </>}
-
-    {stage === 'tts' && <>
-      <div className="playground-input-grid">
-        <TextField select size="small" label="Language" value={selectedLanguage} onChange={event => {
-          setLanguageCode(event.target.value); setVoiceId(''); setResult(null);
-        }}>
-          {languageOptions.map(language => <MenuItem key={language.code} value={language.code}>{language.label}</MenuItem>)}
-          {!languageOptions.length && <MenuItem value="ta-IN">Tamil</MenuItem>}
-        </TextField>
-        <TextField select size="small" label="Voice" value={voiceId || supportedVoices[0]?.id || ''}
-          onChange={event => { setVoiceId(event.target.value); setResult(null); }} disabled={!supportedVoices.length}>
-          {supportedVoices.map(voice => <MenuItem key={voice.id} value={voice.id}>{voice.label}</MenuItem>)}
-        </TextField>
-      </div>
-      <TextField multiline minRows={2} maxRows={4} size="small" label="Text" value={text}
-        onChange={event => { setText(event.target.value); setResult(null); }} />
-      <div className="playground-run-row"><span className="playground-helper">{text.length} characters · {inputHelp}</span>
-        <Button variant="contained" startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <Volume2 size={16} />}
-          disabled={busy || !text.trim() || !supportedVoices.length} onClick={() => void run()}>{busy ? 'Synthesizing…' : 'Run selected model'}</Button></div>
-    </>}
-
-    {error && <Alert severity="error" className="playground-error">{error}</Alert>}
-    {result && <div className="playground-result">
-      <div className="playground-result-heading"><strong>Test result</strong>
-        <span>{result.estimate.provider_priced ? `Provider cost ${currency(result.estimate.provider_cost, result.estimate.currency)}` : 'Provider rate not configured'}</span></div>
-      {stage === 'tts' && result.audio_base64 ? <audio controls src={`data:${result.audio_content_type || 'audio/wav'};base64,${result.audio_base64}`} />
-        : <div className="playground-result-text">{result.text || 'No text returned.'}</div>}
-      <div className="playground-result-meta">
-        {stage === 'llm' && <><Chip size="small" label={`${result.usage.input_tokens} input tokens`} /><Chip size="small" label={`${result.usage.output_tokens} output tokens`} /></>}
-        {stage === 'stt' && <Chip size="small" label={`${Number(result.usage.audio_seconds).toFixed(2)} audio seconds`} />}
-        {stage === 'tts' && <Chip size="small" label={`${result.usage.characters} characters`} />}
-        {result.estimate.customer_priced && <Chip size="small" label={`Client price ${currency(result.estimate.customer_price, result.estimate.currency)}`} />}
-      </div>
-    </div>}
 
     <div className="playground-comparison">
       <div className="playground-comparison-heading"><div><strong>{stage === 'llm' ? 'LLM comparison' : stage === 'stt' ? 'STT comparison' : 'TTS comparison'}</strong>
@@ -265,10 +289,11 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
       })}</tbody></table></div>
       <div className="playground-comparison-note">Estimates use saved rates from Pricing. They are for comparison and may differ from provider invoices.</div>
     </div>
-  </Paper>;
+  </div>;
 }
 
 export default function PlatformPlaygroundPage() {
+  const [activeStage, setActiveStage] = useState<PlatformStage>('llm');
   const catalog = useQuery({ queryKey: ['platform-catalog'], queryFn: getPlatformCatalog });
   const pricing = useQuery({ queryKey: ['platform-pricing'], queryFn: getPlatformPricing });
   if (catalog.isPending || pricing.isPending) return <div className="platform-admin-page playground-page">
@@ -282,11 +307,19 @@ export default function PlatformPlaygroundPage() {
   return <div className="platform-admin-page playground-page">
     <PlatformAdminPageHeader title="Model Playground" />
     <div className="playground-intro"><div><Typography component="h2">Compare before you enable</Typography>
-      <p>Run one selected model at a time, compare provider rates for the same sample, and inspect the returned output and usage.</p></div>
-      <Chip size="small" label="Tests are not saved to customer usage" /></div>
-    <div className="playground-stage-grid">
-      {(['llm', 'stt', 'tts'] as const).map(stage => <StageWorkbench key={stage} stage={stage} catalog={catalog.data!}
-        rates={pricing.data!.rates} currencyCode={pricing.data!.currency} />)}
+      <p>Test and compare before enabling. Tests are not saved to customer usage.</p></div></div>
+    <div className="playground-stage-toggle" role="tablist" aria-label="Choose a model type">
+      {([{ stage: 'llm', label: 'LLM', icon: <Sparkles size={19} /> },
+        { stage: 'stt', label: 'STT', icon: <Mic size={19} /> },
+        { stage: 'tts', label: 'TTS', icon: <Volume2 size={19} /> }] as const).map(option =>
+        <button key={option.stage} type="button" role="tab" aria-selected={activeStage === option.stage}
+          className={activeStage === option.stage ? 'is-active' : ''} onClick={() => setActiveStage(option.stage)}>
+          {option.icon}<span>{option.label}</span>
+        </button>)}
+    </div>
+    <div className="playground-active-stage" role="tabpanel" aria-label={`${activeStage.toUpperCase()} model test`}>
+      <StageWorkbench key={activeStage} stage={activeStage} catalog={catalog.data!}
+        rates={pricing.data!.rates} currencyCode={pricing.data!.currency} />
     </div>
     <div className="playground-footnote">Only the provider and model selected in a stage are called. Comparison rows are cost estimates from the rates configured under Pricing.</div>
   </div>;
