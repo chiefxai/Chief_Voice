@@ -3566,6 +3566,38 @@ html[data-theme="light"] .auth-aside { background: radial-gradient(ellipse at 50
   background: transparent !important;
   box-shadow: none !important;
 }
+.agent-profile-page { display: grid; width: 100%; gap: 14px; }
+.agent-profile-summary { display: flex; min-width: 0; align-items: center; gap: 15px; padding: 4px 2px 8px; }
+.agent-profile-avatar { display: grid; width: 52px; height: 52px; flex: 0 0 52px; place-items: center; border: 1px solid var(--cv-border); border-radius: 50%; color: var(--cv-violet-bright); }
+.agent-profile-summary-copy { min-width: 0; }
+.agent-profile-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.agent-profile-title-row h2 { margin: 0; font-size: clamp(22px, 3vw, 30px); }
+.agent-profile-ready.MuiChip-root { color: var(--cv-success); }
+.agent-profile-page header { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
+.agent-profile-page header h6 { font: 650 17px/1.3 "Space Grotesk", sans-serif; }
+.agent-profile-page header .MuiTypography-body2, .agent-profile-knowledge-card > .MuiTypography-body2 { color: var(--cv-muted); }
+.agent-profile-top-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(260px, .8fr); gap: 14px; }
+.agent-profile-section { min-width: 0; padding: 16px; border: 1px solid color-mix(in srgb, var(--cv-border) 55%, transparent); border-radius: 14px; background: var(--cv-surface); }
+.agent-profile-stage { display: flex; min-width: 0; align-items: center; gap: 11px; padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--cv-border) 45%, transparent); }
+.agent-profile-stage > span { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 9px; color: var(--cv-violet-bright); }
+.agent-profile-stage > div { display: grid; min-width: 0; gap: 2px; }
+.agent-profile-stage small, .agent-profile-voice-name small, .agent-profile-routing-grid small, .agent-profile-knowledge-card > small, .agent-profile-analysis-grid small { color: var(--cv-muted); font-size: 11px; }
+.agent-profile-stage strong, .agent-profile-routing-grid strong, .agent-profile-analysis-grid strong { overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
+.agent-profile-language-chips, .agent-profile-knowledge-items { display: flex; flex-wrap: wrap; gap: 7px; }
+.agent-profile-voice-name { display: grid; gap: 4px; margin: 18px 0; }
+.agent-profile-preview.MuiButton-root { align-self: flex-start; }
+.agent-profile-routing-grid, .agent-profile-analysis-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.agent-profile-routing-grid > div, .agent-profile-analysis-grid > div { display: grid; min-width: 0; gap: 5px; }
+.agent-profile-knowledge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.agent-profile-knowledge-card { display: grid; min-width: 0; min-height: 94px; align-content: start; gap: 8px; padding: 12px; border: 1px solid color-mix(in srgb, var(--cv-border) 45%, transparent); border-radius: 11px; }
+.agent-profile-knowledge-card > .MuiTypography-caption { color: var(--cv-muted); }
+.agent-profile-analysis-heading { align-items: center; flex-direction: row !important; justify-content: space-between; }
+.agent-profile-prompt { padding-top: 11px; border-top: 1px solid color-mix(in srgb, var(--cv-border) 45%, transparent); }
+.agent-profile-prompt summary { cursor: pointer; color: var(--cv-text); font-size: 13px; font-weight: 600; }
+.agent-profile-prompt .MuiTypography-body2 { margin-top: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-profile-prompt .json-view { max-height: 280px; overflow: auto; }
+@media (max-width: 760px) { .agent-profile-top-grid { grid-template-columns: 1fr; } .agent-profile-routing-grid, .agent-profile-analysis-grid { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .agent-profile-knowledge-grid { grid-template-columns: 1fr; } .agent-profile-section { padding: 13px; } }
 .table-loading-skeleton { width: 100%; min-width: 0; overflow-x: auto; }
 .table-loading-placeholder.data-table { width: 100%; min-width: 680px; table-layout: fixed; }
 .table-loading-placeholder th { height: 43px; }

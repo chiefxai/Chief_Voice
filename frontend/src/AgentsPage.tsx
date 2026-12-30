@@ -853,89 +853,70 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       : <ResourceGridSkeleton className="agent-grid" label="Loading agents" />
       : query.isError ? null
         : isEditorPage ? null
-        : agentId ? selectedAgent ? <Paper className="panel agent-detail-page" elevation={0}>
-          <div className="agent-detail-page-heading">
-            <div>
-              <Typography component="h2" variant="h4">{selectedAgent.name}</Typography>
-              <Typography className="agent-detail-description" variant="body2" color="text.secondary">
-                Review and configure this agent’s connection, voice models, and post-call setup.
-              </Typography>
-            </div>
-          </div>
-          <div className="agent-detail-providers">
-            <div><small>Core engine</small><strong>{selectedAgent.core_engine}</strong></div>
-            <div><small>Speech-to-text (STT)</small><strong>{providerName(selectedAgent.stt_provider)}</strong></div>
-            <div><small>STT model</small><strong title={selectedAgent.stt_model}>{stageModelLabel(selectedAgent.stt_provider, selectedAgent.stt_model)}</strong></div>
-            <div><small>Text-to-speech (TTS)</small><strong>{providerName(selectedAgent.tts_provider)}</strong></div>
-            <div><small>TTS model</small><strong>{stageModelLabel(selectedAgent.tts_provider, selectedAgent.tts_model)}</strong></div>
-            <div><small>Selected voice</small><strong>{displayVoiceName(selectedAgent)}</strong></div>
-            <div><small>Language model (LLM)</small><strong>{providerName(selectedAgent.llm_provider)}</strong></div>
-            <div><small>LLM model</small><strong>{selectedAgent.llm_model}</strong></div>
-          </div>
-          <section className="agent-detail-section"><Typography variant="h6">Supported languages</Typography>
-            <div className="agent-card-languages agent-detail-languages">{languagesOf(selectedAgent).map(language => <Chip size="small" key={language} label={language} />)}</div>
+        : agentId ? selectedAgent ? <main className="agent-profile-page">
+          <section className="agent-profile-summary">
+            <span className="agent-profile-avatar"><AudioLines size={23} /></span>
+            <div className="agent-profile-summary-copy"><div className="agent-profile-title-row"><Typography component="h2" variant="h4">{selectedAgent.name}</Typography>
+              <Chip size="small" className="agent-profile-ready" icon={<Check size={13} />} label="Ready" /></div>
+              <Typography className="agent-detail-description" variant="body2">{selectedAgent.connection_type === 'telephony'
+                ? `Handles ${directionLabel(selectedAgent.call_direction).toLowerCase()} phone calls in ${languagesOf(selectedAgent).join(' and ')}.`
+                : `Web and mobile voice agent in ${languagesOf(selectedAgent).join(' and ')}.`}</Typography></div>
           </section>
-          <section className="agent-detail-section"><Typography variant="h6">Live knowledge bases</Typography>
-            {selectedAgent.knowledge_base_ids?.length
-              ? <div className="agent-knowledge-list">{selectedAgent.knowledge_base_ids.map(id => {
-                  const base = knowledgeBases.data?.find(item => item.id === id);
-                  return <Chip key={id} size="small" icon={<BookOpen size={14} />} label={base?.name || 'Unavailable knowledge base'} />;
-                })}</div>
-              : <Typography variant="body2" color="text.secondary">No knowledge bases attached.</Typography>}
-            <Typography variant="caption" color="text.secondary">The association is saved with this agent; live retrieval is not connected yet.</Typography>
-          </section>
-          <section className="agent-detail-section"><Typography variant="h6">Connection</Typography>
-            {selectedAgent.connection_type === 'telephony' ? <div className="agent-connection-detail-grid">
-              <div><small>Call direction</small><strong>{directionLabel(selectedAgent.call_direction)}</strong></div>
+          <div className="agent-profile-top-grid">
+            <section className="agent-profile-section agent-profile-conversation"><header><Typography variant="h6">Conversation setup</Typography>
+              <Typography variant="body2">Speech and language models used by this agent.</Typography></header>
+              {[{ key: 'STT', title: 'Speech to text', provider: selectedAgent.stt_provider, model: selectedAgent.stt_model, icon: <Mic size={18} /> },
+                { key: 'LLM', title: 'Language model', provider: selectedAgent.llm_provider, model: selectedAgent.llm_model, icon: <AudioLines size={18} /> },
+                { key: 'TTS', title: 'Text to speech', provider: selectedAgent.tts_provider, model: selectedAgent.tts_model, icon: <Volume2 size={18} /> }].map(stage =>
+                  <div className="agent-profile-stage" key={stage.key}><span>{stage.icon}</span><div><small>{stage.key} · {stage.title}</small>
+                    <strong>{providerName(stage.provider)} · {stageModelLabel(stage.provider, stage.model)}</strong></div></div>)}
+            </section>
+            <section className="agent-profile-section agent-profile-voice"><header><Typography variant="h6">Voice & language</Typography>
+              <Typography variant="body2">The voice callers hear.</Typography></header>
+              <div className="agent-profile-language-chips">{languagesOf(selectedAgent).map(language => <Chip size="small" key={language} label={language} />)}</div>
+              <div className="agent-profile-voice-name"><small>Selected voice</small><strong>{displayVoiceName(selectedAgent)}</strong></div>
+              <Button className="agent-profile-preview" size="small" variant="outlined" startIcon={<Play size={15} />}
+                onClick={() => { setActiveStudio(selectedAgent); }}>Preview voice</Button>
+            </section>
+          </div>
+          <section className="agent-profile-section agent-profile-routing"><header><Typography variant="h6">Call routing</Typography>
+            <Typography variant="body2">Numbers used to reach or call from this agent.</Typography></header>
+            {selectedAgent.connection_type === 'telephony' ? <div className="agent-profile-routing-grid">
               {selectedAgent.call_direction !== 'outbound' && <div><small>Inbound number</small><strong>{numberLabel(selectedAgent.inbound_number_id)}</strong></div>}
               {selectedAgent.call_direction !== 'inbound' && <div><small>Outbound number</small><strong>{numberLabel(selectedAgent.outbound_number_id)}</strong></div>}
-              <Typography variant="caption" color="text.secondary" className="agent-connection-note">
-                Inbound numbers route to one agent. Outbound numbers can be shared by multiple agents.
-              </Typography>
-            </div> : <div className="agent-connection-detail-grid">
-              <div><small>Connection type</small><strong>Direct WebSocket</strong></div>
+              <div><small>Direction</small><strong>{directionLabel(selectedAgent.call_direction)}</strong></div>
+            </div> : <div className="agent-profile-routing-grid"><div><small>Connection</small><strong>Direct WebSocket</strong></div>
               <div><small>Reusable connection</small><strong>{providerProfiles.data?.profiles.find(profile => profile.id === selectedAgent.websocket_connection_id)?.label || 'Default WebSocket'}</strong></div>
-              <div><small>Clients</small><strong>Web and mobile apps</strong></div>
-            </div>}
+              <div><small>Clients</small><strong>Web and mobile apps</strong></div></div>}
           </section>
-          <section className="agent-detail-section"><Typography variant="h6">Live prompt</Typography>
-            <pre className={`agent-prompt-view ${livePromptExpanded ? 'is-expanded' : ''}`}>{selectedAgent.live_prompt}</pre>
-            {(selectedAgent.live_prompt?.length || 0) > 420 && <Button className="agent-prompt-toggle" size="small"
-              aria-expanded={livePromptExpanded} onClick={() => setLivePromptExpanded(value => !value)}>
-              {livePromptExpanded ? 'See less' : 'See more'}
-            </Button>}
+          <section className="agent-profile-section"><header><Typography variant="h6">Knowledge bases</Typography>
+            <Typography variant="body2">Knowledge collections attached to this agent.</Typography></header>
+            <div className="agent-profile-knowledge-grid">{['live','post'].map(kind => {
+              const ids = kind === 'live' ? selectedAgent.knowledge_base_ids || [] : selectedAgent.post_call_knowledge_base_ids || [];
+              return <div className="agent-profile-knowledge-card" key={kind}><small>{kind === 'live' ? 'Live knowledge' : 'Post-call knowledge'}</small>
+                {ids.length ? <div className="agent-profile-knowledge-items">{ids.map(id => { const base = knowledgeBases.data?.find(item => item.id === id);
+                  return <Chip size="small" key={id} icon={<BookOpen size={14} />} label={base?.name || 'Unavailable knowledge base'} />; })}</div>
+                  : <Typography variant="body2">No knowledge bases attached.</Typography>}
+                {kind === 'live' && <Typography variant="caption">Live retrieval is not connected yet.</Typography>}</div>;
+            })}</div>
           </section>
-          <section className="agent-detail-section"><Typography variant="h6">Post-call analysis</Typography>
-            <Chip size="small" label={selectedAgent.post_call_enabled ? 'Enabled' : 'Disabled'} />
-            <div className="agent-postcall-integrations"><div><small>Post-call provider</small><strong>{providerName(selectedAgent.post_call_provider)}</strong></div>
-              <div><small>Post-call model</small><strong>{selectedAgent.post_call_model || 'Provider default'}</strong></div></div>
-            <div className="agent-postcall-integrations">
-              <div><small>Webhook</small><strong>{selectedAgent.post_call_webhook_url || 'Not configured'}</strong>
-                {selectedAgent.post_call_webhook_token_env && <span>Bearer token from {selectedAgent.post_call_webhook_token_env}</span>}</div>
-              <div><small>Reusable MCP servers</small><strong>{selectedAgent.post_call_mcp_server_ids?.length || 0} attached</strong>
-                {selectedAgent.post_call_mcp_server_ids?.map(id => {
-                  const server = mcpServers.data?.find(item => item.id === id);
-                  return <span key={id}>{server?.name || 'Unavailable MCP server'} · {server?.transport || '—'} · {server?.url || ''}</span>;
-                })}</div>
-              <div><small>Custom MCP servers</small><strong>{selectedAgent.post_call_mcp_servers?.length || 0} configured</strong>
-                {selectedAgent.post_call_mcp_servers?.map(server => <span key={server.name}>{server.name} · {server.transport} · {server.url}</span>)}</div>
-            </div>
-            <Typography variant="subtitle2" sx={{ mt: 2 }}>Post-call knowledge bases</Typography>
-            {selectedAgent.post_call_knowledge_base_ids?.length
-              ? <div className="agent-knowledge-list">{selectedAgent.post_call_knowledge_base_ids.map(id => {
-                  const base = knowledgeBases.data?.find(item => item.id === id);
-                  return <Chip key={id} size="small" icon={<BookOpen size={14} />} label={base?.name || 'Unavailable knowledge base'} />;
-                })}</div>
-              : <Typography variant="body2" color="text.secondary">No post-call knowledge bases attached.</Typography>}
-            {selectedAgent.post_call_enabled && <>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>{selectedAgent.post_call_prompt || 'No post-call prompt configured.'}</Typography>
-              <Typography variant="subtitle2" sx={{ mt: 2 }}>Evaluation criteria</Typography>
-              <ul className="agent-criteria-list">{selectedAgent.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
-              <Typography variant="subtitle2" sx={{ mt: 2 }}>Output schema</Typography>
-              <pre className="json-view">{JSON.stringify(selectedAgent.output_schema, null, 2)}</pre>
-            </>}
+          <section className="agent-profile-section"><header className="agent-profile-analysis-heading"><div><Typography variant="h6">Post-call analysis</Typography>
+            <Typography variant="body2">Review and summarize completed calls.</Typography></div><Chip size="small" label={selectedAgent.post_call_enabled ? 'Enabled' : 'Disabled'} /></header>
+            <div className="agent-profile-analysis-grid"><div><small>Model</small><strong>{providerName(selectedAgent.post_call_provider)} · {selectedAgent.post_call_model || 'Provider default'}</strong></div>
+              <div><small>Webhook</small><strong>{selectedAgent.post_call_webhook_url || 'Not configured'}</strong></div>
+              <div><small>Evaluation criteria</small><strong>{selectedAgent.post_call_enabled ? selectedAgent.criteria.join(' · ') || 'None configured' : 'Not active'}</strong></div></div>
+            {selectedAgent.post_call_enabled && <details className="agent-profile-prompt"><summary>Post-call instructions and output schema</summary>
+              <Typography variant="body2">{selectedAgent.post_call_prompt || 'No post-call prompt configured.'}</Typography>
+              <pre className="json-view">{JSON.stringify(selectedAgent.output_schema, null, 2)}</pre></details>}
           </section>
-        </Paper> : null
+          <section className="agent-profile-section"><header><Typography variant="h6">Behavior & tools</Typography>
+            <Typography variant="body2">Instructions and tools available to the agent.</Typography></header>
+            <details className="agent-profile-prompt"><summary>Live instructions</summary><Typography variant="body2">{selectedAgent.live_prompt}</Typography></details>
+            <div className="agent-profile-analysis-grid"><div><small>Reusable MCP servers</small><strong>{selectedAgent.post_call_mcp_server_ids?.length || 0} attached</strong></div>
+              <div><small>Custom MCP servers</small><strong>{selectedAgent.post_call_mcp_servers?.length || 0} configured</strong></div>
+              <div><small>Core engine</small><strong>{selectedAgent.core_engine}</strong></div></div>
+          </section>
+        </main> : null
         : agents.length ? <div className="resource-card-grid agent-grid">{agents.map(agent => <Paper key={agent.id} component="div"
           role="group" tabIndex={0} className="resource-card agent-card" elevation={0}
           onClick={() => navigate(`/agents/${encodeURIComponent(agent.id)}`)}
