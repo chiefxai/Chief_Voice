@@ -183,17 +183,18 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
     <Paper className="usage-table-panel table-panel" elevation={0}>
       <div className="table-frame table-frame-data usage-data-frame">
         <div className="usage-table-scroll">
-          <ResizableTable id="usage" className="usage-table" minWidth={1215} columns={[
+          <ResizableTable id="usage" className="usage-table" minWidth={1360} columns={[
             { id: 'session', label: 'Session', width: 115, minWidth: 85 },
             { id: 'channel', label: 'Channel', width: 130, minWidth: 90 },
             { id: 'started', label: 'Started', width: 160, minWidth: 125 },
             { id: 'call-duration', label: 'Call duration', width: 120, minWidth: 85 },
             { id: 'billable-duration', label: 'Telephony billable duration', width: 190, minWidth: 150 },
             { id: 'telephony-cost', label: 'Est. telephony cost', width: 145, minWidth: 110 },
+            { id: 'external-provider-cost', label: 'External provider cost', width: 155, minWidth: 120, sortable: false },
             { id: 'ai-cost', label: 'AI stage cost', width: 110, minWidth: 90 },
             { id: 'ai-customer-price', label: 'AI customer price', width: 135, minWidth: 105 },
             { id: 'recording', label: 'Recording', width: 160, minWidth: 110 },
-          ]} sort={callSort.sort} onSort={callSort.onSort}><tbody>{loading ? <TableSkeletonRows columns={9} rows={8} /> : callSort.rows.map(({ call, cost }) => <tr key={call.session_id}>
+          ]} sort={callSort.sort} onSort={callSort.onSort}><tbody>{loading ? <TableSkeletonRows columns={10} rows={8} /> : callSort.rows.map(({ call, cost }) => <tr key={call.session_id}>
             <td><button type="button" className="usage-session-link" onClick={() => onSelect(call)}>
               {call.session_id.slice(0, 8)}
             </button></td>
@@ -207,6 +208,9 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
             <td>{call.channel === 'telephony' && call.carrier_chargeable === false
               ? <span title="This carrier account is customer-owned. ChiefVoice credits only cover agent usage.">Not charged</span>
               : costLabel(cost)}</td>
+            <td>{call.provider_cost != null
+              ? moneyIn(call.provider_cost, call.provider_cost_currency)
+              : call.provider_cost_status === 'pending' ? <span className="usage-not-metered">Pending</span> : '—'}</td>
             <td title={usageHint(call.ai_usage)}>{call.ai_stage_cost != null
               ? moneyIn(call.ai_stage_cost, call.ai_usage?.currency)
               : call.ai_usage?.usage_missing ? <span className="usage-not-metered">Usage missing</span>

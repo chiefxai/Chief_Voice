@@ -1,5 +1,5 @@
 import { ReactNode, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Columns3 } from 'lucide-react';
 import type { TableSort } from './tableSorting';
 
 export type ResizableTableColumn = {
@@ -27,6 +27,20 @@ function readWidths(key: string): Record<string, number> {
   }
 }
 
+function readVisibleColumns(key: string, columns: ResizableTableColumn[]) {
+  try {
+    const stored = localStorage.getItem(key);
+    if (!stored) return columns.map(column => column.id);
+    const parsed = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return columns.map(column => column.id);
+    const known = new Set(columns.map(column => column.id));
+    const visible = parsed.filter((id): id is string => typeof id === 'string' && known.has(id));
+    return visible.length ? visible : columns.map(column => column.id);
+  } catch {
+    return columns.map(column => column.id);
+  }
+}
+
 export function ResizableTable({ id, columns, children, className = '', minWidth, sort, onSort }: {
   id: string;
   columns: ResizableTableColumn[];
@@ -37,11 +51,15 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
   onSort?: (id: string) => void;
 }) {
   const storageKey = `chiefvoice.table-widths.${id}`;
+  const visibilityKey = `chiefvoice.table-visible-columns.${id}`;
   const [savedWidths, setSavedWidths] = useState<Record<string, number>>(() => readWidths(storageKey));
+  const [visibleColumnIds, setVisibleColumnIds] = useState<string[]>(() => readVisibleColumns(visibilityKey, columns));
   const drag = useRef<DragState | null>(null);
   const widths = useMemo(() => columns.map(column => Math.max(column.minWidth || 56,
     savedWidths[column.id] || column.width)), [columns, savedWidths]);
-  const totalWidth = widths.reduce((total, width) => total + width, 0);
+  const visibleWidth = columns.reduce((total, column, index) => total + (visibleColumnIds.includes(column.id) ? widths[index] : 0), 0);
+  const hiddenIndexes = columns.map((column, index) => visibleColumnIds.includes(column.id) ? -1 : index).filter(index => index >= 0);
+  const tableClass = `resizable-table-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -50,6 +68,32 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
     }, 120);
     return () => window.clearTimeout(timeout);
   }, [savedWidths, storageKey]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      try { localStorage.setItem(visibilityKey, JSON.stringify(visibleColumnIds)); }
+      catch { /* Column visibility remains available for this session when storage is unavailable. */ }
+    }, 120);
+    return () => window.clearTimeout(timeout);
+  }, [visibleColumnIds, visibilityKey]);
+
+  useEffect(() => {
+    setVisibleColumnIds(current => {
+      const known = new Set(columns.map(column => column.id));
+      const next = current.filter(columnId => known.has(columnId));
+      const resolved = next.length ? [...next, ...columns.map(column => column.id).filter(columnId => !next.includes(columnId))]
+        : columns.map(column => column.id);
+      return resolved.length === current.length && resolved.every((columnId, index) => columnId === current[index])
+        ? current : resolved;
+    });
+  }, [columns]);
+
+  function toggleColumn(columnId: string) {
+    setVisibleColumnIds(current => {
+      if (current.includes(columnId)) return current.length > 1 ? current.filter(id => id !== columnId) : current;
+      return [...current, columnId];
+    });
+  }
 
   function resize(index: number, delta: number) {
     setSavedWidths(current => {
@@ -96,8 +140,26 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
     });
   }
 
-  return <table className={`data-table resizable-data-table ${className}`.trim()}
-    style={{ width: `max(100%, ${Math.max(minWidth || 0, totalWidth)}px)`, minWidth }}>
+  return <>
+    <div className="resizable-table-toolbar">
+      <details className="resizable-table-column-picker">
+        <summary aria-label="Choose table columns" title="Choose table columns"><Columns3 size={16} aria-hidden="true" /><span>Columns</span></summary>
+        <div className="resizable-table-column-menu" role="group" aria-label="Visible columns">
+          {columns.map(column => <label key={column.id}>
+            <input type="checkbox" checked={visibleColumnIds.includes(column.id)}
+              disabled={visibleColumnIds.length === 1 && visibleColumnIds.includes(column.id)}
+              onChange={() => toggleColumn(column.id)} />
+            <span>{typeof column.label === 'string' ? column.label : column.id}</span>
+          </label>)}
+        </div>
+      </details>
+    </div>
+    <style>{hiddenIndexes.map(index => {
+      const position = index + 1;
+      return `.${tableClass} col:nth-child(${position}), .${tableClass} thead tr > th:nth-child(${position}), .${tableClass} tbody tr > td:nth-child(${position}) { display: none; }`;
+    }).join('\n')}</style>
+    <table className={`data-table resizable-data-table ${tableClass} ${className}`.trim()}
+      style={{ width: `max(100%, ${visibleWidth}px)`, minWidth: visibleWidth }}>
     <colgroup>{columns.map((column, index) => <col key={column.id} style={{ width: `${widths[index]}px` }} />)}</colgroup>
     <thead><tr>{columns.map((column, index) => <th key={column.id} scope="col"
       aria-sort={sort?.id === column.id ? sort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}>
@@ -121,5 +183,6 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
         }} />
     </th>)}</tr></thead>
     {children}
-  </table>;
+    </table>
+  </>;
 }
