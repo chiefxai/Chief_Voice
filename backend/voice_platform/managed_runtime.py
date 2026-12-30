@@ -152,7 +152,7 @@ def _vertex_workload_identity():
 
 
 def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: dict[str, str], *,
-                       allow_end_call: bool = True) -> CompletionResult:
+                       allow_end_call: bool = True, region: str = "asia-south1") -> CompletionResult:
     raw = credentials.get("service_account_json", "").strip()
     try:
         if raw:
@@ -180,8 +180,9 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
              "parts": [{"text": message["content"]}]}
             for message in messages if message["role"] in {"user", "assistant"}
         ]
-        location = "asia-south1"
-        endpoint = (f"https://{location}-aiplatform.googleapis.com/v1/projects/{quote(project, safe='')}/"
+        location = region
+        host = "aiplatform.googleapis.com" if location == "global" else f"{location}-aiplatform.googleapis.com"
+        endpoint = (f"https://{host}/v1/projects/{quote(project, safe='')}/"
                     f"locations/{location}/publishers/google/models/{quote(model, safe='-._')}:generateContent")
         payload = {
             "contents": contents,

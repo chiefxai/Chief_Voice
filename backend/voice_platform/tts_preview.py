@@ -146,7 +146,7 @@ def _sarvam_preview(model: str, voice: str, text: str, language_code: str,
 
 
 def _gcp_preview(model: str, voice: str, text: str, language_code: str,
-                 credentials: dict[str, str]) -> PreviewAudio:
+                 credentials: dict[str, str], region: str = "global") -> PreviewAudio:
     secret = credentials.get("service_account_json", "").strip()
     try:
         scopes = ["https://www.googleapis.com/auth/cloud-platform"]
@@ -164,7 +164,8 @@ def _gcp_preview(model: str, voice: str, text: str, language_code: str,
     headers = {"Authorization": f"Bearer {credential.token}"}
     if isinstance(project_id, str) and project_id:
         headers["x-goog-user-project"] = project_id
-    payload = _request_json("https://texttospeech.googleapis.com/v1/text:synthesize", {
+    host = "texttospeech.googleapis.com" if region == "global" else f"{region}-texttospeech.googleapis.com"
+    payload = _request_json(f"https://{host}/v1/text:synthesize", {
         "input": {"text": text},
         "voice": {"languageCode": language_code, "name": voice},
         "audioConfig": {"audioEncoding": "LINEAR16", "speakingRate": 1.0},
@@ -173,7 +174,8 @@ def _gcp_preview(model: str, voice: str, text: str, language_code: str,
 
 
 def synthesize_voice_preview(provider: str, model: str, voice: str, text: str, language_code: str,
-                             service_url: str, credentials: dict[str, str] | None = None) -> PreviewAudio:
+                             service_url: str, credentials: dict[str, str] | None = None,
+                             region: str = "global") -> PreviewAudio:
     """Synthesize a short text sample with a selected provider, model, voice, and language."""
     if not text.strip() or len(text) > 2500 or any(ord(char) < 32 and char not in "\n\r\t" for char in text):
         raise VoicePreviewError(422, "Enter preview text up to 2,500 characters.")
@@ -182,5 +184,5 @@ def synthesize_voice_preview(provider: str, model: str, voice: str, text: str, l
     if provider == "sarvam":
         return _sarvam_preview(model, voice, text, language_code, credentials or {})
     if provider == "gcp":
-        return _gcp_preview(model, voice, text, language_code, credentials or {})
+        return _gcp_preview(model, voice, text, language_code, credentials or {}, region)
     raise VoicePreviewError(422, "This text-to-speech provider does not support voice previews.")

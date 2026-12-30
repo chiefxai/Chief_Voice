@@ -3008,6 +3008,7 @@ class PlatformPlaygroundRunBody(BaseModel):
     language_code: str = Field(default="ta-IN", max_length=20)
     voice_id: str = Field(default="", max_length=160)
     audio_base64: str = Field(default="", max_length=12_000_000)
+    region: str | None = Field(default=None, max_length=40)
 
 
 class CreditGrantBody(BaseModel):
@@ -3841,7 +3842,7 @@ async def activate_agent_version(customer_id: str, agent_id: UUID, version_numbe
 async def _synthesize_customer_voice_preview(
     request: Request, provider_id: str, model_id: str, voice_id: str,
     language_code: str | None, text: str | None, languages: list[str], gender: str | None = None,
-    *, enabled_only: bool = True,
+    *, enabled_only: bool = True, region: str = "global",
 ):
     catalog = await asyncio.to_thread(request.app.state.platform_models.catalog)
     provider = next((item for item in catalog["tts"] if item["id"] == provider_id), None)
@@ -3879,7 +3880,7 @@ async def _synthesize_customer_voice_preview(
     }):
         return await asyncio.to_thread(
             synthesize_voice_preview, provider_id, model_id, voice_id, text, language_code,
-            request.app.state.settings.speech_tts_url, credentials,
+            request.app.state.settings.speech_tts_url, credentials, region,
         )
 
 
@@ -3975,13 +3976,24 @@ async def run_platform_playground(body: PlatformPlaygroundRunBody, request: Requ
     provider = next((item for item in catalog[body.stage] if item["id"] == body.provider_id), None)
     if provider is None or body.model_id not in provider["models"]:
         raise HTTPException(409, "This provider or model is not active in the platform catalog.")
+    region = body.region or ("global" if body.stage == "tts" or (body.stage == "stt" and body.model_id != "chirp_3")
+                             else "asia-south1")
+    if body.provider_id == "gcp":
+        region_options = {
+            "llm": {"global", "asia-south1", "asia-south2", "asia-southeast1", "us-central1", "us-east1", "europe-west4"},
+            "stt": ({"global", "asia-south1", "asia-south2", "asia-southeast1", "us", "eu"}
+                    if body.model_id == "chirp_3" else {"global", "us", "eu"}),
+            "tts": {"global", "us", "eu", "asia-south1", "asia-south2", "asia-southeast1", "europe-west4", "us-central1"},
+        }[body.stage]
+        if region not in region_options:
+            raise HTTPException(422, "Choose a region supported for this Google Cloud model and stage.")
     credentials = await asyncio.to_thread(
         state.platform_credentials.get_secret_values, body.stage, body.provider_id,
     )
     started = time.perf_counter()
     result: dict = {"stage": body.stage, "provider_id": body.provider_id,
                     "model_id": body.model_id, "text": "", "audio_base64": None,
-                    "audio_content_type": None}
+                    "audio_content_type": None, "region": region if body.provider_id == "gcp" else None}
     quantities: dict[str, float]
     try:
         if body.stage == "llm":
@@ -3997,8 +4009,11 @@ async def run_platform_playground(body: PlatformPlaygroundRunBody, request: Requ
             messages = ([{"role": "system", "content": body.system_instruction.strip()}]
                         if body.system_instruction.strip() else [])
             messages.append({"role": "user", "content": prompt})
+            completion_kwargs = {"allow_end_call": False}
+            if body.provider_id == "gcp":
+                completion_kwargs["region"] = region
             completion = await asyncio.to_thread(
-                complete, body.model_id, messages, credentials, allow_end_call=False,
+                complete, body.model_id, messages, credentials, **completion_kwargs,
             )
             result["text"] = completion.text
             quantities = {"input_tokens": completion.input_tokens,
@@ -4019,11 +4034,12 @@ async def run_platform_playground(body: PlatformPlaygroundRunBody, request: Requ
             if not has_stage_adapter("stt", body.provider_id):
                 raise HTTPException(501, "This STT provider does not have a test adapter yet.")
             adapter = stt_adapter(body.provider_id)
-            transcript = await asyncio.to_thread(
-                adapter.transcribe, pcm=pcm, model=body.model_id,
-                service_url=state.settings.speech_stt_url, credentials=credentials,
-                language=body.language_code,
-            )
+            transcribe_kwargs = {"pcm": pcm, "model": body.model_id,
+                                 "service_url": state.settings.speech_stt_url, "credentials": credentials,
+                                 "language": body.language_code}
+            if body.provider_id == "gcp":
+                transcribe_kwargs["region"] = region
+            transcript = await asyncio.to_thread(adapter.transcribe, **transcribe_kwargs)
             result["text"] = transcript
             quantities = {"audio_seconds": audio_seconds}
             result["usage"] = {"audio_seconds": round(audio_seconds, 3)}
@@ -4034,6 +4050,7 @@ async def run_platform_playground(body: PlatformPlaygroundRunBody, request: Requ
             audio = await _synthesize_customer_voice_preview(
                 request, body.provider_id, body.model_id, body.voice_id,
                 body.language_code, text, [body.language_code], enabled_only=False,
+                region=region,
             )
             result["audio_base64"] = base64.b64encode(audio.content).decode("ascii")
             result["audio_content_type"] = audio.media_type

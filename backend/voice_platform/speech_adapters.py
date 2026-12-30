@@ -200,7 +200,8 @@ class GoogleCloudSTTAdapter:
     provider_id = "gcp"
 
     def transcribe(self, *, pcm: bytes, model: str, service_url: str,
-                   credentials: dict[str, str], language: str = "en-US") -> str:
+                   credentials: dict[str, str], language: str = "en-US",
+                   region: str | None = None) -> str:
         try:
             token, project = _google_access_token(credentials)
             headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -208,8 +209,9 @@ class GoogleCloudSTTAdapter:
             if model == "chirp_3":
                 if not project:
                     raise ValueError("Google Cloud project is unavailable")
-                endpoint = ("https://asia-south1-speech.googleapis.com/v2/projects/"
-                            f"{project}/locations/asia-south1/recognizers/_:recognize")
+                location = region or "asia-south1"
+                host = "speech.googleapis.com" if location == "global" else f"{location}-speech.googleapis.com"
+                endpoint = (f"https://{host}/v2/projects/{project}/locations/{location}/recognizers/_:recognize")
                 body = {
                     "config": {"explicitDecodingConfig": {
                                    "encoding": "LINEAR16", "sampleRateHertz": 24000,
@@ -219,7 +221,9 @@ class GoogleCloudSTTAdapter:
                     "content": audio,
                 }
             else:
-                endpoint = "https://speech.googleapis.com/v1/speech:recognize"
+                location = region or "global"
+                host = "speech.googleapis.com" if location == "global" else f"{location}-speech.googleapis.com"
+                endpoint = f"https://{host}/v1/speech:recognize"
                 body = {
                     "config": {"encoding": "LINEAR16", "sampleRateHertz": 24000,
                                "languageCode": language, "model": model,

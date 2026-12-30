@@ -5256,6 +5256,15 @@ html[data-theme="light"] .agent-editor-dialog .MuiDialog-paper { border: 0 !impo
 .playground-discovery-loading { display: flex; min-height: 100px; align-items: center; justify-content: center; gap: 10px; color: var(--cv-muted); font-size: 12px; }
 .playground-discovery-empty { padding: 18px 0; color: var(--cv-muted); font-size: 12px; text-align: center; }
 .playground-loading.MuiPaper-root { display: flex; min-height: 160px; align-items: center; justify-content: center; gap: 12px; border: 1px solid var(--cv-border); color: var(--cv-muted); background: var(--cv-surface); }
+.playground-region-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 10px; }
+.playground-region-row > small { color: var(--cv-muted); font-size: 10px; line-height: 1.45; }
+.playground-skeleton { display: grid; min-width: 0; gap: 12px; }
+.playground-skeleton .MuiSkeleton-root { transform: none; border-radius: 8px; background-color: color-mix(in srgb, var(--cv-text) 10%, transparent); }
+.playground-skeleton-tab { display: flex; height: 48px; align-items: center; justify-content: center; gap: 9px; border-right: 1px solid var(--cv-border); }
+.playground-skeleton-tab:last-child { border-right: 0; }
+.playground-skeleton .playground-stage-heading > div { flex: 1; }
+.playground-skeleton-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.playground-skeleton-comparison { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--cv-border); }
 html[data-theme="dark"] .playground-stage.MuiPaper-root,
 html[data-theme="dark"] .playground-loading.MuiPaper-root { background: var(--cv-surface); }
 @media (max-width: 1050px) {
@@ -5271,6 +5280,8 @@ html[data-theme="dark"] .playground-loading.MuiPaper-root { background: var(--cv
   .playground-output-stage.MuiPaper-root { padding: 12px; }
   .playground-stage-toggle > button { height: 43px; font-size: 12px; }
   .playground-input-grid { grid-template-columns: minmax(0, 1fr); }
+  .playground-region-row { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .playground-skeleton-metrics { grid-template-columns: minmax(0, 1fr); }
   .playground-file-input { flex-wrap: wrap; }
   .playground-file-input small { width: 100%; margin-left: 0; }
   .playground-run-row { align-items: flex-start; flex-direction: column; }

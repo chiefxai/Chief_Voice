@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AudioLines, Clock3, Mic, Play, Sparkles, UploadCloud, Volume2 } from 'lucide-react';
 import { Alert, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, MenuItem, Paper, TextField, Typography } from '@mui/material';
+  FormControlLabel, MenuItem, Paper, Skeleton, TextField, Typography } from '@mui/material';
 import { discoverPlatformModels, errorMessage, getPlatformCatalog, getPlatformPricing, importPlatformModels, runPlatformPlayground,
   type PlatformCatalog, type PlatformModelLanguage, type PlatformPlaygroundResult,
   type PlatformPricingRate, type PlatformStage, type PlatformStageProvider } from './api';
@@ -10,6 +10,37 @@ import { stageModelLabel } from './stageModelLabel';
 
 const DEFAULT_TEXT = 'வணக்கம்! ChiefVoice பற்றி மேலும் தெரிந்துகொள்ள விரும்புகிறேன்.';
 const DEFAULT_PROMPT = 'A customer asks how to get started with ChiefVoice. Reply in Tamil and English in two short sentences.';
+const GCP_REGIONS = {
+  llm: [
+    { value: 'global', label: 'Global' }, { value: 'asia-south1', label: 'Mumbai · asia-south1' },
+    { value: 'asia-south2', label: 'Delhi · asia-south2' }, { value: 'asia-southeast1', label: 'Singapore · asia-southeast1' },
+    { value: 'us-central1', label: 'Iowa · us-central1' }, { value: 'us-east1', label: 'South Carolina · us-east1' },
+    { value: 'europe-west4', label: 'Netherlands · europe-west4' },
+  ],
+  stt: [
+    { value: 'global', label: 'Global' }, { value: 'asia-south1', label: 'Mumbai · asia-south1' },
+    { value: 'asia-south2', label: 'Delhi · asia-south2' }, { value: 'asia-southeast1', label: 'Singapore · asia-southeast1' },
+    { value: 'us', label: 'United States · us' }, { value: 'eu', label: 'Europe · eu' },
+  ],
+  sttV1: [
+    { value: 'global', label: 'Global' }, { value: 'us', label: 'United States · us' },
+    { value: 'eu', label: 'Europe · eu' },
+  ],
+  tts: [
+    { value: 'global', label: 'Global' }, { value: 'us', label: 'United States · us' },
+    { value: 'eu', label: 'Europe · eu' }, { value: 'asia-south1', label: 'Mumbai · asia-south1' },
+    { value: 'asia-south2', label: 'Delhi · asia-south2' }, { value: 'asia-southeast1', label: 'Singapore · asia-southeast1' },
+    { value: 'europe-west4', label: 'Netherlands · europe-west4' }, { value: 'us-central1', label: 'Iowa · us-central1' },
+  ],
+} as const;
+
+function defaultGcpRegion(stage: PlatformStage, modelId: string) {
+  return stage === 'tts' || (stage === 'stt' && modelId !== 'chirp_3') ? 'global' : 'asia-south1';
+}
+
+function gcpRegionOptions(stage: PlatformStage, modelId: string) {
+  return stage === 'stt' && modelId !== 'chirp_3' ? GCP_REGIONS.sttV1 : GCP_REGIONS[stage];
+}
 
 function currency(value: number | null | undefined, code: string) {
   if (value == null || !Number.isFinite(value)) return 'Set rate';
@@ -84,6 +115,7 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
   const [modelId, setModelId] = useState(provider?.default_model || provider?.models[0] || '');
   const [systemInstruction, setSystemInstruction] = useState('');
   const [text, setText] = useState(stage === 'llm' ? DEFAULT_PROMPT : DEFAULT_TEXT);
+  const [region, setRegion] = useState(() => defaultGcpRegion(stage, provider?.default_model || provider?.models[0] || ''));
   const [languageCode, setLanguageCode] = useState('ta-IN');
   const [voiceId, setVoiceId] = useState('');
   const [expectedOutput, setExpectedOutput] = useState(128);
@@ -121,7 +153,9 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
   function selectProvider(nextProvider: string) {
     const next = providers.find(item => item.id === nextProvider);
     setProviderId(nextProvider);
-    setModelId(next?.default_model || next?.models[0] || '');
+    const nextModel = next?.default_model || next?.models[0] || '';
+    setModelId(nextModel);
+    if (nextProvider === 'gcp') setRegion(defaultGcpRegion(stage, nextModel));
     setVoiceId('');
     setResult(null);
   }
@@ -169,6 +203,7 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
     try {
       const next = await runPlatformPlayground({
         stage, provider_id: provider.id, model_id: modelId,
+        region: provider.id === 'gcp' ? region : undefined,
         text: stage === 'stt' ? '' : text,
         system_instruction: stage === 'llm' ? systemInstruction : '',
         language_code: selectedLanguage,
@@ -220,11 +255,22 @@ function StageWorkbench({ stage, catalog, rates, currencyCode }: {
             {providers.map(item => <MenuItem key={item.id} value={item.id}>{item.label}</MenuItem>)}
           </TextField>
           <TextField select size="small" label="Model" value={modelId} onChange={event => {
-            setModelId(event.target.value); setVoiceId(''); setResult(null);
+            const nextModel = event.target.value;
+            setModelId(nextModel); setVoiceId(''); setResult(null);
+            if (providerId === 'gcp' && !gcpRegionOptions(stage, nextModel).some(item => item.value === region)) {
+              setRegion(defaultGcpRegion(stage, nextModel));
+            }
           }}>
             {models.map(model => <MenuItem key={model} value={model}>{stageModelLabel(providerId, model)}</MenuItem>)}
           </TextField>
         </div>
+        {providerId === 'gcp' && <div className="playground-region-row">
+          <TextField select size="small" label="GCP region · this test only" value={region}
+            onChange={event => { setRegion(event.target.value); setResult(null); }}>
+            {gcpRegionOptions(stage, modelId).map(option => <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>)}
+          </TextField>
+          <small>Applies only to this Playground request.</small>
+        </div>}
         <div className="playground-model-discovery">
           {provider?.model_discovery_supported ? <Button size="small" variant="text" startIcon={<UploadCloud size={14} />}
             disabled={discoveryBusy} onClick={() => void fetchProviderModels()}>
@@ -378,7 +424,31 @@ export default function PlatformPlaygroundPage() {
   const catalog = useQuery({ queryKey: ['platform-catalog'], queryFn: getPlatformCatalog });
   const pricing = useQuery({ queryKey: ['platform-pricing'], queryFn: getPlatformPricing });
   if (catalog.isPending || pricing.isPending) return <div className="platform-admin-page playground-page">
-    <Paper className="playground-loading" elevation={0}><CircularProgress size={22} /> Loading model catalog and provider rates…</Paper>
+    <div className="playground-skeleton" role="status" aria-label="Loading model catalog and provider rates">
+      <div className="playground-stage-toggle">
+        {[0, 1, 2].map(item => <div className="playground-skeleton-tab" key={item}><Skeleton variant="circular" width={19} height={19} /><Skeleton variant="text" width={36} /></div>)}
+      </div>
+      <div className="playground-workbench-grid">
+        <Paper className="playground-stage playground-stage-llm" elevation={0}>
+          <div className="playground-stage-heading"><Skeleton variant="rounded" width={34} height={34} />
+            <div><Skeleton variant="text" width={100} height={25} /><Skeleton variant="text" width={140} /></div>
+          </div>
+          <div className="playground-input-grid"><Skeleton variant="rounded" height={42} /><Skeleton variant="rounded" height={42} /></div>
+          <Skeleton variant="rounded" height={64} /><Skeleton variant="rounded" height={64} />
+          <div className="playground-run-row"><Skeleton variant="rounded" width={150} height={42} /><Skeleton variant="rounded" width={128} height={42} /></div>
+        </Paper>
+        <Paper className="playground-stage playground-output-stage" elevation={0}>
+          <div className="playground-stage-heading"><div><Skeleton variant="text" width={82} height={25} /><Skeleton variant="text" width={110} /></div></div>
+          <Skeleton variant="rounded" height={136} />
+          <div className="playground-skeleton-metrics">{[0, 1, 2].map(item => <Skeleton key={item} variant="rounded" height={38} />)}</div>
+          <div className="playground-skeleton-metrics">{[0, 1].map(item => <Skeleton key={item} variant="rounded" height={48} />)}</div>
+        </Paper>
+      </div>
+      <div className="playground-skeleton-comparison">
+        <Skeleton variant="text" width={140} height={25} />
+        {[0, 1, 2, 3].map(item => <Skeleton key={item} variant="rounded" height={36} />)}
+      </div>
+    </div>
   </div>;
   if (catalog.isError || pricing.isError || !catalog.data || !pricing.data) return <div className="platform-admin-page playground-page">
     <Alert severity="error">Could not load the provider catalog or pricing: {errorMessage(catalog.error || pricing.error)}</Alert>

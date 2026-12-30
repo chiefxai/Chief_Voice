@@ -230,7 +230,7 @@ export type PlatformCatalog = { agents: PlatformCatalogAgent[];
 export const getPlatformCatalog = async () =>
   (await api.get<PlatformCatalog>('/platform-admin/catalog')).data;
 export type PlatformPlaygroundRequest = { stage: PlatformStage; provider_id: string; model_id: string;
-  text?: string; system_instruction?: string; language_code?: string; voice_id?: string; audio_base64?: string };
+  text?: string; system_instruction?: string; language_code?: string; voice_id?: string; audio_base64?: string; region?: string };
 export type PlatformPlaygroundResult = { stage: PlatformStage; provider_id: string; model_id: string;
   text: string; audio_base64: string | null; audio_content_type: string | null; duration_ms: number;
   usage: Record<string, number>;
