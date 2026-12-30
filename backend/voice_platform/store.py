@@ -157,6 +157,7 @@ class CallStore:
                     mode TEXT NOT NULL CHECK (mode IN ('off', 'provider', 'platform')),
                     recording_notice_enabled INTEGER NOT NULL DEFAULT 1,
                     default_test_mode TEXT NOT NULL DEFAULT 'web',
+                    show_external_telephony_cost INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT NOT NULL
                 )
                 """
@@ -166,6 +167,8 @@ class CallStore:
                 db.execute("ALTER TABLE customer_recording_settings ADD COLUMN recording_notice_enabled INTEGER NOT NULL DEFAULT 1")
             if "default_test_mode" not in customer_recording_columns:
                 db.execute("ALTER TABLE customer_recording_settings ADD COLUMN default_test_mode TEXT NOT NULL DEFAULT 'web'")
+            if "show_external_telephony_cost" not in customer_recording_columns:
+                db.execute("ALTER TABLE customer_recording_settings ADD COLUMN show_external_telephony_cost INTEGER NOT NULL DEFAULT 0")
             recording_columns = {row["name"] for row in db.execute("PRAGMA table_info(recordings)")}
             if "storage_key" not in recording_columns:
                 db.execute("ALTER TABLE recordings ADD COLUMN storage_key TEXT")
@@ -244,6 +247,20 @@ class CallStore:
                 (customer_id,),
             ).fetchone()
             return str(row["default_test_mode"]) if row else "web"
+
+    def get_show_external_telephony_cost(self, customer_id: str) -> bool:
+        with self._connection() as db:
+            row = db.execute("SELECT show_external_telephony_cost FROM customer_recording_settings WHERE customer_id=?",
+                             (customer_id,)).fetchone()
+            return bool(row[0]) if row else False
+
+    def set_show_external_telephony_cost(self, customer_id: str, enabled: bool, mode: str = "off") -> bool:
+        with self._connection() as db:
+            db.execute("""INSERT INTO customer_recording_settings
+                (customer_id, mode, show_external_telephony_cost, updated_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT(customer_id) DO UPDATE SET show_external_telephony_cost=excluded.show_external_telephony_cost,
+                updated_at=excluded.updated_at""", (customer_id, mode, int(enabled), _utc_now()))
+        return bool(enabled)
 
     def set_customer_default_test_mode(self, customer_id: str, test_mode: str, recording_mode: str) -> str:
         if not customer_id or test_mode not in {"web", "phone"}:

@@ -9,6 +9,14 @@ from voice_platform.vobiz_details import VobizDetails
 
 
 class ProviderCallCostTests(unittest.IsolatedAsyncioTestCase):
+    def test_external_telephony_cost_visibility_defaults_off_and_persists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = CallStore(Path(directory) / "settings.db")
+            store.initialize()
+            self.assertFalse(store.get_show_external_telephony_cost("workspace-a"))
+            store.set_show_external_telephony_cost("workspace-a", True, "platform")
+            self.assertTrue(store.get_show_external_telephony_cost("workspace-a"))
+
     async def test_vobiz_call_cost_lookup_matches_provider_call_id(self):
         details = VobizDetails("id", "token")
         expected = ProviderUsageRecord("call-1", "outbound", None, None, None, 30, 30, 0.25, "INR")

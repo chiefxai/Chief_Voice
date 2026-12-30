@@ -1263,6 +1263,9 @@ async def call_detail(session_id: UUID, request: Request, customer_id: str | Non
     record = await asyncio.to_thread(store.get, str(session_id))
     if record is None or (customer_id is not None and record.customer_id != customer_id):
         raise HTTPException(404)
+    show_provider_cost = await asyncio.to_thread(
+        request.app.state.store.get_show_external_telephony_cost, record.customer_id,
+    )
     media_span_ms = None
     if record.media_connected_at and record.media_closed_at:
         span = datetime.fromisoformat(record.media_closed_at) - datetime.fromisoformat(record.media_connected_at)
@@ -1275,6 +1278,9 @@ async def call_detail(session_id: UUID, request: Request, customer_id: str | Non
     provider_name = record.provider.split("@", 1)[0] if record.channel == "telephony" else None
     return {
         **asdict(record), "state": record.state, "observed_media_span_ms": media_span_ms,
+        "provider_cost": record.provider_cost if show_provider_cost else None,
+        "provider_cost_currency": record.provider_cost_currency if show_provider_cost else None,
+        "provider_cost_status": record.provider_cost_status if show_provider_cost else "hidden",
         "direction": ("outbound" if record.outbound_job_id else "inbound") if record.channel == "telephony" else "direct",
         "provider": provider_name,
         "carrier_account": record.provider.split("@", 1)[1] if "@" in record.provider else None,
@@ -2316,6 +2322,7 @@ async def load_provider_usage(customer_id: str, profile_id: UUID, request: Reque
     store: CallStore = request.app.state.store
     usage_meter: UsageMeterStore = request.app.state.usage_meter
     usage_pricing = await asyncio.to_thread(request.app.state.usage_pricing.get, customer_id)
+    show_provider_cost = await asyncio.to_thread(store.get_show_external_telephony_cost, customer_id)
     telephony_rates = {rate["number_id"]: rate for rate in usage_pricing["rates"]}
     enriched_records = []
     estimated_costs: list[float] = []
@@ -2365,6 +2372,7 @@ async def load_provider_usage(customer_id: str, profile_id: UUID, request: Reque
             ai_customer_pricing_complete = False
         enriched_records.append({
             **asdict(provider_record),
+            "cost": provider_record.cost if show_provider_cost else None,
             "session_id": call.session_id if call and call.customer_id == customer_id else None,
             "estimated_telephony_cost": estimated_cost,
             "estimated_telephony_currency": usage_pricing["currency"],
@@ -2375,7 +2383,7 @@ async def load_provider_usage(customer_id: str, profile_id: UUID, request: Reque
     duration_seconds = sum(record.duration_seconds or 0 for record in records)
     billable_seconds = sum(record.billable_seconds or 0 for record in records)
     costs: dict[str, float] = {}
-    for record in records:
+    for record in (records if show_provider_cost else []):
         if record.cost is not None:
             currency = (record.currency or "UNKNOWN").upper()
             costs[currency] = costs.get(currency, 0) + record.cost
@@ -2515,6 +2523,10 @@ class WorkspaceTestModeBody(BaseModel):
     default_test_mode: str
 
 
+class ExternalTelephonyCostSettingBody(BaseModel):
+    show_external_telephony_cost: bool
+
+
 class WorkspaceApiKeyBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
@@ -2539,10 +2551,12 @@ async def get_workspace_settings(customer_id: str, request: Request) -> dict:
         state.store.get_customer_recording_notice_enabled, customer_id,
     )
     default_test_mode = await asyncio.to_thread(state.store.get_customer_default_test_mode, customer_id)
+    show_external_telephony_cost = await asyncio.to_thread(state.store.get_show_external_telephony_cost, customer_id)
     api_keys = await asyncio.to_thread(state.workspace_access.list_api_keys, customer_id)
     return {"platform_recording_enabled": mode == "platform",
             "recording_notice_enabled": recording_notice_enabled,
-            "default_test_mode": default_test_mode, "api_keys": api_keys}
+            "default_test_mode": default_test_mode, "show_external_telephony_cost": show_external_telephony_cost,
+            "api_keys": api_keys}
 
 
 @app.get("/customers/{customer_id}/subscription-plan")
@@ -2602,6 +2616,18 @@ async def update_workspace_test_mode(customer_id: str, body: WorkspaceTestModeBo
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"default_test_mode": default_test_mode}
+
+
+@app.put("/customers/{customer_id}/settings/external-telephony-cost")
+async def update_external_telephony_cost_setting(customer_id: str, body: ExternalTelephonyCostSettingBody,
+                                                 request: Request) -> dict:
+    require_workspace_manager(customer_id, request)
+    state = request.app.state
+    mode = await asyncio.to_thread(state.store.get_customer_recording_mode, customer_id)
+    mode = mode or state.directory.customers[customer_id].recording_mode or state.settings.recording_mode
+    enabled = await asyncio.to_thread(state.store.set_show_external_telephony_cost,
+                                      customer_id, body.show_external_telephony_cost, mode)
+    return {"show_external_telephony_cost": enabled}
 
 
 @app.post("/customers/{customer_id}/api-keys", status_code=201)

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, LinearProgress, Paper, Skeleton, Stack, Switch, TextField, Typography } from '@mui/material';
 import { AudioLines, Check, Copy, Gauge, KeyRound, Layers3, Settings2, Trash2 } from 'lucide-react';
-import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, getWorkspaceSubscriptionPlan, revokeWorkspaceApiKey, setPlatformRecordingDefault, setRecordingNoticeEnabled, setWorkspaceDefaultTestMode, WorkspaceTestMode } from './api';
+import { errorMessage, generateWorkspaceApiKey, getWorkspaceSettings, getWorkspaceSubscriptionPlan, revokeWorkspaceApiKey, setPlatformRecordingDefault, setRecordingNoticeEnabled, setWorkspaceDefaultTestMode, setExternalTelephonyCostVisible, WorkspaceTestMode } from './api';
 
 export default function SettingsPage({ workspaceId, canManage }: { workspaceId: string; canManage: boolean }) {
   const queryClient = useQueryClient();
@@ -25,6 +25,10 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
   });
   const saveDefaultTestMode = useMutation({
     mutationFn: (mode: WorkspaceTestMode) => setWorkspaceDefaultTestMode(mode, workspaceId),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey }),
+  });
+  const saveExternalTelephonyCost = useMutation({
+    mutationFn: (enabled: boolean) => setExternalTelephonyCostVisible(enabled, workspaceId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey }),
   });
   const createKey = useMutation({
@@ -120,6 +124,14 @@ export default function SettingsPage({ workspaceId, canManage }: { workspaceId: 
               <Switch checked={settings.data.recording_notice_enabled} inputProps={{ 'aria-label': 'Play a recording notice' }}
                 disabled={!canManage || saveRecordingNotice.isPending}
                 onChange={event => saveRecordingNotice.mutate(event.target.checked)} />
+            </div>
+            <div className="settings-notice-row">
+              <div className="settings-notice-row-heading"><span className="settings-card-icon"><Gauge size={18} /></span>
+                <span><strong>External telephony provider costs</strong><small>Show provider-reported call costs for your connected providers. These are informational and are not platform charges.</small></span></div>
+              <Switch checked={settings.data.show_external_telephony_cost}
+                inputProps={{ 'aria-label': 'Show external telephony provider costs' }}
+                disabled={!canManage || saveExternalTelephonyCost.isPending}
+                onChange={event => saveExternalTelephonyCost.mutate(event.target.checked)} />
             </div>
           </Paper>
           {!canManage && <Alert severity="info">Only workspace owners and admins can change these settings.</Alert>}

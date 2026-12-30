@@ -236,7 +236,7 @@ export type WorkspaceApiKey = { id: string; name: string; prefix: string; create
   last_used_at: string | null };
 export type WorkspaceTestMode = 'web' | 'phone';
 export type WorkspaceSettings = { platform_recording_enabled: boolean; recording_notice_enabled: boolean;
-  default_test_mode: WorkspaceTestMode; api_keys: WorkspaceApiKey[] };
+  default_test_mode: WorkspaceTestMode; show_external_telephony_cost: boolean; api_keys: WorkspaceApiKey[] };
 export const getWorkspaceSettings = async (workspaceId = customer) =>
   (await api.get<WorkspaceSettings>(`/customers/${encodeURIComponent(workspaceId)}/settings`)).data;
 export const setPlatformRecordingDefault = async (enabled: boolean, workspaceId = customer) =>
@@ -250,6 +250,11 @@ export const setRecordingNoticeEnabled = async (enabled: boolean, workspaceId = 
 export const setWorkspaceDefaultTestMode = async (defaultTestMode: WorkspaceTestMode, workspaceId = customer) =>
   (await api.put<{ default_test_mode: WorkspaceTestMode }>(
     `/customers/${encodeURIComponent(workspaceId)}/settings/test-mode`, { default_test_mode: defaultTestMode },
+  )).data;
+export const setExternalTelephonyCostVisible = async (enabled: boolean, workspaceId = customer) =>
+  (await api.put<{ show_external_telephony_cost: boolean }>(
+    `/customers/${encodeURIComponent(workspaceId)}/settings/external-telephony-cost`,
+    { show_external_telephony_cost: enabled },
   )).data;
 export const generateWorkspaceApiKey = async (name: string, workspaceId = customer) =>
   (await api.post<{ api_key: WorkspaceApiKey; key: string }>(
@@ -275,6 +280,7 @@ export type Call = {
   carrier_chargeable?: boolean; platform_billable_seconds?: number | null;
   observed_media_span_ms: number | null; postcall_status: string | null;
   ai_usage?: AiUsage; ai_stage_cost?: number | null; ai_customer_price?: number | null;
+  provider_cost?: number | null; provider_cost_currency?: string | null; provider_cost_status?: string;
   media_close_reason: string | null; recording: {
     mode: string; status: string; duration_ms: number | null; download_path: string | null;
     failure_reason: string | null;

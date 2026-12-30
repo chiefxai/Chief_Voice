@@ -909,6 +909,7 @@ function CallDetail({ call, close }: { call: Call; close: () => void }) {
       ['Status', <Status value={call.outcome || call.state} />], ['Channel', call.channel],
       ['Call duration', duration(call.duration_seconds)],
       ...(call.channel === 'telephony' ? [['Telephony billable duration', duration(call.platform_billable_seconds ?? call.bill_duration_seconds)] as [string, string]] : []),
+      ...(call.provider_cost != null ? [['External provider cost', `${call.provider_cost.toFixed(2)} ${call.provider_cost_currency || ''}`.trim()] as [string, string]] : []),
       ['Recording', call.recording.mode + ' · ' + call.recording.status],
     ].map(([label, value], i) => <div key={i}><small>{label}</small><strong>{value}</strong></div>)}</div>
     <Divider sx={{ my: 2 }} />
