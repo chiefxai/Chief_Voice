@@ -362,6 +362,7 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
           aria-label="Filter phone numbers" title="Filter phone numbers" onClick={event => setFilterAnchor(event.currentTarget)}>
           <Filter size={18} />
         </IconButton>
+        <div id="phone-number-column-picker" className="phone-number-columns" />
         <IconButton className="phone-number-more" aria-label="Phone number options" title="Phone number options"
           onClick={event => setActionsAnchor(event.currentTarget)}><MoreVertical size={19} /></IconButton>
         <MuiMenu className="phone-number-filter-menu" anchorEl={filterAnchor} open={Boolean(filterAnchor)} onClose={() => setFilterAnchor(null)}>
@@ -392,7 +393,7 @@ export default function PhoneNumbersPage({ routes, createRequest, onCreateHandle
       </Alert>}
       <div className="table-frame table-frame-data phone-number-table-frame">
         <div className="phone-number-table-scroll" aria-busy={providerInventoryLoading}>
-          <ResizableTable id="phone-numbers" className="phone-number-table" minWidth={880} columns={[
+          <ResizableTable id="phone-numbers" className="phone-number-table" minWidth={880} columnPickerTargetId="phone-number-column-picker" columns={[
             { id: 'number', label: 'Number', width: 140, minWidth: 110 },
             { id: 'provider-account', label: 'Provider account', width: 150, minWidth: 120 },
             { id: 'status', label: 'Status', width: 110, minWidth: 80 },

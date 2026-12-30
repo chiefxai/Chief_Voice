@@ -409,9 +409,10 @@ function duration(seconds: number | null) {
   if (seconds == null) return '—';
   return Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's';
 }
-function CallTable({ calls, onSelect, scrollClassName, emptyTitle = 'No calls yet',
+function CallTable({ calls, onSelect, scrollClassName, columnPickerTargetId, emptyTitle = 'No calls yet',
   emptyText = 'Completed and active sessions will appear here.', pagination, offset, limit, onPageChange, onLimitChange, loading = false }: {
-  calls: Call[]; onSelect: (call: Call) => void; scrollClassName?: string; emptyTitle?: string; emptyText?: string;
+  calls: Call[]; onSelect: (call: Call) => void; scrollClassName?: string; columnPickerTargetId?: string;
+  emptyTitle?: string; emptyText?: string;
   loading?: boolean;
   pagination?: PageInfo; offset?: number; limit?: number;
   onPageChange?: (offset: number) => void; onLimitChange?: (limit: number) => void;
@@ -430,7 +431,7 @@ function CallTable({ calls, onSelect, scrollClassName, emptyTitle = 'No calls ye
           : column === 'status' ? call.outcome || call.state : null);
   const visibleCalls = pagination ? callSort.rows : callSort.rows.slice(visiblePage * rowsPerPage, visiblePage * rowsPerPage + rowsPerPage);
   return <div className="table-frame table-frame-data"><div className={'table-scroll table-data-scroll ' + (scrollClassName || '')}>
-    <ResizableTable id="call-history" minWidth={680} columns={[
+    <ResizableTable id="call-history" minWidth={680} columnPickerTargetId={columnPickerTargetId} columns={[
       { id: 'session', label: 'Session', width: 124, minWidth: 90 },
       { id: 'channel', label: 'Channel', width: 102, minWidth: 80 },
       { id: 'started', label: 'Started', width: 168, minWidth: 130 },
@@ -481,6 +482,7 @@ function CallListToolbar({ eyebrow, title, search, onSearch, channel, onChannelC
     <IconButton className={'call-list-filter ' + (channel !== 'all' || status !== 'all' || filterAnchor ? 'active' : '')}
       aria-label={`Filter ${title.toLowerCase()}`} title={`Filter ${title.toLowerCase()}`}
       onClick={event => setFilterAnchor(event.currentTarget)}><Filter size={18} /></IconButton>
+    <div id="call-list-column-picker" className="call-list-columns" />
     <IconButton className="call-list-more" aria-label={`${title} options`} title={`${title} options`}
       onClick={event => setActionsAnchor(event.currentTarget)}><MoreVertical size={19} /></IconButton>
     <MuiMenu className="call-list-filter-menu" anchorEl={filterAnchor} open={Boolean(filterAnchor)} onClose={() => setFilterAnchor(null)}>
@@ -1249,7 +1251,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
           {historyCalls.isError ? <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>Call history is unavailable. Check the notification and refresh.</Typography>
             : <>
               <CallTable calls={filterCallRows(historyCalls.data?.items || [])} loading={historyCalls.isPending}
-                  onSelect={select} scrollClassName="call-list-scroll"
+                  onSelect={select} scrollClassName="call-list-scroll" columnPickerTargetId="call-list-column-picker"
                   pagination={historyCalls.data?.pagination} offset={historyOffset} limit={historyLimit}
                   onPageChange={setHistoryOffset} onLimitChange={limit => { setHistoryLimit(limit); setHistoryOffset(0); }}
                   emptyTitle={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all' ? 'No matching calls' : 'No calls yet'}
@@ -1270,7 +1272,7 @@ function Dashboard({ session, featureEnabled }: { session: AuthSession; featureE
         {inboundHistoryCalls.isError ? <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>Inbound activity is unavailable. Check the notification and refresh.</Typography>
           : <>
             <CallTable calls={filterCallRows(inboundHistoryCalls.data?.items || [])} loading={inboundHistoryCalls.isPending}
-                onSelect={select} scrollClassName="call-list-scroll"
+                onSelect={select} scrollClassName="call-list-scroll" columnPickerTargetId="call-list-column-picker"
                 pagination={inboundHistoryCalls.data?.pagination} offset={inboundOffset} limit={inboundLimit}
                 onPageChange={setInboundOffset} onLimitChange={limit => { setInboundLimit(limit); setInboundOffset(0); }}
                 emptyTitle={filter || callChannelFilter !== 'all' || callStatusFilter !== 'all' ? 'No matching inbound calls' : 'No inbound calls yet'}

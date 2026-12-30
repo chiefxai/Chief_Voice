@@ -4,7 +4,7 @@ import {
   Alert, Autocomplete, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, Menu, MenuItem, Paper, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { ArrowLeft, AudioLines, BookOpen, Check, ChevronDown, ChevronRight, CircleDot, Mic, MicOff, Pencil, Play, Plus, RefreshCw, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
+import { ArrowLeft, AudioLines, BookOpen, Check, ChevronDown, ChevronRight, CircleDot, Mic, MicOff, Pencil, Play, Plus, Square, Trash2, Wifi, Phone, Volume2, X } from 'lucide-react';
 import { AgentProfile, AgentTTSVoice, AgentVersion, activateAgentVersion, api, createAgentVersion, customerPath, errorMessage, getAgents, getAgentVersions, getInboundRoutingPreview, getKnowledgeBases, getMCPServers, getProviderProfiles, getRecording, getTelephonyConfig, getWorkspaceSettings, isOutboundComplete, KnowledgeBase, MCPServer, MCPServerProfile, Outbound, RecordingMode, updateAgentVersion } from './api';
 import { VoiceSession, type VoiceWaveSpeaker } from './voiceSession';
 import { useToast } from './ToastProvider';
@@ -192,8 +192,6 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
     else if (job.status === 'ringing') setMessage('Your phone is ringing…');
     else setMessage('Calling your phone…');
   }, [phoneStatus.data, endingCall]);
-
-  async function refreshPhoneStatus() { await phoneStatus.refetch(); }
 
   async function start() {
     if (mode === 'phone') {
@@ -384,10 +382,7 @@ function VoiceStudio({ agent, readOnly = false, onSessionActivityChange }: {
               disabled={readOnly || workspaceSettings.isPending || recordingSettings.isPending && recordingChoice === 'default'
                 || !canPhoneTest || !validDestination || !variablesReady}>Start call</Button>
           </div>}
-          {phoneBatch && <div className="studio-progress-note"><Typography variant="body2">{message}</Typography>
-            {phase === 'live' && <Button size="small" startIcon={<RefreshCw size={14} />}
-              disabled={phoneStatus.isFetching} onClick={() => void refreshPhoneStatus()}>Refresh status</Button>}
-          </div>}
+          {phoneBatch && <div className="studio-progress-note"><Typography variant="body2">{message}</Typography></div>}
         </div>
       </> : <>
         {phase === 'connecting' && <Typography className="studio-progress-note" variant="body2">

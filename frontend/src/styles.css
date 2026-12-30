@@ -809,10 +809,11 @@ button:focus-visible, tr:focus-visible, .MuiButton-root:focus-visible, .MuiIconB
 .phone-number-empty-icon { display: grid; width: 44px; height: 44px; margin-bottom: 5px; place-items: center; border: 1px solid var(--cv-border); border-radius: 13px; color: #c5b5ff; background: rgba(167, 139, 250, .1); }
 .phone-number-empty .MuiButton-root { margin-top: 5px; }
 .phone-number-header-add.MuiButton-root { min-height: 36px; padding-inline: 13px; white-space: nowrap; }
-.phone-number-controls { display: grid; grid-template-columns: minmax(125px, .8fr) minmax(0, 1.4fr) 38px 38px; grid-template-areas: "title search filter more"; align-items: center; gap: 9px 10px; margin-bottom: 12px; }
+.phone-number-controls { display: grid; grid-template-columns: minmax(125px, .8fr) minmax(0, 1.4fr) 38px 38px 38px; grid-template-areas: "title search filter columns more"; align-items: center; gap: 9px 10px; margin-bottom: 12px; }
 .phone-number-controls-title { grid-area: title; min-width: 0; }
 .phone-number-controls-title h2 { overflow: hidden; margin: 3px 0 0; color: var(--cv-text); font: 600 18px/1.2 "Space Grotesk", sans-serif; text-overflow: ellipsis; white-space: nowrap; }
 .phone-number-controls .phone-number-search { grid-area: search; width: 100%; min-width: 0; }
+.phone-number-columns { grid-area: columns; display: flex; justify-content: center; }
 .phone-number-filter.MuiIconButton-root,
 .phone-number-more.MuiIconButton-root { grid-area: more; width: 36px; height: 36px; border: 1px solid var(--cv-border); border-radius: 9px; color: var(--cv-muted); }
 .phone-number-filter.MuiIconButton-root { grid-area: filter; }
@@ -1945,7 +1946,7 @@ html[data-theme="light"] .phone-number-tabs button.selected {
 .phone-number-controls { gap: 8px 10px; }
 .phone-number-tabs { flex: 0 0 auto; gap: 2px; padding: 2px; }
 .phone-number-tabs button { min-height: 32px; padding: 5px 9px; font-size: 11px; }
-.call-list-controls { display: grid; grid-template-columns: minmax(150px, .8fr) minmax(0, 1.4fr) 38px 38px; grid-template-areas: "title search filter more"; align-items: center; gap: 8px 10px; margin-bottom: 12px; }
+.call-list-controls { display: grid; grid-template-columns: minmax(150px, .8fr) minmax(0, 1.4fr) 38px 38px 38px; grid-template-areas: "title search filter columns more"; align-items: center; gap: 8px 10px; margin-bottom: 12px; }
 .call-list-controls-title { grid-area: title; min-width: 0; }
 .call-list-controls-title h2 { overflow: hidden; margin: 3px 0 0; color: var(--cv-text); font: 600 18px/1.2 "Space Grotesk", sans-serif; text-overflow: ellipsis; white-space: nowrap; }
 .call-list-search { grid-area: search; width: 100%; min-width: 0; }
@@ -1954,6 +1955,7 @@ html[data-theme="light"] .phone-number-tabs button.selected {
 .call-list-more.MuiIconButton-root { width: 36px; height: 36px; border: 1px solid var(--cv-border); border-radius: 9px; color: var(--cv-muted); }
 .call-list-filter.MuiIconButton-root { grid-area: filter; }
 .call-list-more.MuiIconButton-root { grid-area: more; }
+.call-list-columns { grid-area: columns; display: flex; justify-content: center; }
 .call-list-filter.MuiIconButton-root.active,
 .call-list-filter.MuiIconButton-root:hover,
 .call-list-more.MuiIconButton-root:hover { color: var(--cv-violet-bright); border-color: var(--cv-border-strong); background: var(--cv-surface-soft); }
@@ -1961,8 +1963,8 @@ html[data-theme="light"] .phone-number-tabs button.selected {
 .call-list-filter-menu .MuiMenuItem-root { display: flex; justify-content: space-between; gap: 18px; }
 .call-list-actions-menu .MuiMenuItem-root { gap: 10px; }
 @media (max-width: 760px) {
-  .phone-number-controls { grid-template-columns: minmax(0, 1fr) 38px 38px; grid-template-areas: "title filter more" "search search search"; }
-  .call-list-controls { grid-template-columns: minmax(0, 1fr) 38px 38px; grid-template-areas: "title filter more" "search search search"; }
+  .phone-number-controls { grid-template-columns: minmax(0, 1fr) 38px 38px 38px; grid-template-areas: "title filter columns more" "search search search search"; }
+  .call-list-controls { grid-template-columns: minmax(0, 1fr) 38px 38px 38px; grid-template-areas: "title filter columns more" "search search search search"; }
 }
 @media (max-width: 520px) {
   .phone-number-connection-actions .MuiButton-root { width: 100%; justify-content: center; }

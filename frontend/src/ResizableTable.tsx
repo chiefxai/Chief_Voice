@@ -160,7 +160,6 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
   </details>;
 
   return <>
-    {!columnPickerTargetId && <div className="resizable-table-toolbar">{columnPicker}</div>}
     {columnPickerTarget && createPortal(columnPicker, columnPickerTarget)}
     <style>{hiddenIndexes.map(index => {
       const position = index + 1;
