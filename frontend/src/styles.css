@@ -3282,6 +3282,8 @@ html[data-theme="light"] .app-shell > main.main > header.topbar {
   .agent-detail-header-actions .MuiButton-startIcon { margin: 0; }
 }
 .agent-version-header-actions { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.agent-editor-title-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.agent-editor-title-actions .agent-version-header-actions { margin-left: auto; }
 .agent-version-header-actions .MuiButton-root { min-width: 0; min-height: 34px; padding: 5px 11px; text-transform: none; font-size: 12px; }
 .agent-version-header-actions .agent-version-select { gap: 7px; color: var(--cv-text); border-color: var(--cv-border-strong); }
 .agent-version-header-actions .agent-version-select svg { flex: 0 0 auto; }
@@ -3294,6 +3296,7 @@ html[data-theme="light"] .app-shell > main.main > header.topbar {
 @media (max-width: 520px) {
   .agent-version-header-actions .MuiButton-root { width: auto; min-width: 0; height: 31px; padding-inline: 5px; overflow: visible; font-size: 10px; }
   .agent-version-header-actions .agent-version-select { gap: 3px; }
+  .agent-editor-title-actions { gap: 3px; }
 }
 
 /* Auth pages adapt their spacing to available viewport width and height. */

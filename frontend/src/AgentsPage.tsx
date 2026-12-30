@@ -917,9 +917,9 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
       disabled={!editorCanSave || save.isPending || saveVersion.isPending}
       onClick={() => saveVersion.mutate()}>{saveVersion.isPending ? 'Saving…' : 'Save version'}</Button>
   </div> : null;
-  const agentHeaderActions = editHeaderActions || detailHeaderActions;
+  const agentHeaderActions = detailHeaderActions;
   useEffect(() => {
-    setAgentHeaderSlot(typeof document === 'undefined' ? null : document.getElementById('agent-page-header-actions'));
+    setAgentHeaderSlot(typeof document === 'undefined' ? null : document.getElementById('agent-detail-header-actions'));
   }, [agentId, pageMode, selectedAgent?.id]);
 
   return <>
@@ -1058,9 +1058,12 @@ export default function AgentsPage({ agentId, pageMode = 'list' }: {
         className="form-overlay-dialog agent-editor-dialog" onClose={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>
       <DialogTitle className="form-overlay-title">
         <span>{pageMode === 'edit' ? 'Edit agent' : 'Create an agent'}</span>
-        <IconButton aria-label="Close agent form" onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>
-          <X size={18} />
-        </IconButton>
+        <div className="agent-editor-title-actions">
+          {pageMode === 'edit' && editHeaderActions}
+          <IconButton aria-label="Close agent form" onClick={() => navigate(pageMode === 'edit' && agentId ? `/agents/${encodeURIComponent(agentId)}` : '/agents')}>
+            <X size={18} />
+          </IconButton>
+        </div>
       </DialogTitle>
       <DialogContent className="agent-editor-dialog-content">
       <Paper className="panel agent-editor-page" elevation={0}>
