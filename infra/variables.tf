@@ -157,7 +157,7 @@ variable "cloud_run_concurrency" {
 }
 
 variable "cloud_run_api_concurrency" {
-  description = "Optional concurrency override for the API Cloud Run service. Production defaults to 35; non-production environments use cloud_run_concurrency."
+  description = "Optional concurrency override for the API Cloud Run service. Production defaults to 50; non-production environments use cloud_run_concurrency."
   type        = number
   default     = null
   nullable    = true
@@ -168,7 +168,7 @@ variable "cloud_run_api_concurrency" {
 }
 
 variable "cloud_run_api_min_instances" {
-  description = "Optional minimum instances for the API Cloud Run service. Production defaults to one warm instance; non-production defaults to zero."
+  description = "Optional minimum instances for the API Cloud Run service. Production and non-production default to zero; set this to one or more when latency requirements justify warm capacity."
   type        = number
   default     = null
   nullable    = true
@@ -179,7 +179,7 @@ variable "cloud_run_api_min_instances" {
 }
 
 variable "cloud_run_media_min_instances" {
-  description = "Optional minimum instances for the media Cloud Run service. Production defaults to one warm instance; non-production defaults to zero."
+  description = "Optional minimum instances for the media Cloud Run service. Production and non-production default to zero; set this to one or more when latency requirements justify warm capacity."
   type        = number
   default     = null
   nullable    = true
@@ -190,7 +190,7 @@ variable "cloud_run_media_min_instances" {
 }
 
 variable "cloud_run_speech_min_instances" {
-  description = "Optional minimum instances for each managed STT and TTS Cloud Run service. Production defaults to one warm instance per service; non-production defaults to zero."
+  description = "Optional minimum instances for each managed STT and TTS Cloud Run service. Production and non-production default to zero; set this to one or more when latency requirements justify warm capacity."
   type        = number
   default     = null
   nullable    = true
