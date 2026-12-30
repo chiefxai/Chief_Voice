@@ -11,6 +11,8 @@ from uuid import UUID
 SAMPLE_RATE = 24_000
 GAP_SAMPLES = SAMPLE_RATE * 60 // 1000
 BLOCK_SAMPLES = 8192
+CAPTURE_BATCH_SAMPLES = SAMPLE_RATE // 10
+CAPTURE_BATCH_BYTES = CAPTURE_BATCH_SAMPLES * 2
 
 
 def recording_path(directory: Path, session_id: str) -> Path:
@@ -69,22 +71,59 @@ class PlatformRecording:
         self.started = self.loop.time()
         self.queue: asyncio.Queue[tuple[int, int, bytes] | None] = asyncio.Queue(maxsize=100)
         self.failure: str | None = None
+        self.pending_pcm = [bytearray(), bytearray()]
+        self.pending_positions: list[int | None] = [None, None]
         self.worker = asyncio.create_task(self._run())
 
     def capture(self, direction: str, pcm: bytes) -> None:
         if self.failure is not None:
             return
         inbound = direction == "caller"
+        channel = 0 if inbound else 1
         position = round((self.loop.time() - self.started) * SAMPLE_RATE)
         if inbound:
             position = max(0, position - len(pcm) // 2)
+        pending = self.pending_pcm[channel]
+        pending_position = self.pending_positions[channel]
+        if pending and pending_position is not None:
+            pending_end = pending_position + len(pending) // 2
+            if position - pending_end > GAP_SAMPLES:
+                self._flush_pending(channel)
+                if self.failure is not None:
+                    return
+                pending_position = None
+        if not pending:
+            self.pending_positions[channel] = position
+        pending.extend(pcm)
+        while len(pending) >= CAPTURE_BATCH_BYTES and self.failure is None:
+            batch = bytes(pending[:CAPTURE_BATCH_BYTES])
+            self._enqueue(channel, self.pending_positions[channel], batch)
+            del pending[:CAPTURE_BATCH_BYTES]
+            if self.pending_positions[channel] is not None:
+                self.pending_positions[channel] += CAPTURE_BATCH_SAMPLES
+        if not pending:
+            self.pending_positions[channel] = None
+
+    def _enqueue(self, channel: int, position: int | None, pcm: bytes) -> None:
+        if position is None:
+            return
         try:
-            self.queue.put_nowait((0 if inbound else 1, position, pcm))
+            self.queue.put_nowait((channel, position, pcm))
         except asyncio.QueueFull:
             self.failure = "capture_queue_full"
 
+    def _flush_pending(self, channel: int) -> None:
+        pending = self.pending_pcm[channel]
+        if pending:
+            self._enqueue(channel, self.pending_positions[channel], bytes(pending))
+            pending.clear()
+            self.pending_positions[channel] = None
+
     async def finish(self) -> tuple[int | None, str | None]:
         # Only the producer closes the queue, after both media directions stop.
+        if self.failure is None:
+            self._flush_pending(0)
+            self._flush_pending(1)
         if not self.worker.done():
             enqueue = asyncio.create_task(self.queue.put(None))
             try:
