@@ -3871,6 +3871,7 @@ html[data-theme="dark"] .overview-page .overview-chart-card.MuiPaper-root {
 .knowledge-card-heading .knowledge-card-main { flex: 1; padding-top: 1px; }
 .knowledge-card-main h2 { font-size: 16px; }
 .knowledge-card-main p { margin-top: 3px; -webkit-line-clamp: 2; }
+.knowledge-card-main .truncated-card-description { min-height: 36px; }
 .knowledge-card-heading > .MuiChip-root { flex: 0 0 auto; }
 .knowledge-card-actions { padding-top: 8px; border-top: 1px solid var(--cv-border); }
 .knowledge-card-actions > .MuiButton-root { min-height: 34px; }
@@ -4136,7 +4137,8 @@ html[data-theme="dark"] .platform-call-chart-track { background: transparent; }
   .platform-admin-analytics-widgets { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 600px) {
-  .date-range-trigger.MuiButton-root { gap: 2px; padding: 4px 6px; }
+  .date-range-trigger.MuiButton-root { gap: 0; padding: 6px; }
+  .date-range-trigger .MuiButton-startIcon { margin: 0; }
   .date-range-trigger > span { display: none; }
   .date-range-trigger strong { display: none; font-size: 10px; }
   .date-range-popover { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 14px; }
