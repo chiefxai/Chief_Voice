@@ -183,7 +183,7 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
     <Paper className="usage-table-panel table-panel" elevation={0}>
       <div className="table-frame table-frame-data usage-data-frame">
         <div className="usage-table-scroll">
-          <ResizableTable id="usage" className="usage-table" minWidth={1360} columns={[
+          <ResizableTable id="usage" className="usage-table" minWidth={1360} columnPickerTargetId="usage-column-picker" columns={[
             { id: 'session', label: 'Session', width: 115, minWidth: 85 },
             { id: 'channel', label: 'Channel', width: 130, minWidth: 90 },
             { id: 'started', label: 'Started', width: 160, minWidth: 125 },
@@ -244,6 +244,7 @@ export default function UsagePage({ calls, onSelect, loading = false, pagination
         <IconButton className={'provider-usage-filter ' + (providerFilterAnchor ? 'active' : '')}
           aria-label="Filter provider usage" title="Filter provider usage"
           onClick={event => setProviderFilterAnchor(event.currentTarget)}><Filter size={18} /></IconButton>
+        <div id="usage-column-picker" className="provider-usage-columns" />
         <IconButton className="provider-usage-more" aria-label="Provider usage options" title="Provider usage options"
           onClick={event => setProviderActionsAnchor(event.currentTarget)}><MoreVertical size={19} /></IconButton>
         <MuiMenu className="provider-usage-filter-menu" anchorEl={providerFilterAnchor} open={Boolean(providerFilterAnchor)}

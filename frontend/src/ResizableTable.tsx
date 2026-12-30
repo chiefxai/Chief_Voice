@@ -1,4 +1,5 @@
 import { ReactNode, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ArrowUpDown, Columns3 } from 'lucide-react';
 import type { TableSort } from './tableSorting';
 
@@ -41,7 +42,7 @@ function readVisibleColumns(key: string, columns: ResizableTableColumn[]) {
   }
 }
 
-export function ResizableTable({ id, columns, children, className = '', minWidth, sort, onSort }: {
+export function ResizableTable({ id, columns, children, className = '', minWidth, sort, onSort, columnPickerTargetId }: {
   id: string;
   columns: ResizableTableColumn[];
   children: ReactNode;
@@ -49,6 +50,7 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
   minWidth?: number;
   sort?: TableSort;
   onSort?: (id: string) => void;
+  columnPickerTargetId?: string;
 }) {
   const storageKey = `chiefvoice.table-widths.${id}`;
   const visibilityKey = `chiefvoice.table-visible-columns.${id}`;
@@ -60,6 +62,7 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
   const visibleWidth = columns.reduce((total, column, index) => total + (visibleColumnIds.includes(column.id) ? widths[index] : 0), 0);
   const hiddenIndexes = columns.map((column, index) => visibleColumnIds.includes(column.id) ? -1 : index).filter(index => index >= 0);
   const tableClass = `resizable-table-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  const [columnPickerTarget, setColumnPickerTarget] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -87,6 +90,10 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
         ? current : resolved;
     });
   }, [columns]);
+
+  useEffect(() => {
+    setColumnPickerTarget(columnPickerTargetId ? document.getElementById(columnPickerTargetId) : null);
+  }, [columnPickerTargetId]);
 
   function toggleColumn(columnId: string) {
     setVisibleColumnIds(current => {
@@ -140,20 +147,21 @@ export function ResizableTable({ id, columns, children, className = '', minWidth
     });
   }
 
-  return <>
-    <div className="resizable-table-toolbar">
-      <details className="resizable-table-column-picker">
-        <summary aria-label="Choose table columns" title="Choose table columns"><Columns3 size={16} aria-hidden="true" /><span>Columns</span></summary>
-        <div className="resizable-table-column-menu" role="group" aria-label="Visible columns">
-          {columns.map(column => <label key={column.id}>
-            <input type="checkbox" checked={visibleColumnIds.includes(column.id)}
-              disabled={visibleColumnIds.length === 1 && visibleColumnIds.includes(column.id)}
-              onChange={() => toggleColumn(column.id)} />
-            <span>{typeof column.label === 'string' ? column.label : column.id}</span>
-          </label>)}
-        </div>
-      </details>
+  const columnPicker = <details className="resizable-table-column-picker">
+    <summary aria-label="Choose table columns" title="Choose table columns"><Columns3 size={16} aria-hidden="true" /><span>Columns</span></summary>
+    <div className="resizable-table-column-menu" role="group" aria-label="Visible columns">
+      {columns.map(column => <label key={column.id}>
+        <input type="checkbox" checked={visibleColumnIds.includes(column.id)}
+          disabled={visibleColumnIds.length === 1 && visibleColumnIds.includes(column.id)}
+          onChange={() => toggleColumn(column.id)} />
+        <span>{typeof column.label === 'string' ? column.label : column.id}</span>
+      </label>)}
     </div>
+  </details>;
+
+  return <>
+    {!columnPickerTargetId && <div className="resizable-table-toolbar">{columnPicker}</div>}
+    {columnPickerTarget && createPortal(columnPicker, columnPickerTarget)}
     <style>{hiddenIndexes.map(index => {
       const position = index + 1;
       return `.${tableClass} col:nth-child(${position}), .${tableClass} thead tr > th:nth-child(${position}), .${tableClass} tbody tr > td:nth-child(${position}) { display: none; }`;

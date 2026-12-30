@@ -2086,7 +2086,7 @@ html[data-theme="light"] .overview-stacked-bar { background: #f3f3f3; }
 .provider-number-inventory-item small, .provider-number-fetched-at { color: var(--cv-muted); font-size: 10px; }
 .provider-number-fees { text-align: right; }
 .provider-usage-panel.MuiPaper-root { display: grid; order: 1; gap: 10px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.provider-usage-controls { display: grid; grid-template-columns: minmax(150px, .8fr) minmax(0, 1.4fr) 38px 38px; grid-template-areas: "title search filter more"; align-items: center; gap: 8px 10px; }
+.provider-usage-controls { display: grid; grid-template-columns: minmax(150px, .8fr) minmax(0, 1.4fr) 38px 38px 38px; grid-template-areas: "title search filter columns more"; align-items: center; gap: 8px 10px; }
 .provider-usage-controls-title { grid-area: title; min-width: 0; }
 .provider-usage-controls-title h2 { overflow: hidden; margin: 3px 0 0; color: var(--cv-text); font: 600 18px/1.2 "Space Grotesk", sans-serif; text-overflow: ellipsis; white-space: nowrap; }
 .provider-usage-loading { display: block; margin-top: 3px; color: var(--cv-muted); font-size: 10px; }
@@ -2096,6 +2096,7 @@ html[data-theme="light"] .overview-stacked-bar { background: #f3f3f3; }
 .provider-usage-more.MuiIconButton-root { width: 36px; height: 36px; border: 1px solid var(--cv-border); border-radius: 9px; color: var(--cv-muted); }
 .provider-usage-filter.MuiIconButton-root { grid-area: filter; }
 .provider-usage-more.MuiIconButton-root { grid-area: more; }
+.provider-usage-columns { grid-area: columns; display: flex; justify-content: center; }
 .provider-usage-filter.MuiIconButton-root.active,
 .provider-usage-filter.MuiIconButton-root:hover,
 .provider-usage-more.MuiIconButton-root:hover { color: var(--cv-violet-bright); border-color: var(--cv-border-strong); background: var(--cv-surface-soft); }
@@ -2114,11 +2115,11 @@ html[data-theme="light"] .overview-stacked-bar { background: #f3f3f3; }
 .provider-usage-table code { color: var(--cv-text); font-size: 10px; }
 .provider-usage-empty { padding: 18px; text-align: center; }
 @media (max-width: 900px) {
-  .provider-usage-controls { grid-template-columns: minmax(0, 1fr) 38px 38px; grid-template-areas: "title filter more" "search search search"; }
+  .provider-usage-controls { grid-template-columns: minmax(0, 1fr) 38px 38px 38px; grid-template-areas: "title filter columns more" "search search search search"; }
   .provider-usage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 520px) {
-  .provider-usage-controls { grid-template-columns: minmax(0, 1fr) 38px 38px; grid-template-areas: "title filter more" "search search search"; }
+  .provider-usage-controls { grid-template-columns: minmax(0, 1fr) 38px 38px 38px; grid-template-areas: "title filter columns more" "search search search search"; }
   .provider-usage-date-filters { grid-template-columns: 1fr; }
   .provider-usage-summary { gap: 7px; }
   .provider-number-inventory-item { align-items: flex-start; flex-direction: column; gap: 8px; }
