@@ -51,7 +51,7 @@ _MAX_UTTERANCE_FRAMES = 750
 _AUDIO_FRAME_BYTES = 960
 _TTS_FRAME_BYTES = 960
 _MANAGED_STARTUP_RETRY_DELAYS = (0.25, 0.5)
-_MAX_HISTORY_MESSAGES = 20
+_MAX_HISTORY_MESSAGES = 10
 _VAD_RMS_THRESHOLD = 420
 # Require 100 ms of sustained energy before treating input as speech. The
 # pre-roll still preserves the first syllable while filtering brief transients.
@@ -60,6 +60,21 @@ _TTS_TARGET_RMS = 2600
 _TTS_MAX_GAIN = 2.0
 _TTS_PEAK_LIMIT = 30000
 _AUDIO_AVAILABLE = object()
+
+_OPENING_GREETINGS = {
+    "en": "Hello, how can I help you today?",
+    "ta": "வணக்கம். நான் உங்களுக்கு எப்படி உதவலாம்?",
+    "hi": "नमस्ते, मैं आपकी कैसे मदद कर सकता हूँ?",
+    "te": "నమస్కారం, నేను మీకు ఎలా సహాయం చేయగలను?",
+    "kn": "ನಮಸ್ಕಾರ, ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು?",
+    "ml": "നമസ്കാരം, ഞാൻ നിങ്ങളെ എങ്ങനെ സഹായിക്കണം?",
+    "bn": "নমস্কার, আমি আপনাকে কীভাবে সাহায্য করতে পারি?",
+    "mr": "नमस्कार, मी तुम्हाला कशी मदत करू शकते?",
+    "gu": "નમસ્તે, હું તમારી કેવી રીતે મદદ કરી શકું?",
+    "pa": "ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ਤੁਹਾਡੀ ਕਿਵੇਂ ਮਦਦ ਕਰ ਸਕਦਾ ਹਾਂ?",
+    "od": "ନମସ୍କାର, ମୁଁ ଆପଣଙ୍କୁ କିପରି ସାହାଯ୍ୟ କରିପାରିବି?",
+}
+
 _VOICE_REPLY_GUIDANCE = (
     "For spoken replies, be concise: usually one or two short sentences. Do not restate the caller's "
     "message, and do not repeat a sentence or question within the same reply."
@@ -175,6 +190,16 @@ def _llm_post_json(url: str, payload: dict, headers: dict[str, str], timeout: fl
     return result
 
 
+def _vertex_generation_config(model: str) -> dict[str, object]:
+    # Keep spoken replies short to reduce generation and audio playback time.
+    config: dict[str, object] = {"maxOutputTokens": 96}
+    if model.lower().startswith("gemini-3.5-flash-lite"):
+        # Flash-Lite defaults to minimal thinking; it ignores temperature.
+        return config
+    config["temperature"] = 0.25
+    return config
+
+
 _VERTEX_SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
 _vertex_identity_lock = Lock()
 
@@ -219,7 +244,7 @@ def _vertex_completion(model: str, messages: list[dict[str, str]], credentials: 
                     f"locations/{location}/publishers/google/models/{quote(model, safe='-._')}:generateContent")
         payload = {
             "contents": contents,
-            "generationConfig": {"temperature": 0.25, "maxOutputTokens": 160},
+            "generationConfig": _vertex_generation_config(model),
             "tools": [{"functionDeclarations": [{
                 "name": _END_CALL_TOOL["name"],
                 "description": _END_CALL_TOOL["description"],
@@ -258,7 +283,7 @@ def _sarvam_completion(model: str, messages: list[dict[str, str]], credentials: 
     if not api_key:
         raise ProtocolError("runtime_llm_credentials_unavailable")
     payload = {
-        "model": model, "messages": messages, "temperature": 0.25, "max_tokens": 160,
+        "model": model, "messages": messages, "temperature": 0.25, "max_tokens": 96,
     }
     if allow_end_call:
         payload.update(tools=[{"type": "function", "function": _END_CALL_TOOL}], tool_choice="auto")
@@ -394,11 +419,13 @@ class ManagedRealtimeRuntime:
         self.worker = asyncio.create_task(self._transcribe_worker())
         self.startup_ready = asyncio.get_running_loop().create_future()
         stt_warmup = asyncio.create_task(self._warm_stt())
-        # Prepare the opening response before the bridge marks the session live.
+        # Keep Gemini off the call-acceptance path: synthesize a localized opening line directly.
+        greeting = self._opening_greeting()
+        self._emit_event("runtime_opening_greeting", outcome="static", language=self.languages[0])
         self.response_task = asyncio.create_task(self._respond(
-            "Start with the opening greeting requested by the system instructions. Do not mention this instruction.",
             add_to_history=False,
             retry_managed_speech=True,
+            direct_text=greeting,
         ))
         try:
             await asyncio.gather(stt_warmup, self.startup_ready)
@@ -410,6 +437,9 @@ class ManagedRealtimeRuntime:
                 self.startup_ready.cancel()
             await asyncio.gather(stt_warmup, return_exceptions=True)
             raise
+
+    def _opening_greeting(self) -> str:
+        return _OPENING_GREETINGS.get(self.languages[0], _OPENING_GREETINGS["en"])
 
     async def _warm_stt(self) -> None:
         model = self.stt_model
@@ -746,7 +776,8 @@ class ManagedRealtimeRuntime:
                        add_to_history: bool = True,
                        end_call_after_response: bool = False,
                        draft: ReplyDraft | None = None,
-                       retry_managed_speech: bool = False) -> None:
+                       retry_managed_speech: bool = False,
+                       direct_text: str | None = None) -> None:
         generation = self.response_generation
         response_id = str(uuid.uuid4())
         llm_provider = str(self.profile.get("llm_provider") or "gcp").lower()
@@ -756,11 +787,14 @@ class ManagedRealtimeRuntime:
         try:
             complete = _vertex_completion if llm_provider == "gcp" else _sarvam_completion
             llm_model = str(self.profile.get("llm_model") or "")
-            result = await draft.task if draft is not None else None
-            if result is None:
-                result = await self._generate_reply(messages)
+            if direct_text is not None:
+                result = CompletionResult(direct_text)
             else:
-                self._emit_event("runtime_reply_draft_reused", stage="llm.generate", outcome="success")
+                result = await draft.task if draft is not None else None
+                if result is None:
+                    result = await self._generate_reply(messages)
+                else:
+                    self._emit_event("runtime_reply_draft_reused", stage="llm.generate", outcome="success")
             end_call = result.end_call
             original_text = _deduplicate_adjacent_sentences(result.text)
             text = original_text
