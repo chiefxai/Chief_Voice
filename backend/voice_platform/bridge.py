@@ -3,7 +3,10 @@
 import asyncio
 import json
 import logging
+import os
 import re
+import time
+from contextvars import ContextVar
 from collections.abc import Callable
 from datetime import datetime, timezone
 from collections import deque
@@ -29,6 +32,22 @@ from .contracts import (
 from .telemetry import count, current_trace_fields, observe, span
 
 logger = logging.getLogger("voice.bridge")
+_PROCESS_INSTANCE_ID = str(uuid4())
+_PROCESS_STARTED_AT = datetime.now(timezone.utc)
+_PROCESS_STARTED_MONOTONIC = time.monotonic()
+_REQUEST_ID: ContextVar[str | None] = ContextVar("voice_request_id", default=None)
+
+
+def current_request_id() -> str | None:
+    return _REQUEST_ID.get()
+
+
+def set_request_id(value: str | None):
+    return _REQUEST_ID.set(value)
+
+
+def reset_request_id(token: object) -> None:
+    _REQUEST_ID.reset(token)
 
 _SAFE_LOG_FIELDS = {
     "session_id", "job_id", "event_no", "attempt", "mcp_server_count", "status", "reason",
@@ -41,8 +60,12 @@ _SAFE_LOG_FIELDS = {
     "audio_rms", "audio_peak", "audio_clip_samples", "audio_sample_count", "vad_threshold",
     "text_characters", "input_buffer_ms", "incoming_audio_ms", "queued_audio_ms",
     "dropped_audio_ms", "dropped_audio_frames", "queue_depth", "audio_age_ms",
+    "instance_id", "service_name", "revision_name", "configuration_name", "service_role",
+    "process_started_at", "process_uptime_ms", "startup_duration_ms", "shutdown_duration_ms",
+    "request_id", "method", "route", "status_code", "in_flight_requests",
+    "peak_in_flight_requests", "model_count",
 }
-_SAFE_LOG_VALUE = re.compile(r"^[A-Za-z0-9_.:/-]{1,128}$")
+_SAFE_LOG_VALUE = re.compile(r"^[A-Za-z0-9_.:/{}*-]{1,128}$")
 
 
 def log_event(event: str, **fields: object) -> None:
@@ -59,6 +82,22 @@ def log_event(event: str, **fields: object) -> None:
         elif isinstance(value, str) and _SAFE_LOG_VALUE.fullmatch(value):
             safe_fields[key] = value
     trace_id = trace_fields["otel_trace_id"]
+    process_context = {
+        "instance_id": _PROCESS_INSTANCE_ID,
+        "process_started_at": _PROCESS_STARTED_AT.isoformat(timespec="milliseconds"),
+        "process_uptime_ms": max(0, round((time.monotonic() - _PROCESS_STARTED_MONOTONIC) * 1000)),
+    }
+    for field, env_name in (
+        ("service_name", "K_SERVICE"),
+        ("revision_name", "K_REVISION"),
+        ("configuration_name", "K_CONFIGURATION"),
+        ("service_role", "VOICE_SERVICE_ROLE"),
+    ):
+        value = os.getenv(env_name) or (os.getenv("OTEL_SERVICE_NAME") if field == "service_name" else None)
+        if value:
+            process_context[field] = value
+    if current_request_id():
+        process_context["request_id"] = current_request_id()
     envelope = {
         "schema_version": 1,
         "event_id": str(uuid4()),
@@ -68,6 +107,7 @@ def log_event(event: str, **fields: object) -> None:
         **trace_fields,
         "source_component": "voice_platform",
         **safe_fields,
+        **process_context,
     }
     logger.info(json.dumps(envelope, separators=(",", ":")))
 

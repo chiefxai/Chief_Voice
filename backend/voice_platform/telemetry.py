@@ -14,6 +14,7 @@ import os
 import re
 import time
 from typing import Any, Iterator, Mapping
+from uuid import uuid4
 
 _configured = False
 _sqlite_instrumented = False
@@ -24,6 +25,8 @@ _tracer = None
 _meter = None
 _counters: dict[tuple[str, str], Any] = {}
 _histograms: dict[tuple[str, str], Any] = {}
+_active_http_requests = 0
+_peak_http_requests = 0
 
 _ATTRIBUTE_KEY = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.-]{0,62}$")
 _SAFE_VALUE = re.compile(r"^[a-zA-Z0-9_.:/{}*-]{1,128}$")
@@ -202,6 +205,7 @@ class SafeHTTPTracingMiddleware:
         self.app = app
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        global _active_http_requests, _peak_http_requests
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
@@ -212,16 +216,31 @@ class SafeHTTPTracingMiddleware:
                 headers[key] = value.decode("latin1")
         context = extract_http_context(headers)
         method = str(scope.get("method", "UNKNOWN"))
+        request_id = uuid4().hex
+        from .bridge import reset_request_id, set_request_id
+        request_token = set_request_id(request_id)
         started = time.perf_counter()
         status_code = None
+        route_template = "unmatched"
+        _active_http_requests += 1
+        _peak_http_requests = max(_peak_http_requests, _active_http_requests)
+        is_health = scope.get("path") in {"/health", "/healthz", "/live", "/ready", "/api/health"}
+        if not is_health:
+            from .bridge import log_event
+            log_event(
+                "http_request_started", request_id=request_id, method=method,
+                route=route_template, in_flight_requests=_active_http_requests,
+                peak_in_flight_requests=_peak_http_requests,
+            )
 
         async def send_wrapped(message: dict[str, Any]) -> None:
-            nonlocal status_code
+            nonlocal status_code, route_template
             if message.get("type") == "http.response.start":
                 status_code = int(message.get("status", 500))
                 route = scope.get("route")
-                route_template = getattr(route, "path", None)
-                if isinstance(route_template, str) and current is not None and current.is_recording():
+                candidate = getattr(route, "path", None)
+                route_template = candidate if isinstance(candidate, str) else "unmatched"
+                if current is not None and current.is_recording():
                     current.set_attribute("http.route", route_template)
                 if current is not None and current.is_recording():
                     current.set_attribute("http.response.status_code", status_code)
@@ -243,12 +262,23 @@ class SafeHTTPTracingMiddleware:
                 outcome = "error"
                 raise
             finally:
+                reset_request_id(request_token)
+                duration_ms = max(0, round((time.perf_counter() - started) * 1000))
+                _active_http_requests = max(0, _active_http_requests - 1)
                 metric_attributes = {"http.request.method": method,
                                      "http.response.status_class": f"{(status_code or 500) // 100}xx",
                                      "voice.outcome": outcome}
                 count("http.server.requests", attributes=metric_attributes)
-                observe("http.server.request.duration", (time.perf_counter() - started) * 1000,
+                observe("http.server.request.duration", duration_ms,
                         attributes=metric_attributes)
+                if not is_health:
+                    from .bridge import log_event
+                    log_event(
+                        "http_request_completed", request_id=request_id, method=method,
+                        route=route_template, status_code=status_code or 500,
+                        duration_ms=duration_ms, in_flight_requests=_active_http_requests,
+                        peak_in_flight_requests=_peak_http_requests,
+                    )
 
 
 def configure_safe_logger(logger: Any) -> None:

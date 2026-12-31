@@ -285,6 +285,7 @@ class Settings:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    startup_started = time.monotonic()
     logger = logging.getLogger("voice.bridge")
     if not logger.handlers:
         handler = logging.StreamHandler()
@@ -294,6 +295,7 @@ async def lifespan(app: FastAPI):
         logger.propagate = False
     configure_telemetry(app)
     configure_safe_logger(logger)
+    log_event("instance_startup_started")
     settings = Settings.from_environment()
     schema_lock = await asyncio.to_thread(DatabaseSchemaLock, settings.db_path)
     store = CallStore(settings.db_path)
@@ -474,9 +476,13 @@ async def lifespan(app: FastAPI):
             ])
         else:
             workers.append(asyncio.create_task(postcall_worker(postcall, usage_meter, platform_pricing)))
+    log_event("instance_ready", service_role=settings.service_role,
+              startup_duration_ms=max(0, round((time.monotonic() - startup_started) * 1000)))
     try:
         yield
     finally:
+        shutdown_started = time.monotonic()
+        log_event("instance_shutdown_started", service_role=settings.service_role)
         for worker in workers:
             worker.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
@@ -489,6 +495,8 @@ async def lifespan(app: FastAPI):
         if read_cache is not None:
             await asyncio.to_thread(read_cache.close)
         await app.state.live_events.close()
+        log_event("instance_shutdown_completed", service_role=settings.service_role,
+                  shutdown_duration_ms=max(0, round((time.monotonic() - shutdown_started) * 1000)))
         shutdown_telemetry()
 
 
@@ -4805,6 +4813,7 @@ async def run_media(socket: WebSocket, record: CallRecord, route: CallRoute, att
 async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, attach,
                      instructions: str | None = None, agent_profile: dict | None = None,
                      end_call: Callable[[], Awaitable[None]] | None = None) -> None:
+    media_session_started = time.monotonic()
     state = socket.app.state
     settings: Settings = state.settings
     store: CallStore = state.store
@@ -4821,6 +4830,8 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
         log_event("media_reservation_unavailable", session_id=sid)
         await socket.close(code=1013)
         return
+    log_event("media_session_started", session_id=sid, channel=record.channel,
+              provider=route.account.provider if route.account else "direct")
 
     accepted = False
     stream_id = None
@@ -5057,7 +5068,12 @@ async def _run_media(socket: WebSocket, record: CallRecord, route: CallRoute, at
                     )
                 except Exception as exc:
                     log_event("runtime_usage_persist_failed", session_id=sid, error_type=type(exc).__name__)
-            log_event("media_session_ended", session_id=sid, reason=reason)
+            log_event(
+                "media_session_ended", session_id=sid, reason=reason,
+                duration_ms=max(0, round((time.monotonic() - media_session_started) * 1000)),
+                channel=record.channel,
+                provider=route.account.provider if route.account else "direct",
+            )
             if stream_id:
                 await asyncio.to_thread(store.close_stream, sid, stream_id, reason)
                 state.live_events.publish(record.customer_id, "call.media_closed", sid)
